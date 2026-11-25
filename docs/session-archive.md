@@ -11,6 +11,37 @@ record; the index carries what that record _taught_.
 
 ## Archived sessions
 
+### 2026-09-18 (part 2) — Docs as projection: prune, then build the machinery
+
+**Commits:** ~10 · **Scope:** `docs/**`, `dev/docs-generator/`, `flake.nix`, `Taskfile.yaml`
+
+**Filed:** `TALOS-f0sd` (parent epic) + `TALOS-hadr` `TALOS-kll3` `TALOS-0hlo` `TALOS-c0hj`
+`TALOS-osdj` `TALOS-05xr` `TALOS-mpbu` (E1–E7)
+**Closed:** `TALOS-4ca6` (W3 doc drift — superseded: this epic fixes the cause, not instances)
+**Carried:** `TALOS-kll3` is the next action
+
+**Pruned `docs/` 105 → 37 files, 33k → 7.3k lines.** Nothing deleted; 67 files `git mv`'d to
+`docs/_archive/`. Two distinct removals, and conflating them is how the tree got that big:
+_episodic_ material (audits, retros, completed migration plans — true on their date, not
+drifted) and _actively misleading_ docs (`networking.md` told you to `helm install traefik`,
+bypassing Flux; `gitops-responsibilities.md` asserted "FluxCD NOT YET DEPLOYED" for ten months;
+`infrastructure-diagrams.md` had 14 authoritative diagrams of a cluster with TrueNAS and Nebula
+that does not exist).
+
+**Built `docsgen`** — a portable Go module at `dev/docs-generator/`, on `PATH` in the dev shell.
+Read-only in this phase. First run: 108 broken links, 15 component-shape warnings.
+
+**Corrected a premise of mine along the way.** I had written that grouping directories without
+their own `kustomization.yaml` meant "the tree is wrong". The data says the opposite: `security/`
+with `crowdsec`/`falco`/`honeypots`/`iocaine` each being their own Flux Kustomization is the
+**correct** pattern. The real smell is one slug wrapping many deployable units —
+`monitoring/v2-otel` (16 nested), `media-experimental` (15), `operators` (8). The tool now
+_measures_ that rather than working around it.
+
+**Design record:** `docs/06-project-management/memory-knowledge-architecture.md` — the
+projection model (every layer is a lossy view of the one below; drift is a projection diverging
+from its source; read downward only as far as the question needs).
+
 ### 2026-09-18 (part 1) — Security campaign + three adversarial validation passes
 
 **Commits:** 43 · **Scope:** `infrastructure/base/security/**`, traefik, monitoring, CNPG fleet

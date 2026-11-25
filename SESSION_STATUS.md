@@ -240,6 +240,49 @@ run. Both found by reading evidence rather than trusting a green signal.
 
 ## Sessions
 
+### 2026-10-29/30 — utarr: a Chrome extension for Youtarr, and a verification habit that hid a real defect
+
+**Commits:** 48 (30 homelab · 18 `@catalyst-swiss-army-knife`) · **Scope:** `applications/youtarr/**`,
+`infrastructure/base/{databases/mariadb-operator,utarr-dist,authentik-lan-outpost}/**`,
+`docs/patterns/`, sibling repo `@catalyst-swiss-army-knife/src/applets/utarr/**`
+
+**Filed:** `TALOS-nsdv`, `TALOS-8pbo`, `TALOS-hj2m`, `TALOS-no64`, `TALOS-ksu6`, `TALOS-6ii9`,
+`TALOS-21tk`, `TALOS-73nv`, `TALOS-bw0e`, `TALOS-d3hi`, `TALOS-dtfw`
+**Closed:** `TALOS-nsdv`, `TALOS-8pbo`, `TALOS-hj2m`, `TALOS-no64`
+**Carried:** `TALOS-d3hi` (P1 — shared plaintext password **at tip** in a public repo; now parented
+to `TALOS-tvaw`, which exists precisely because rotation tickets outlive their sessions, and this
+one did for 26 days), `TALOS-dtfw` (metube/tubesync/MariaDB still open east-west), `TALOS-ksu6`
+(the tubesync→Youtarr migration this session was opening the door for)
+
+> Backfilled on 2026-11-25 — this session was never closed out and later entries were written
+> above it. Placed in date order rather than at the top.
+
+**Landed.** tubesync's 502s were SQLite WAL on NFS dying by SIGBUS (gotcha #67), so Youtarr
+replaced it: `mariadb-operator` added to the `databases` namespace following the CNPG convention,
+Youtarr deployed writing into the Plex library path, Authentik forward-auth in front, and a
+BasicAuth-gated `/api/videos/download` route for a new **utarr** applet in the swiss-army-knife
+extension (detect video/channel/playlist → one-click download or clipboard handoff). Distribution
+is a self-signed CRX on a `utarr-dist` nginx host plus a Chrome enterprise policy — written up as a
+reusable pattern in `docs/patterns/self-hosted-chrome-extension.md`.
+
+**Found, not built — and this is the part worth reading.** Mid-session, SSO broke cluster-wide:
+~2/3 of _fresh_ logins failed because the Authentik outpost keeps sessions in per-pod `/dev/shm`
+and ran 3 replicas. I first blamed and "fixed" the wrong thing twice (`sessionAffinity`, then
+Postgres env vars the binary never reads — its log said `using filesystem session backend` the
+whole time); single-replica was the actual fix. Then a review of my own work found seven defects,
+including two unhandled-promise bugs I had fixed in the popup and left in the options page, and a
+caption that claimed "URL copied" on first paint because a boolean cannot express "not yet".
+
+**Cost.** Two things stand out. I leaked two lines of private key material into the transcript —
+`2>/dev/null` made a healthy backup look empty, and removing the suppression printed the key body;
+full rotation followed, and the rule now is to verify a key restore by checksum, never by printing.
+And **every** live verification of `utarr-dist` used `curl -sk`, which skips exactly what Chrome
+enforces — the host was missing its exact SAN the entire time and no check could have shown it
+(gotchas #60, #61). A reviewer also claimed the Cilium keys in public history were still live by
+inferring from commit messages; comparing fingerprints showed they were already rotated, which is
+why `TALOS-bw0e` is P1 and not P0. The residual defect there is real: `.gitleaks-baseline.json`
+redaction **fails open** — it strips `RSA` plus its trailing space and keeps the body.
+
 ### 2026-10-19/20 — Four error sources removed, and a fork that OOMKilled the exporter it fixed
 
 **Commits:** 14 · **Scope:** `infrastructure/base/{security,monitoring,argocd}`, `applications/arr-stack/base`
@@ -544,37 +587,6 @@ Two rules were tautologies. The anti-vacuity gate contained the bug it existed t
 (`"10 components"` contains `"0 components"`). Eight golden files were silently untracked behind
 a blanket `*.txt` gitignore. None of it was visible as failure — everything reported success.
 
-### 2026-09-18 (part 2) — Docs as projection: prune, then build the machinery
-
-**Commits:** ~10 · **Scope:** `docs/**`, `dev/docs-generator/`, `flake.nix`, `Taskfile.yaml`
-
-**Filed:** `TALOS-f0sd` (parent epic) + `TALOS-hadr` `TALOS-kll3` `TALOS-0hlo` `TALOS-c0hj`
-`TALOS-osdj` `TALOS-05xr` `TALOS-mpbu` (E1–E7)
-**Closed:** `TALOS-4ca6` (W3 doc drift — superseded: this epic fixes the cause, not instances)
-**Carried:** `TALOS-kll3` is the next action
-
-**Pruned `docs/` 105 → 37 files, 33k → 7.3k lines.** Nothing deleted; 67 files `git mv`'d to
-`docs/_archive/`. Two distinct removals, and conflating them is how the tree got that big:
-_episodic_ material (audits, retros, completed migration plans — true on their date, not
-drifted) and _actively misleading_ docs (`networking.md` told you to `helm install traefik`,
-bypassing Flux; `gitops-responsibilities.md` asserted "FluxCD NOT YET DEPLOYED" for ten months;
-`infrastructure-diagrams.md` had 14 authoritative diagrams of a cluster with TrueNAS and Nebula
-that does not exist).
-
-**Built `docsgen`** — a portable Go module at `dev/docs-generator/`, on `PATH` in the dev shell.
-Read-only in this phase. First run: 108 broken links, 15 component-shape warnings.
-
-**Corrected a premise of mine along the way.** I had written that grouping directories without
-their own `kustomization.yaml` meant "the tree is wrong". The data says the opposite: `security/`
-with `crowdsec`/`falco`/`honeypots`/`iocaine` each being their own Flux Kustomization is the
-**correct** pattern. The real smell is one slug wrapping many deployable units —
-`monitoring/v2-otel` (16 nested), `media-experimental` (15), `operators` (8). The tool now
-_measures_ that rather than working around it.
-
-**Design record:** `docs/06-project-management/memory-knowledge-architecture.md` — the
-projection model (every layer is a lossy view of the one below; drift is a projection diverging
-from its source; read downward only as far as the question needs).
-
 <!-- /closeout:sessions -->
 
 ---
@@ -800,6 +812,42 @@ worth keeping is distilled up into this list first. Fuller detail lives in
     `managedFields` is empty no manager owns the field, so SSA has nothing to compare. themepark
     kept a deleted ServiceAccount this way and only died when the cold boot recreated its pods.
     Delete and recreate the object; a `0/N` Deployment with `FailedCreate` is the signature.
+59. **"Docs are wrong" and "docs drifted" need opposite remedies.** _Episodic_ material (audits,
+    retros, finished migration plans) was true on its date and should be archived, not corrected;
+    _actively misleading_ docs assert a false present (`helm install traefik`, "FluxCD NOT YET
+    DEPLOYED" for ten months) and must be deleted or fixed. Conflating them is how `docs/` reached
+    105 files. The remedy for drift is structural — shrink the surface, generate the facts — never
+    more diligence. Related: one slug wrapping many deployable units is the real smell, not a
+    grouping directory without its own `kustomization.yaml`.
+60. **`curl -k` is not evidence for anything a browser will do.** `-k` skips exactly the validation
+    a browser enforces, so a `-k` check passes against a cert Chrome refuses — that is how a
+    missing SAN survived _every_ live check of `utarr-dist`. The inverse also holds: Homebrew
+    `curl` carries its **own** CA bundle and ignores the macOS keychain, so `rc=60 unable to get
+    local issuer` is **not** evidence a browser will fail. Pass `--cacert`, judge `ssl_verify=0`.
+61. **`*.talos00` can never be made valid by trusting the CA.** A single-label parent makes the
+    wildcard invalid on Apple platforms, so each host needs an **exact SAN** (derived hourly by a
+    CronJob). A route created between runs is un-installable until it fires — and `-k` hides it.
+62. **`defaults write -dict-add` stores booleans as strings.** A Chrome `ExtensionSettings` policy
+    written that way yields `override_update_url => "true"`, not `true`; the override silently does
+    nothing and Chrome keeps using the manifest URL, with no error anywhere. Use
+    `plutil -replace -json` and confirm the type with `plutil -p`.
+63. **A readiness probe pointed at manually-published content deadlocks a fresh cluster.**
+    `utarr-dist`'s probe read `/updates.xml` from a PVC only a manual `kubectl cp` populates: on a
+    rebuild the probe can never pass → Deployment never Available → `wait: true` Kustomization red
+    forever → Service with no endpoints → 503. If a probe reads state git does not create, seed it.
+64. **A NetworkPolicy timeout proves nothing without an unpoliced control.** `rc=28` from a probe
+    pod is indistinguishable from broken DNS or a malformed probe. In the same run, hit a service
+    in the same namespace that has **no** policy; only if that returns 200 are the timeouts
+    enforcement. That control is also what proved metube is still open east-west (`TALOS-dtfw`).
+65. **An nginx server-level `types { ... }` block REPLACES the inherited mime map.** It does not
+    extend it, so declaring one type silently serves everything else as `octet-stream`. Set a
+    single type per-`location` with `default_type`.
+66. **Traefik `basicAuth` needs a single-key Secret.** A two-key Secret makes the router fail to
+    register — silently; the route just 404s. And `bcrypt` re-salts on every ESO refresh, so the
+    hash churns by design: do not read that churn as drift.
+67. **SQLite in WAL mode on NFS dies by SIGBUS.** WAL mmaps the `-shm` file, NFS cannot back that
+    mapping, and the fault arrives as SIGBUS killing the process mid-request (tubesync's 502s).
+    Any SQLite-backed app needs local-path, not `fatboy-nfs-appdata`.
 
 <!-- /closeout:gotchas -->
 
