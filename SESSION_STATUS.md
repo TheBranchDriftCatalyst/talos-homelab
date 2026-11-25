@@ -2,8 +2,9 @@
 
 <!-- closeout:header -->
 
-**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-11-06
-**Pick up here:** `TALOS-ozfe` (relocating the cluster — and `TALOS-ozfe.1` is a P0: `scripts/shutdown-cluster.sh` powers off 3 of 5 nodes and prints success) · **Deadline item:** the physical move itself; `TALOS-tvaw` remains the standing security debt, open since 2026-10-16
+**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-11-14
+**Pick up here:** `TALOS-fxo2.4` (P0 — MinIO's image no longer exists upstream; it survives only in one node's containerd cache, and Velero, the CNPG WAL archive and Mimir storage all sit behind it) · **Deadline item:** none; the relocation completed 2026-11-14 and `TALOS-tvaw` remains the standing security debt, open since 2026-10-16
+
 <!-- /closeout:header -->
 
 > Maintained by `/closeout-session`. Newest session first. The index keeps the **last 10**;
@@ -39,14 +40,22 @@ If you are here to do something else entirely, that is fine and probably correct
 
 ## Now / next
 
-### Time-boxed — `TALOS-ozfe`, shut the cluster down and bring it back
+### Now — `TALOS-fxo2.4`, MinIO's image does not exist upstream
 
-|                |                                                                                                                                                                                                                             |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Do not use the script | `TALOS-ozfe.1` (P0). `scripts/shutdown-cluster.sh` was written for ONE control plane: `CP_NAME=$name` overwrites rather than appends, so with three it powers off two workers and one CP, then prints "Safe to swap the UPS" while two control planes are still running. Its kubectl-less fallback is worse — it force-kills two CPs in parallel. |
-| Order that works | Workers plain `shutdown` (Talos drains); then ONE CP; then **both remaining CP drains before either shutdown** — after the second CP stops, etcd is 1-of-3, the API server stops accepting writes, and `kubectl drain` on the last one fails exactly then. Synology last off, first on. |
-| On the way back | Reverse. Synology first (NFS live **and** VMM starts the talos00 guest — it is a VM on the NAS, not a physical node), then CPs until etcd shows 3, then workers, then **uncordon all five** — drain state lives in etcd and survives the reboot. Never `talosctl bootstrap`. |
-| Network | Unchanged subnet/gateway, reservations intact, so the `validSubnets`/`advertisedSubnets`/CoreDNS pins all stay valid. |
+|  |  |
+| --- | --- |
+| What | `quay.io/minio/minio:RELEASE.2024-11-07T00-52-20Z` returns 401 and the repo reports **zero active tags**; an in-cluster pull of the same tag from Docker Hub also fails to resolve. Verified with a real pod, not a registry API probe — an earlier API probe 401'd on `:latest` too and proved nothing. |
+| Why it is first | The only reachable copy is in **one node's containerd cache**. Velero, the CNPG barman WAL archive and Mimir's blocks storage all sit behind MinIO, so a cache prune or a node rebuild takes out every backup path at once. |
+| Stopgap in place | `nodeSelector` pins it to that node, plus `platform-data` priority so it can preempt onto it. Both are recorded in `infrastructure/base/minio/tenant.yaml`. This is a stay of execution. |
+| Real fix | Mirror the cached image into the in-cluster Zot registry and repoint the Tenant. `talosctl` has no image export, so it needs a privileged pod with containerd socket access. Then audit every image in the repo for upstream availability — anything alive only in a node cache is the same landmine, and a cold boot is what detonates it. |
+
+### Next — `TALOS-fxo2.6`, boomtime-postgres deadlocked
+
+|  |  |
+| --- | --- |
+| State | Zero running instances. The designated primary's PVC is `dangling` (volume Bound, `pvcStatus: ready`, no pod) while a join pod waits to stream from a primary that never starts. Deadlocked since the 2026-11-07 rehearsal and unnoticed for a week. |
+| Do not chase | The Cluster's `phaseReason` blames the barman-cloud plugin. The plugin is up, its service is reachable from both operator nodes, and 22 of 23 clusters are healthy through it. That text is **stale status**, not a live cause — it misled this session twice. |
+| Approach | Trace CNPG's reconcile path to find what fails _before_ status is written. The data is intact on a `ready` PVC and nothing else depends on boomtime, so there is no pressure to guess. |
 
 ### Active — `TALOS-tvaw`, rotate every exposed credential
 
@@ -133,11 +142,65 @@ If you are here to do something else entirely, that is fine and probably correct
 | Reinstating goldilocks or VPA | Removed deliberately (`da4b3b82`). Its 1,808 err/h were missing RBAC to list the operator CRDs that own pods here, which was fixable — the operator's call was that the dashboard "barely works right". All 94 VPAs were `updateMode: Off`, so nothing ever acted on a recommendation. |
 | Moving hot-ones out of `media-private` (`TALOS-17hl`) | Costed, not forgotten. It needs the `scene-engine-metadata` Secret reflected (Secrets do not cross namespaces) **and** `STASH_URL` changed off the bare `http://stash:9999`. That turns a zero-diff ownership move into a live reconfiguration of the app's content source. |
 
+### Explicitly NOT next — pinning Cilium `devices`
+
+An open ticket proposed pinning Cilium's device list so auto-detection could not drift. **Do
+not.** The adversarial audit called it actively harmful: a name-based list reintroduces exactly
+the instability it targets (interface names are not stable across reboots — that is the
+suspected original trigger), and it would have to enumerate five differing NIC names in one
+DaemonSet-wide value. The MAC-based `ignore` patches on talos01/talos03/talos06 remove the
+ambiguity at source instead, and proved themselves at the move: two nodes were cabled into the
+wrong ports and stayed _dark_ rather than coming up half-broken. Closed as won't-do
+(`TALOS-fxo2.1`).
+
 <!-- /closeout:next -->
 
 ---
 
 <!-- closeout:sessions -->
+
+### 2026-11-06/14 — The cluster moved house: shutdown hardening, and five silent failures a reboot exposed
+
+**Commits:** 19 · **Scope:** `scripts/`, `configs/patches/`, `infrastructure/base/{priority-classes,kyverno-policies,minio,registry,traefik,catalyst-cnpg-appdb}`, `applications/tubesync`
+
+**Filed:** `TALOS-fxo2` + `.1`–`.6`
+**Closed:** `TALOS-ozfe.1`, `TALOS-fxo2.1` (won't-do), `TALOS-fxo2.2`, `TALOS-fxo2.3`, `TALOS-fxo2.5`
+**Carried:** `TALOS-fxo2.4` (MinIO's image no longer exists upstream), `TALOS-fxo2.6` (boomtime-postgres deadlocked), `TALOS-fxo2` (parent)
+
+The cluster was physically relocated and came back: 5/5 nodes, etcd reformed to 3/3 with no
+bootstrap, Flux 79/79. Both verify checks written after the rehearsal passed on their first
+real cold boot. What made that possible was a rehearsal a week earlier that went badly, and
+the eight days of hardening between.
+
+**The rehearsal found that a reboot is a different machine.** talos01 came back `Ready` with
+etcd 3/3 while its Cilium overlay was dead — `cilium-health` showed `Node: 1/1, Endpoints: 0/1`.
+It was the only dual-NIC node, both cabled to one subnet; Talos DHCPs every link and Cilium
+bound both, and upstream permits only one device for direct routing. It had worked for months
+— the reboot changed which device auto-detection picked. Both CoreDNS replicas sat on that
+node's peer, so every pod on talos01 lost DNS, `source-controller` could not resolve github,
+and 76 of 78 Kustomizations went red. One fault, four wrong-looking layers, 90 minutes to find.
+Fixed by ignoring the spare NIC **by MAC** (names are unstable — that is the point), later
+extended to talos03 and talos06.
+
+**Three fixes were self-inflicted and caught by audit, not by me.** Adding `--disable-eviction`
+to the control-plane drain covered 3 pods and missed the 41 CNPG instances on workers. Giving
+MinIO `platform-data` created a priority inversion that left zot — which 11 apps pull from —
+Pending behind it. The batch policy swept in the hourly etcd backup, demoting the one thing
+that makes a bad move recoverable. A fourth surfaced during the real shutdown: draining workers
+first killed Kyverno, and all three CP drains were then refused in **eight seconds**.
+
+**What the move itself proved.** The MAC patches earned their keep immediately — talos01 and
+talos06 were cabled into the wrong ports and stayed _dark_ rather than half-broken, a loud
+failure instead of the silent one. 47 pods came up carrying `platform-data`, confirming the
+one piece of reasoning that could not be tested beforehand. MinIO, zot and mimir self-healed in
+dependency order with no intervention, where the rehearsal had needed hand-evictions.
+
+**Cost, plainly.** A ~4h20m metrics gap (Alloy's backlog rejected as too old). zot's
+`scene-engine` index.json truncated in the rehearsal, still truncated — the CP drains failed
+again. `boomtime-postgres` has been deadlocked since rehearsal night and nobody noticed for a
+week. I twice treated a CNPG `phaseReason` as live when it is stale text, and twice reported
+a cause I had not verified: "the nodes are powered off, not miscabled" (our own ignore-patch
+produced that symptom) and "boomtime will self-heal" (it had already failed to for seven days).
 
 ### 2026-11-05/06 — Nav v2: a CRD + operator replaces the Python sidecar, and two bugs that looked identical
 
@@ -512,34 +575,6 @@ _measures_ that rather than working around it.
 projection model (every layer is a lossy view of the one below; drift is a projection diverging
 from its source; read downward only as far as the question needs).
 
-### 2026-09-18 (part 1) — Security campaign + three adversarial validation passes
-
-**Commits:** 43 · **Scope:** `infrastructure/base/security/**`, traefik, monitoring, CNPG fleet
-
-**Filed:** `TALOS-a13n` (resume epic), `TALOS-sahd`, `TALOS-kb2f`, `TALOS-9vb9`, `TALOS-d811`,
-`TALOS-cp18`, `TALOS-j6th`, `TALOS-66c7`, `TALOS-r0qe`, `TALOS-a83x`, `TALOS-lvec`,
-`TALOS-fksn`, `TALOS-y7qg`, `TALOS-5r0k`
-**Closed:** `TALOS-k5vm`, `TALOS-pnyo`, `TALOS-vy8s`, `TALOS-wn69`, `TALOS-ybtm`,
-`TALOS-yy3x`, `TALOS-5yrf`, `TALOS-yrq5`, `TALOS-urty`
-**Carried:** `TALOS-cscw` (Wave 2 remainder), `TALOS-4ca6` (Wave 3, deferred on purpose)
-
-Three isolated auditors swept the security tree; remediation ran all day; then three review
-passes, each of which found the _previous_ round's fix hadn't worked.
-
-**Landed:** Falco least-privilege (`privileged` → 4 caps, hostPaths 12→8); every CrowdSec LAPI
-hop now verifies TLS (PKI moved onto the shared homelab CA trust-manager already distributes);
-special-use IP filtering rewritten to CIDR _overlap_ matching; decision exporter given its own
-credential and made rotation-proof; CNPG 17.0 → 17.6 across all seven clusters; honeypot breach
-tripwire made **continuously self-testing** (canary CronJob + `HoneypotTripwireNotFiring`).
-
-**Found only by validation:** the novelty bouncer was pulling 9.9 MB of decisions every 30 s
-against its own 8 MB cap and had **stopped enforcing entirely**; the honeypot breach rules were
-blind for most of the day (gotcha #1).
-
-**Cost:** the campaign drifted into repairing controls that exist to watch other controls. The
-two worst self-inflicted outages were _optional tidying nothing asked for_, done mid-campaign
-on the enforcement path.
-
 <!-- /closeout:sessions -->
 
 ---
@@ -739,6 +774,32 @@ worth keeping is distilled up into this list first. Fuller detail lives in
     `KUBEBUILDER_ASSETS=""` skipped every envtest spec, and the task still exited 0 — so a
     webhook "proven against a real apiserver" had never run. Declare it in `go.mod` as a
     `tool`, and check a suite reports PASS counts rather than SKIPs before believing it.
+
+53. **A node `Ready` with healthy etcd can still have a dead pod-to-pod datapath.** `cilium-health`
+    splits it: `Node: 1/1, Endpoints: 0/1` means host routing fine, overlay dead. Every surfaced
+    symptom will name a different layer — Flux, DNS, webhooks. Probe DNS from a pod **pinned to
+    each node** (`spec.nodeName`); an unpinned probe lands next to CoreDNS and passes.
+54. **Two NICs on one subnet will silently isolate a node's overlay.** Talos DHCPs every link and
+    Cilium binds every addressed device, but only one can carry direct routing. Ignore the spare
+    **by MAC, never by name** — interface names are not stable across reboots, which is the
+    trigger. A cabling change is when this fires.
+55. **PDBs make a whole-cluster drain impossible, and eviction is the wrong tool for one.** "Will
+    enough replicas remain?" is permanently no when every node is going down, so CNPG primaries
+    never evict and die at power-off instead. Use `kubectl drain --disable-eviction` — it still
+    sends SIGTERM with the full grace period. And drain **all** nodes before powering **any** off:
+    draining does not stop etcd, so only the shutdown order is quorum-sensitive.
+56. **Traefik fetches plugin source from GitHub at container start.** A pod that starts before
+    WAN works drops every router referencing a plugin middleware — ~174 of them — while `/ping`
+    keeps it Ready. Expect this on a cold boot at a new site; the remedy is to bounce the
+    DaemonSet once egress is confirmed.
+57. **A Kyverno `mutateExisting` policy does nothing without `mutateExistingOnPolicyUpdate: true`.**
+    It installs, reports `Ready=True`, and silently never touches an already-admitted resource.
+    Always check the mutated object, and for a priority class check the **pod's** `.spec.priority`
+    — CNPG does not roll pods for a `priorityClassName` change.
+58. **A live object can hold a field git no longer declares, and Flux cannot prune it.** If its
+    `managedFields` is empty no manager owns the field, so SSA has nothing to compare. themepark
+    kept a deleted ServiceAccount this way and only died when the cold boot recreated its pods.
+    Delete and recreate the object; a `0/N` Deployment with `FailedCreate` is the signature.
 
 <!-- /closeout:gotchas -->
 
