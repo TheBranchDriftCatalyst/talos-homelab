@@ -234,8 +234,17 @@ Debug order when it does not appear:
 3. policy present but no extension — the update XML or the MIME type is wrong
 4. extension present but stale — version in `updates.xml` was not bumped
 
-**Cost of this approach:** policy install is per-machine and needs sudo. There is no MDM
-here, so it is not push-button across devices. That is the trade for not publishing.
+**Cost of this approach:** policy install is per-machine and needs sudo, so it is not
+push-button across devices. That is the trade for not publishing.
+
+**But "there is no MDM here" is false, and it matters.** `teakbookM5DJ` is managed by
+Addigy — which is why `~/.dotfiles` deliberately does *not* install Chrome there (the MDM
+deploys it root-owned and brew cannot sudo during activation). On an MDM-managed machine
+`/Library/Managed Preferences/` belongs to the MDM and **outranks** the
+`/Library/Preferences/` plist this pattern writes, so a locally-set policy can be silently
+overridden. Force-installing a personal extension on a work-managed Mac is also a policy
+question before a technical one. Treat MDM hosts as out of scope unless that is settled
+deliberately. Provisioning work is tracked in `TALOS-tflv`.
 
 ## Local development
 
