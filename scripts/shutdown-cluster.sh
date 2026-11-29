@@ -5,10 +5,13 @@
 # Shuts down all 5 Talos nodes in the correct order:
 #   1. etcd snapshot to THIS machine (off-cluster insurance)
 #   2. Cordon every node (stops new scheduling)
-#   3. Shut down all workers gracefully, in parallel; confirm offline by ping
-#   4. Drain ALL control planes while etcd still has quorum
-#   5. Shut down control planes one at a time, API endpoint last
-#   6. Final verification sweep — the script refuses to say "safe" unless
+#   3. Set failurePolicy=Ignore on DELETE-intercepting admission webhooks,
+#      backing them up first — otherwise the first drain strands their backend
+#      and every later drain is vetoed (see that stage's comment)
+#   4. Drain ALL nodes, while the full API is still up
+#   5. Shut down all workers gracefully, in parallel; confirm offline by ping
+#   6. Shut down control planes one at a time, API endpoint last
+#   7. Final verification sweep — the script refuses to say "safe" unless
 #      every node is CONFIRMED unreachable
 #
 # Usage:
@@ -26,6 +29,7 @@
 #   SNAPSHOT_DIR           where the etcd snapshot lands     (default $HOME)
 #   SKIP_SNAPSHOT=1        proceed even if the snapshot fails
 #   ALLOW_BROKEN_WEBHOOKS=1  proceed past the admission-webhook gate
+#   KEEP_WEBHOOK_POLICY=1  leave webhook failurePolicy alone (drains will fail)
 #   ALLOW_CONTEXT_MISMATCH=1 proceed if kubectl points at a different cluster
 #
 # shellcheck disable=SC2059  # colour vars in printf format strings are deliberate
@@ -110,7 +114,7 @@ refuse() {
   fi
 }
 
-STAGE_TOTAL=9
+STAGE_TOTAL=10
 stage_no=0
 stage_start_ts=0
 close_stage() {
@@ -219,6 +223,11 @@ fi
 # A webhook whose backend cannot schedule blocks the API server from
 # admitting the very pods that would bring that backend up — a cold-boot
 # deadlock at the new house. Worth refusing on, not just warning.
+#
+# Scope: this gate is about the state we LEAVE BEHIND for the next boot. It
+# says nothing about surviving this teardown — the webhooks it approves here
+# get evicted by our own drains a few stages later. That is the next stage's
+# job, not this one's.
 # ----------------------------------------------------------------------
 stage "Admission webhook backend gate"
 if $HAVE_KUBECTL; then
@@ -484,6 +493,120 @@ wait_offline() {
 }
 
 # ----------------------------------------------------------------------
+# Neutralise Fail-policy admission webhooks
+#
+# WHY THIS STAGE EXISTS. The previous design cordoned all five nodes and then
+# drained all five, on the stated theory that draining before any power-off
+# keeps "every webhook, operator and the full API alive for all five drains".
+# That theory is wrong, and it failed on 2026-11-29:
+#
+#   cordon EVERY node  ->  drain talos02-gpu first  ->  that node hosted
+#   kyverno-admission-controller  ->  the evicted Kyverno pods have nowhere to
+#   reschedule, because every node is now SchedulingDisabled  ->  kyverno-svc
+#   drops to zero endpoints  ->  validate.kyverno.svc-fail (failurePolicy=Fail)
+#   starts rejecting EVERY pod DELETE in the cluster  ->  the remaining four
+#   drains each fail in about four seconds.
+#
+# The backend does not have to be powered off to disappear: DRAINING the node
+# that hosts it is enough, and the blanket cordon makes the loss permanent. No
+# drain ordering fixes this either -- whichever node is drained last is hosting
+# the backend when it goes, so a Fail-policy webhook always self-blocks at the
+# end.
+#
+# So, before any drain: set failurePolicy=Ignore on the webhooks that intercept
+# DELETE. Ignore means "admit the request when the backend is unreachable",
+# which is exactly the semantics a teardown needs; policy ENFORCEMENT during a
+# full-cluster power-off is meaningless anyway.
+#
+# This PATCHES, it does not delete, and every object is dumped to $SNAPSHOT_DIR
+# first. Kyverno owns these objects at runtime (no ownerRefs, no Flux labels,
+# not in git -- the HelmRelease only sets chart values) and rebuilds them when
+# the admission controller starts, restoring its own failurePolicy. The backup
+# covers the case where it does not.
+#
+# Opt out with KEEP_WEBHOOK_POLICY=1 -- but expect the drains to be vetoed and
+# the pods to be stopped without eviction.
+# ----------------------------------------------------------------------
+stage "Neutralise Fail-policy admission webhooks"
+PATCHED_WEBHOOKS=()
+WEBHOOK_BACKUP_DIR="${SNAPSHOT_DIR:-$HOME}/talos-shutdown-webhooks-$(date +%Y%m%d-%H%M%S)"
+
+if [[ "${KEEP_WEBHOOK_POLICY:-0}" == "1" ]]; then
+  warn "KEEP_WEBHOOK_POLICY=1 — leaving failurePolicy alone; drains may be vetoed"
+elif ! $HAVE_KUBECTL; then
+  warn "skipped (no kubectl) — a Fail-policy webhook may veto every self-drain"
+elif ! command -v jq > /dev/null; then
+  refuse "jq not found; cannot safely rewrite webhook failurePolicy. Install jq, or re-run with KEEP_WEBHOOK_POLICY=1 and accept ungraceful pod stops."
+else
+  # A webhook can veto a drain only if it fails closed AND actually intercepts
+  # DELETE (explicitly, or via the '*' wildcard).
+  # -M on every jq call: jq >= 1.8 colourises JSON output even when it is not a
+  # TTY, and the ANSI escapes make the patch payload unparseable by kubectl.
+  blockers=$(kubectl get validatingwebhookconfigurations -o json 2> "$LOG_DIR/webhook-list.err" |
+    jq -rM '.items[]
+           | .metadata.name as $cfg
+           | select([ .webhooks[]
+                      | select(.failurePolicy == "Fail")
+                      | select([.rules[]?.operations[]?] | any(. == "DELETE" or . == "*"))
+                    ] | length > 0)
+           | $cfg' || true)
+
+  if [[ -z "$blockers" ]]; then
+    ok "no Fail-policy webhook intercepts DELETE — nothing to neutralise"
+  else
+    $DRY_RUN || mkdir -p "$WEBHOOK_BACKUP_DIR"
+    while IFS= read -r cfg; do
+      [[ -z "$cfg" ]] && continue
+      if $DRY_RUN; then
+        printf "  ${DIM}[dry-run]${NC} back up + patch failurePolicy=Ignore on %s\n" "$cfg"
+        PATCHED_WEBHOOKS+=("$cfg")
+        continue
+      fi
+      if ! kubectl get validatingwebhookconfiguration "$cfg" -o yaml \
+        > "$WEBHOOK_BACKUP_DIR/$cfg.yaml" 2> "$LOG_DIR/webhook-backup-$cfg.err"; then
+        refuse "could not back up $cfg — refusing to patch a webhook I cannot restore"
+        continue
+      fi
+      # Only the Fail webhooks move; an existing Ignore is left alone, so the
+      # restore diff stays minimal and honest.
+      jq_patch=$(kubectl get validatingwebhookconfiguration "$cfg" -o json |
+        jq -cM '[ .webhooks
+                 | to_entries[]
+                 | select(.value.failurePolicy == "Fail")
+                 | {op: "replace",
+                    path: ("/webhooks/" + (.key | tostring) + "/failurePolicy"),
+                    value: "Ignore"} ]')
+      if [[ "$jq_patch" == "[]" ]]; then
+        info "$cfg has no Fail webhook left — skipping"
+        continue
+      fi
+      if kubectl patch validatingwebhookconfiguration "$cfg" --type=json -p "$jq_patch" \
+        > "$LOG_DIR/webhook-patch-$cfg.log" 2>&1; then
+        ok "patched ${BOLD}$cfg${NC} → failurePolicy=Ignore ${DIM}(backup in $WEBHOOK_BACKUP_DIR)${NC}"
+        PATCHED_WEBHOOKS+=("$cfg")
+      else
+        refuse "failed to patch $cfg: $(tail -1 "$LOG_DIR/webhook-patch-$cfg.log" 2> /dev/null)"
+      fi
+    done <<< "$blockers"
+
+    # Prove the change took, rather than trusting the patch exit code.
+    if [[ ${#PATCHED_WEBHOOKS[@]} -gt 0 ]] && ! $DRY_RUN; then
+      still_failing=$(kubectl get validatingwebhookconfigurations -o json |
+        jq -rM '.items[] | .metadata.name as $c | .webhooks[]
+               | select(.failurePolicy == "Fail")
+               | select([.rules[]?.operations[]?] | any(. == "DELETE" or . == "*"))
+               | "\($c)/\(.name)"' || true)
+      if [[ -n "$still_failing" ]]; then
+        warn "these DELETE-intercepting webhooks are STILL failurePolicy=Fail:"
+        while IFS= read -r s; do [[ -n "$s" ]] && warn "  $s"; done <<< "$still_failing"
+      else
+        ok "verified: no DELETE-intercepting webhook fails closed any more"
+      fi
+    fi
+  fi
+fi
+
+# ----------------------------------------------------------------------
 # Drain EVERY node, before ANY node is powered off
 #
 # WHY ALL FIVE TOGETHER, AND WHY FIRST. Draining used to be split -- workers in
@@ -500,11 +623,17 @@ wait_offline() {
 # delete the backends it just approved.
 #
 # Draining a node does NOT stop its etcd or apiserver, so drain order is not
-# quorum-sensitive -- only the SHUTDOWN order is. Separating the two removes the
-# dependency: every webhook, operator and the full API are alive for all five
-# drains, and only then does anything power off.
+# quorum-sensitive -- only the SHUTDOWN order is. Separating the two means the
+# full API is up for all five drains, and only then does anything power off.
+#
+# What this ordering does NOT buy you is a live webhook backend. An earlier
+# version of this comment claimed "every webhook, operator and the full API are
+# alive for all five drains"; that was false, and 2026-11-29 proved it. See the
+# preceding stage: draining the FIRST node can evict the last reachable copy of
+# a webhook backend, and the blanket cordon stops it coming back. Draining
+# before power-off was never sufficient on its own.
 # ----------------------------------------------------------------------
-stage "Drain every node (while all webhooks are still alive)"
+stage "Drain every node (full API up, webhooks already neutralised)"
 if $HAVE_KUBECTL; then
   for _e in "${WORKERS[@]}" "${CPS[@]}"; do
     dname="${_e%:*}"
@@ -678,6 +807,14 @@ print_poweron_runbook() {
   printf "  4. ${BOLD}Uncordon everything${NC} (the nodes were cordoned by this script):\n"
   printf "       ${DIM}kubectl uncordon %s${NC}\n" "${all_nodes[*]}"
   printf "  5. Verify: ${DIM}task talos:health && kubectl get pods -A | grep -v Running${NC}\n"
+  if [[ ${#PATCHED_WEBHOOKS[@]} -gt 0 ]]; then
+    printf "  6. ${BOLD}Confirm Kyverno restored its own webhook failurePolicy${NC} — this script set\n"
+    printf "     it to Ignore so the drains could run:\n"
+    printf "       ${DIM}kubectl get validatingwebhookconfigurations -o json | jq -r '.items[] | .metadata.name as \$c | .webhooks[] | \"\\(\$c)/\\(.name) \\(.failurePolicy)\"'${NC}\n"
+    printf "     Patched this run: ${BOLD}%s${NC}\n" "${PATCHED_WEBHOOKS[*]}"
+    printf "     If anything is still Ignore once kyverno-admission-controller is Running,\n"
+    printf "     restore from the backup: ${DIM}kubectl apply -f %s/${NC}\n" "$WEBHOOK_BACKUP_DIR"
+  fi
   printf "  ${YELLOW}${BOLD}NEVER run 'talosctl bootstrap'${NC} — the nodes keep their STATE partition;\n"
   printf "  etcd rejoins on its own. Bootstrap would wreck the existing cluster state.\n\n"
 }

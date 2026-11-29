@@ -156,6 +156,68 @@ task talos:etcd-members
 kubectl get --raw /healthz
 ```
 
+### Whole-cluster shutdown: every drain after the first one fails
+
+Symptom — `task talos:shutdown-cluster` drains the first node fine, then every
+remaining drain fails in a few seconds with:
+
+```text
+Internal error occurred: failed calling webhook "validate.kyverno.svc-fail":
+  dial tcp 10.99.142.87:443: connect: no route to host
+```
+
+Cause: the script cordons **every** node before it drains any of them. Draining
+the first node evicts whatever admission-webhook backends lived there — Kyverno,
+typically — and because all five nodes are now `SchedulingDisabled`, those pods
+have nowhere to reschedule. `kyverno-svc` drops to zero endpoints, and
+`validate.kyverno.svc-fail` (`failurePolicy: Fail`) then rejects **every pod
+DELETE in the cluster**, including the drains.
+
+A backend does not have to be powered off to disappear — draining its node is
+enough. This is distinct from the 2026-11-06 incident (TALOS-fxo2.5), where the
+backend was lost to a _power-off_; the all-drains-first ordering fixed that case
+and does not fix this one. No drain ordering can: whichever node is drained last
+is hosting the backend when it goes.
+
+Fix: `scripts/shutdown-cluster.sh` now has a stage that sets
+`failurePolicy: Ignore` on every webhook that fails closed _and_ intercepts
+DELETE, before any drain, backing the originals up to `$SNAPSHOT_DIR` first. On
+this cluster that is five configurations, not just Kyverno's:
+`kyverno-resource-validating-webhook-cfg`, `crossplane-no-usages`,
+`externalsecret-validate`, `secretstore-validate`, `virt-operator-validator`.
+
+These objects are owned by their operators at runtime, not by Flux or git, so
+each operator rebuilds its own `failurePolicy` on startup. **Confirm that on
+bring-up**, and restore from the backup directory if anything is still `Ignore`
+once the owning controller is `Running`:
+
+```bash
+kubectl get validatingwebhookconfigurations -o json \
+  | jq -rM '.items[] | .metadata.name as $c | .webhooks[]
+            | "\($c)/\(.name) \(.failurePolicy)"' | grep Ignore
+kubectl apply -f ~/talos-shutdown-webhooks-<timestamp>/   # only if needed
+```
+
+`KEEP_WEBHOOK_POLICY=1` skips the stage — but then the drains are vetoed and
+pods are stopped without eviction, which is the path that truncated zot's
+`index.json`.
+
+### Whole-cluster shutdown: one drain times out at 600s
+
+Different failure, mostly benign. If a node was already part of an abandoned
+shutdown, its kubelet may stop garbage-collecting terminal pod objects, and
+`kubectl drain` waits out `DRAIN_TIMEOUT` for pods whose containers already
+exited. Check whether anything is genuinely still running before worrying:
+
+```bash
+kubectl get pods -A --field-selector spec.nodeName=<node> -o json \
+  | jq -rM '[.items[] | select(.status.phase=="Running" or .status.phase=="Pending")
+             | select(((.metadata.ownerReferences//[])|map(.kind)|index("DaemonSet"))==null)] | length'
+```
+
+`0` means every surviving pod is DaemonSet-managed — which drain ignores by
+design — and the node is safe to power off despite the timeout.
+
 ### Common Issues
 
 **Issue:** Node shows `NotReady`
