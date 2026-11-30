@@ -25,8 +25,9 @@
 # Env knobs:
 #   TALOSCONFIG            path to talosconfig   (default ./configs/talosconfig)
 #   CONTROL_PLANE_IP       API endpoint IP       (default 192.168.1.54)
-#   WORKER_WAIT_TIMEOUT    secs to wait for workers to die   (default 180)
-#   CP_WAIT_TIMEOUT        secs to wait per control plane    (default 180)
+#   WORKER_WAIT_TIMEOUT    secs to wait for workers to die   (default 420)
+#   CP_WAIT_TIMEOUT        secs to wait per control plane    (default 420)
+#                          ^ both must exceed kubelet shutdownGracePeriod (300s)
 #   FINAL_RECHECK_TIMEOUT  secs for the final verification   (default 60)
 #   SNAPSHOT_DIR           where the etcd snapshot lands     (default $HOME)
 #   SKIP_SNAPSHOT=1        proceed even if the snapshot fails
@@ -52,8 +53,18 @@ fi
 
 TALOSCONFIG="${TALOSCONFIG:-./configs/talosconfig}"
 CONTROL_PLANE_IP="${CONTROL_PLANE_IP:-192.168.1.54}"
-WORKER_WAIT_TIMEOUT="${WORKER_WAIT_TIMEOUT:-180}"
-CP_WAIT_TIMEOUT="${CP_WAIT_TIMEOUT:-180}"
+# THESE ARE COUPLED TO shutdownGracePeriod. Do not lower them in isolation.
+#
+# A node cannot power off until kubelet finishes graceful node shutdown, which is
+# allowed up to shutdownGracePeriod in configs/patches/all-kubelet-baseline.yaml
+# (currently 300s). These were 180s back when that was Talos's 30s default, and
+# raising the grace period without raising them left the waits SHORTER than the
+# shutdown they are waiting for: a node using its full budget would be reported
+# "NOT confirmed offline" and the script would print "NOT SAFE TO CUT POWER" for a
+# perfectly healthy graceful shutdown. Measured power-off times on 2026-11-30 were
+# 78-83s per node, so 420s is the grace period plus a wide margin.
+WORKER_WAIT_TIMEOUT="${WORKER_WAIT_TIMEOUT:-420}"
+CP_WAIT_TIMEOUT="${CP_WAIT_TIMEOUT:-420}"
 FINAL_RECHECK_TIMEOUT="${FINAL_RECHECK_TIMEOUT:-60}"
 PING_TIMEOUT="${PING_TIMEOUT:-2}" # seconds, on every platform (see node_is_up)
 
