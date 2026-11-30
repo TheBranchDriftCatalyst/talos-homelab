@@ -72,6 +72,33 @@ spec:
                       # a live PGDATA is worse than useless. This is the label half of the
                       # handoff; the ObjectStore + ScheduledBackup below are the half that
                       # guacamole was missing while still carrying this label.
+                      # SHUTDOWN BUDGET, sized to fit inside the node's graceful-shutdown
+                      # window. CNPG defaults stopDelay to 1800s (30 min).
+                      #
+                      # The CNPG docs do NOT document stopDelay driving the instance pod's
+                      # terminationGracePeriodSeconds, but the live fleet matched it exactly:
+                      # litellm-postgres-1 was observed with grace=1800 against the 1800s
+                      # default. Treat the mapping as observed, not guaranteed, and re-check
+                      # once this lands:
+                      #   kubectl get pod <cnpg-pod> \
+                      #     -o jsonpath='{.spec.terminationGracePeriodSeconds}'   # expect 150
+                      # Either way the change is sound: stopDelay bounds how long CNPG's own
+                      # shutdown takes, which is the part that has to fit in the window.
+                      #
+                      # kubelet's graceful node shutdown gives regular pods 240s (300s total
+                      # minus 60s reserved for critical pods -- see
+                      # configs/patches/all-kubelet-baseline.yaml). A pod asking for 1800s
+                      # does NOT get it: kubelet truncates it to whatever is left in the
+                      # phase, so Postgres would be SIGKILLed mid-checkpoint on every node
+                      # shutdown. Asking for less than the window and actually finishing is
+                      # strictly better than asking for 1800s and being cut off.
+                      #
+                      # 150s total with 120s of smart shutdown: Postgres gets a clean
+                      # CHECKPOINT and only falls back to fast shutdown if that overruns.
+                      # Both must stay comfortably under 240s; raise the kubelet window
+                      # first if these ever need to grow.
+                      stopDelay: 150
+                      smartShutdownTimeout: 120
                       inheritedMetadata:
                         labels:
                           velero.io/exclude-from-backup: "true"

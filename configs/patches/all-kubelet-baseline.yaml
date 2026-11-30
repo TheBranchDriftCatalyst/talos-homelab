@@ -38,6 +38,30 @@ machine:
       # Images then accumulate until the disk fills. 336h = 14 days.
       imageMaximumGCAge: 336h
 
+      # GRACEFUL NODE SHUTDOWN BUDGET. This is what actually stops the pods when a node
+      # powers off, and it is the ONLY mechanism that does so during a whole-cluster
+      # shutdown: scripts/shutdown-cluster.sh no longer cordons or drains, because
+      # draining a cluster you are powering off entirely moves pods nowhere and routes
+      # every stop through the admission chain — where a fail-closed webhook vetoed the
+      # whole teardown on 2026-11-29.
+      #
+      # Kubelet terminates pods locally through the container runtime: preStop hooks then
+      # SIGTERM, honouring each pod's terminationGracePeriodSeconds, with no eviction or
+      # DELETE call and therefore no webhook in the path.
+      #
+      # 300s total, of which the last 60s is reserved for critical/system pods, so regular
+      # pods get 240s. Talos's own default is 30s/10s — 20s for regular pods — which
+      # SIGKILLs Postgres, MinIO, ClickHouse and the Mimir ingesters.
+      #
+      # SIZING RULE: this must exceed the terminationGracePeriodSeconds of anything you
+      # care about, or kubelet truncates the pod to the time left in its phase. Raising it
+      # slows EVERY reboot and Talos upgrade by up to this much per node, so do not inflate
+      # it to cover one badly-behaved workload — fix the workload. CNPG ships an 1800s
+      # smart-shutdown default; that is capped in the Cluster manifests, not accommodated
+      # here.
+      shutdownGracePeriod: 300s
+      shutdownGracePeriodCriticalPods: 60s
+
       # maxPods is deliberately NOT set here. See patches/maxpods-*.yaml.
       #
       # ⚠️ TALHELPER APPLIES THE GLOBAL `patches:` LIST *AFTER* EACH NODE'S OWN `patches:`.

@@ -3,9 +3,11 @@ type: runbook
 status: current
 covers:
   - path:configs/talconfig.yaml
+  - path:configs/patches/all-kubelet-baseline.yaml
   - path:dev/Taskfile.talos.yaml
+  - path:scripts/shutdown-cluster.sh
 freshness: tracks-code
-bluf: Drain, shut down through the Talos API rather than the power button, then verify etcd quorum before uncordoning — and never re-bootstrap a node that still has surviving peers.
+bluf: One node going down for maintenance gets drained; a whole cluster going down never does — it relies on kubelet graceful node shutdown, so the budget lives in shutdownGracePeriod, not in the script. Always shut down through the Talos API rather than the power button, and never re-bootstrap a node that still has surviving peers.
 ---
 
 # Talos Node Shutdown & Restart Procedure
@@ -55,6 +57,8 @@ talosctl --nodes <node-ip> shutdown
 ```
 
 To take the _whole_ cluster down (workers in parallel, control planes last) use `task talos:shutdown-cluster`, which runs `scripts/shutdown-cluster.sh` — it sequences the nodes so etcd loses quorum last.
+
+That script does **not** drain, and that is deliberate: see [Why the whole-cluster shutdown does not drain](#why-the-whole-cluster-shutdown-does-not-drain). Steps 1 and 6 below (drain, uncordon) apply to **single-node** maintenance only.
 
 **What happens:**
 
@@ -156,67 +160,63 @@ task talos:etcd-members
 kubectl get --raw /healthz
 ```
 
-### Whole-cluster shutdown: every drain after the first one fails
+### Why the whole-cluster shutdown does not drain
 
-Symptom — `task talos:shutdown-cluster` drains the first node fine, then every
-remaining drain fails in a few seconds with:
+`scripts/shutdown-cluster.sh` deliberately does **not** cordon and does **not**
+drain. It takes an etcd snapshot, then runs `talosctl shutdown --force` over the
+nodes in order and ping-verifies each one. That is the whole shutdown.
 
-```text
-Internal error occurred: failed calling webhook "validate.kyverno.svc-fail":
-  dial tcp 10.99.142.87:443: connect: no route to host
-```
+**Draining a cluster you are powering off entirely is both useless and
+dangerous.** Drain exists to move workloads _somewhere else_; in a full shutdown
+there is no somewhere else, so every evicted pod just goes `Pending`. What the
+drain does buy you is an API round-trip through the admission chain for every
+single pod — and on 2026-11-29 that deadlocked the entire teardown:
 
-Cause: the script cordons **every** node before it drains any of them. Draining
-the first node evicts whatever admission-webhook backends lived there — Kyverno,
-typically — and because all five nodes are now `SchedulingDisabled`, those pods
-have nowhere to reschedule. `kyverno-svc` drops to zero endpoints, and
-`validate.kyverno.svc-fail` (`failurePolicy: Fail`) then rejects **every pod
-DELETE in the cluster**, including the drains.
+- The script cordoned **every** node, then drained them in order.
+- The first drain (talos02-gpu) evicted `kyverno-admission-controller`.
+- With all five nodes `SchedulingDisabled`, those pods could never reschedule.
+- `kyverno-svc` dropped to zero endpoints, so `validate.kyverno.svc-fail`
+  (`failurePolicy: Fail`) began rejecting **every pod DELETE in the cluster**.
+- The remaining four drains each failed in about four seconds.
 
-A backend does not have to be powered off to disappear — draining its node is
-enough. This is distinct from the 2026-11-06 incident (TALOS-fxo2.5), where the
-backend was lost to a _power-off_; the all-drains-first ordering fixed that case
-and does not fix this one. No drain ordering can: whichever node is drained last
-is hosting the backend when it goes.
+A webhook backend does not have to be powered off to disappear — draining its
+node is enough, and the blanket cordon made the loss permanent. This is a
+_different_ bug from the 2026-11-06 incident (TALOS-fxo2.5), where the backend
+was lost to a power-off; the all-drains-first ordering fixed that case and
+cannot fix this one. No drain ordering can, because whichever node is drained
+last is hosting the backend when it goes.
 
-Fix: `scripts/shutdown-cluster.sh` now has a stage that sets
-`failurePolicy: Ignore` on every webhook that fails closed _and_ intercepts
-DELETE, before any drain, backing the originals up to `$SNAPSHOT_DIR` first. On
-this cluster that is five configurations, not just Kyverno's:
-`kyverno-resource-validating-webhook-cfg`, `crossplane-no-usages`,
-`externalsecret-validate`, `secretstore-validate`, `virt-operator-validator`.
+Instead, pods are stopped by **kubelet graceful node shutdown**, which Talos
+enables by default. Kubelet terminates pods locally through the container
+runtime — preStop hooks, then SIGTERM, honouring each pod's
+`terminationGracePeriodSeconds` — without ever calling the eviction or DELETE
+API. [No admission webhook is in that path][k8s-node-shutdown], so nothing can
+veto it, and it keeps working after the API server is gone.
 
-These objects are owned by their operators at runtime, not by Flux or git, so
-each operator rebuilds its own `failurePolicy` on startup. **Confirm that on
-bring-up**, and restore from the backup directory if anything is still `Ignore`
-once the owning controller is `Running`:
+[k8s-node-shutdown]: https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown
 
-```bash
-kubectl get validatingwebhookconfigurations -o json \
-  | jq -rM '.items[] | .metadata.name as $c | .webhooks[]
-            | "\($c)/\(.name) \(.failurePolicy)"' | grep Ignore
-kubectl apply -f ~/talos-shutdown-webhooks-<timestamp>/   # only if needed
-```
+`--force` on `talosctl shutdown` skips only Talos's own cordon-and-drain. It
+does **not** skip the graceful service stop, and it does not make the shutdown
+ungraceful.
 
-`KEEP_WEBHOOK_POLICY=1` skips the stage — but then the drains are vetoed and
-pods are stopped without eviction, which is the path that truncated zot's
-`index.json`.
+> **This design depends on one config value, not on the script.** The time
+> budget is `shutdownGracePeriod` / `shutdownGracePeriodCriticalPods` in
+> [`configs/patches/all-kubelet-baseline.yaml`](../../configs/patches/all-kubelet-baseline.yaml),
+> set to `300s` / `60s` so regular pods get 240s. Talos's own default is
+> 30s/10s — only 20s for regular pods — which SIGKILLs Postgres, MinIO,
+> ClickHouse and the Mimir ingesters. If you ever see databases dying hard on
+> shutdown, check that value first.
 
-### Whole-cluster shutdown: one drain times out at 600s
+Because kubelet truncates a pod to the time left in its phase, anything asking
+for more than the window silently loses the difference. CNPG defaults
+`stopDelay` to 1800s, so the composite pins it to 150s with a 120s smart
+shutdown in
+[`catalyst-cnpg-appdb/composition.yaml`](../../infrastructure/base/catalyst-cnpg-appdb/composition.yaml).
+Keep both comfortably under the regular-pod window; if a workload genuinely
+needs longer, raise the kubelet window rather than letting the pod overrun it.
 
-Different failure, mostly benign. If a node was already part of an abandoned
-shutdown, its kubelet may stop garbage-collecting terminal pod objects, and
-`kubectl drain` waits out `DRAIN_TIMEOUT` for pods whose containers already
-exited. Check whether anything is genuinely still running before worrying:
-
-```bash
-kubectl get pods -A --field-selector spec.nodeName=<node> -o json \
-  | jq -rM '[.items[] | select(.status.phase=="Running" or .status.phase=="Pending")
-             | select(((.metadata.ownerReferences//[])|map(.kind)|index("DaemonSet"))==null)] | length'
-```
-
-`0` means every surviving pod is DaemonSet-managed — which drain ignores by
-design — and the node is safe to power off despite the timeout.
+Single-node maintenance is the opposite case and **should** still drain — see
+[Step 1](#step-1-drain-the-node). There, workloads really can move elsewhere.
 
 ### Common Issues
 
