@@ -1,0 +1,32 @@
+# talos06 ONLY. Raises the fleet-wide maxPods: 200 up to 250.
+#
+# ⚠️ ORDER MATTERS, and this file REPLACES maxpods-200.yaml in talos06's patch list
+# rather than layering on top of it — the same convention talos03-maxpods.yaml uses.
+# Two patches both setting maxPods is a silent coin-flip; only one may be listed.
+#
+# WHY. talos06 is where pinned workloads accumulate: local-path PVs bind their pods to
+# it permanently, and several workloads carry a hard
+# nodeSelector kubernetes.io/hostname=talos06. Nothing that lands there can be moved
+# off by the scheduler, so its pod count only ever grows. On 2026-12-03 it held 205
+# pods while every other node held 18-68.
+#
+# On that cold boot it hit the 200 cap and the scheduler began reporting
+# "Too many pods" — while the node still had ~6.7Gi memory and ~12% CPU unused. Ten
+# workloads that CAN ONLY run here (loki-0, opensim, booksonic, chaptarr, libation,
+# lobe-chat, chi-plausible, the two i915 GPU workers, vpn-rotator) sat Pending with
+# nowhere else to go. Freeing memory did not help, because memory was never the
+# binding limit — the pod count was.
+#
+# 250 is sized from headroom, not optimism: 62.7Gi allocatable and 15600m CPU. Compare
+# talos03, capped DOWN to 60 precisely because it has 12.8Gi and wedged on memory
+# exhaustion. This node is the opposite case.
+#
+# THIS RAISES A CEILING, IT DOES NOT CREATE RESOURCES. CPU and memory still bound what
+# actually schedules; when this was written the pending set needed 2335m CPU against
+# ~1820m free, so the cap was necessary but NOT sufficient. If pods sit Pending here
+# reporting "Insufficient cpu/memory" rather than "Too many pods", the fix is to move
+# movable work off this node (TALOS-0ej4) — not to raise this number again.
+machine:
+  kubelet:
+    extraConfig:
+      maxPods: 250
