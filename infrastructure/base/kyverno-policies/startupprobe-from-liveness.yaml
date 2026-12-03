@@ -91,6 +91,19 @@ spec:
         any:
           - resources:
               kinds: ['Pod']
+              # CREATE ONLY — never UPDATE. Without this the rule also mutates pod
+              # UPDATEs, and the API server only permits image/activeDeadlineSeconds/
+              # tolerations/terminationGracePeriodSeconds to change on an existing pod.
+              # So any controller doing a metadata-only pod update gets a startupProbe
+              # injected into its submitted object and the whole request is rejected:
+              #   Pod "x" is invalid: spec: Forbidden: pod updates may not change fields
+              #   other than ...  @@ -"StartupProbe": null, +"StartupProbe": {...}
+              # On 2026-12-02 this stopped the Dragonfly operator from ever setting
+              # role=master, so argocd-dragonfly and authentik-cache sat in phase
+              # Configuring with EMPTY EndpointSlices — ArgoCD login died on
+              # 'dial tcp <clusterIP>:6379: connect: no route to host'.
+              # This breaks ANY operator that updates pods, not just Dragonfly.
+              operations: ['CREATE']
       exclude:
         any:
           # Kyverno cannot mutate kube-system and the other control-plane
@@ -131,6 +144,19 @@ spec:
         any:
           - resources:
               kinds: ['Pod']
+              # CREATE ONLY — never UPDATE. Without this the rule also mutates pod
+              # UPDATEs, and the API server only permits image/activeDeadlineSeconds/
+              # tolerations/terminationGracePeriodSeconds to change on an existing pod.
+              # So any controller doing a metadata-only pod update gets a startupProbe
+              # injected into its submitted object and the whole request is rejected:
+              #   Pod "x" is invalid: spec: Forbidden: pod updates may not change fields
+              #   other than ...  @@ -"StartupProbe": null, +"StartupProbe": {...}
+              # On 2026-12-02 this stopped the Dragonfly operator from ever setting
+              # role=master, so argocd-dragonfly and authentik-cache sat in phase
+              # Configuring with EMPTY EndpointSlices — ArgoCD login died on
+              # 'dial tcp <clusterIP>:6379: connect: no route to host'.
+              # This breaks ANY operator that updates pods, not just Dragonfly.
+              operations: ['CREATE']
       exclude:
         any:
           - resources:
@@ -161,6 +187,19 @@ spec:
         any:
           - resources:
               kinds: ['Pod']
+              # CREATE ONLY — never UPDATE. Without this the rule also mutates pod
+              # UPDATEs, and the API server only permits image/activeDeadlineSeconds/
+              # tolerations/terminationGracePeriodSeconds to change on an existing pod.
+              # So any controller doing a metadata-only pod update gets a startupProbe
+              # injected into its submitted object and the whole request is rejected:
+              #   Pod "x" is invalid: spec: Forbidden: pod updates may not change fields
+              #   other than ...  @@ -"StartupProbe": null, +"StartupProbe": {...}
+              # On 2026-12-02 this stopped the Dragonfly operator from ever setting
+              # role=master, so argocd-dragonfly and authentik-cache sat in phase
+              # Configuring with EMPTY EndpointSlices — ArgoCD login died on
+              # 'dial tcp <clusterIP>:6379: connect: no route to host'.
+              # This breaks ANY operator that updates pods, not just Dragonfly.
+              operations: ['CREATE']
       exclude:
         any:
           - resources:
