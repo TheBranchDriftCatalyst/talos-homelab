@@ -165,3 +165,191 @@ data:
       - model: authentik_policies.policybinding
         identifiers: {target: !Find [authentik_core.application, [slug, boomtime]], group: !Find [authentik_core.group, [name, cluster-admin]], order: 1}
         attrs: {enabled: true}
+
+      # ---------------------------------------------------------------------
+      # 4. ISOLATED APP USERS (boom-93f.1.4)
+      #
+      # WHY THIS EXISTS. The two bindings above are both SHARED groups:
+      # `talos-apps` is bound to ~13 applications in this directory, and
+      # `cluster-admin` is the operator group. Neither can express "this person
+      # may use boomtime and nothing else", so until now there was no way to
+      # admit someone to boomtime alone.
+      #
+      # Note also that the boomtime-admin / -full / -light groups above grant NO
+      # access — they only feed boomtime's BOOM_AUTHENTIK_GROUP_TO_ROLE role
+      # mapping. Access and role are two disjoint group sets here. A user placed
+      # only in `boomtime-light` is DENIED at this application; a user in only
+      # `talos-apps` is admitted and then falls back to the light tier. That
+      # split is the trap this section is designed around.
+      #
+      # `boomtime-users` is the first group that is BOTH: bound to this
+      # application and only this one, and named in boomtime's role map as the
+      # light tier. One group, one app.
+      # ---------------------------------------------------------------------
+      - model: authentik_core.group
+        id: boomtime-users-group
+        identifiers:
+          name: boomtime-users
+        attrs:
+          is_superuser: false
+      # Added at order 2 ALONGSIDE the existing bindings, not replacing them —
+      # policy_engine_mode is `any`, so this widens admission to
+      # (talos-apps OR cluster-admin OR boomtime-users). Removing talos-apps
+      # would lock every existing homelab user out of boomtime and is not what
+      # siloing new users requires.
+      - model: authentik_policies.policybinding
+        identifiers: {target: !Find [authentik_core.application, [slug, boomtime]], group: !KeyOf boomtime-users-group, order: 2}
+        attrs: {enabled: true}
+
+      # ---------------------------------------------------------------------
+      # 5. SELF-ENROLLMENT FLOW — slug `boomtime-enrollment`
+      #
+      # Reached directly at
+      #   https://auth.knowledgedump.space/if/flow/boomtime-enrollment/
+      # from boomtime's onboarding signup step. DELIBERATELY NOT wired as the
+      # brand's global `flow_enrollment` (see flow-branding-blueprint.yaml,
+      # where every flow_* is left unset): doing that would sprout a "Sign up"
+      # link on the login page of all ~13 applications sharing this IdP.
+      #
+      # THE SILOING MECHANISM is `create_users_group` on the user-write stage.
+      # It is a ForeignKey on authentik.stages.user_write.models.UserWriteStage
+      # (verified against the live 2025.12.4 image), and it forces EVERY user
+      # this flow creates into exactly that one group. It is not a default the
+      # user can alter and not a prompt they can influence — enrollment through
+      # this flow cannot produce a user in talos-apps, cluster-admin, or any
+      # role group. That is what makes "siloed to ONLY boomtime" structural
+      # rather than a convention someone has to remember.
+      #
+      # `user_type: external` keeps these out of the internal-user seat count,
+      # which is the correct type for app-only accounts.
+      #
+      # OPEN EXPOSURE, STATED PLAINLY: this is PUBLIC self-registration. Anyone
+      # who can reach the portal can mint a boomtime-users identity. It is
+      # bounded — one group, one application, and boomtime's own
+      # BOOM_OIDC_PROVISION_GROUPS gate means no other group can be
+      # autoprovisioned — but it is open. To make enrollment approval-gated
+      # instead, flip `create_users_as_inactive` to true below: the account is
+      # created and siloed but cannot log in until an operator activates it in
+      # Directory → Users. Consider that flip before advertising the signup CTA
+      # anywhere public. A captcha stage is the other obvious hardening and is
+      # not wired here.
+      #
+      # Model names + the stage/binding shape were taken from the image's own
+      # /blueprints/example/flows-enrollment-2-stage.yaml rather than written
+      # from memory, so they match this Authentik version exactly.
+      # ---------------------------------------------------------------------
+      - model: authentik_flows.flow
+        id: boomtime-enrollment-flow
+        identifiers:
+          slug: boomtime-enrollment
+        attrs:
+          name: Boomtime Enrollment
+          title: Create your Boomtime account
+          designation: enrollment
+          # Enrollment is for people who are NOT signed in; an authenticated
+          # visitor should be using the app, not re-enrolling.
+          authentication: require_unauthenticated
+
+      # Prompt fields. Named `boomtime-enrollment-field-*` so they can never
+      # collide with (or be silently reused by) authentik's own
+      # `default-enrollment-field-*` prompts.
+      - model: authentik_stages_prompt.prompt
+        id: boomtime-enrollment-field-username
+        identifiers:
+          name: boomtime-enrollment-field-username
+        attrs:
+          field_key: username
+          label: Username
+          type: username
+          required: true
+          placeholder: Username
+          placeholder_expression: false
+          order: 0
+      - model: authentik_stages_prompt.prompt
+        id: boomtime-enrollment-field-email
+        identifiers:
+          name: boomtime-enrollment-field-email
+        attrs:
+          field_key: email
+          label: Email
+          type: email
+          required: true
+          placeholder: Email
+          placeholder_expression: false
+          order: 1
+      - model: authentik_stages_prompt.prompt
+        id: boomtime-enrollment-field-password
+        identifiers:
+          name: boomtime-enrollment-field-password
+        attrs:
+          field_key: password
+          label: Password
+          type: password
+          required: true
+          placeholder: Password
+          placeholder_expression: false
+          order: 2
+      - model: authentik_stages_prompt.prompt
+        id: boomtime-enrollment-field-password-repeat
+        identifiers:
+          name: boomtime-enrollment-field-password-repeat
+        attrs:
+          field_key: password_repeat
+          label: Password (repeat)
+          type: password
+          required: true
+          placeholder: Password (repeat)
+          placeholder_expression: false
+          order: 3
+
+      - model: authentik_stages_prompt.promptstage
+        id: boomtime-enrollment-prompt
+        identifiers:
+          name: boomtime-enrollment-prompt
+        attrs:
+          fields:
+            - !KeyOf boomtime-enrollment-field-username
+            - !KeyOf boomtime-enrollment-field-email
+            - !KeyOf boomtime-enrollment-field-password
+            - !KeyOf boomtime-enrollment-field-password-repeat
+
+      - model: authentik_stages_user_write.userwritestage
+        id: boomtime-enrollment-user-write
+        identifiers:
+          name: boomtime-enrollment-user-write
+        attrs:
+          # always_create: this flow's only job is new accounts. Never let it
+          # write into a pending/existing user.
+          user_creation_mode: always_create
+          # THE SILO. Every user this flow creates lands in boomtime-users and
+          # nothing else.
+          create_users_group: !KeyOf boomtime-users-group
+          # External = app-only account, not an internal operator seat.
+          user_type: external
+          # Flip to true to make enrollment approval-gated (account created and
+          # siloed, but cannot log in until an operator activates it).
+          create_users_as_inactive: false
+
+      - model: authentik_stages_user_login.userloginstage
+        id: boomtime-enrollment-user-login
+        identifiers:
+          name: boomtime-enrollment-user-login
+
+      # Stage order: collect → create (siloed) → sign in. Orders are spaced so a
+      # later stage (captcha, email verification) can be inserted without
+      # renumbering.
+      - model: authentik_flows.flowstagebinding
+        identifiers:
+          target: !KeyOf boomtime-enrollment-flow
+          stage: !KeyOf boomtime-enrollment-prompt
+          order: 10
+      - model: authentik_flows.flowstagebinding
+        identifiers:
+          target: !KeyOf boomtime-enrollment-flow
+          stage: !KeyOf boomtime-enrollment-user-write
+          order: 20
+      - model: authentik_flows.flowstagebinding
+        identifiers:
+          target: !KeyOf boomtime-enrollment-flow
+          stage: !KeyOf boomtime-enrollment-user-login
+          order: 100
