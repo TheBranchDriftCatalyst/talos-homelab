@@ -39,7 +39,31 @@
 # if GA is ever activated, fold its tag into the same single rewrite too.
 
 ---
-# boomtime.knowledgedump.space — Plausible inject (data-domain per THIS host).
+# boomtime.knowledgedump.space — HyperDX RUM inject.
+#
+# PLAUSIBLE WAS REMOVED HERE (2026-12-04, operator decision: Plausible is no
+# longer used for boomtime). Only the RUM loader is injected now.
+#
+# NAME KEPT ON PURPOSE. `analytics-inject-boomtime` no longer injects anything
+# Plausible, so the name reads wrong — but it is referenced by boomtime's
+# IngressRoute, which lives in the BOOMTIME repo
+# (k8s/overlays/talos00-knowledgedump/ingressroute.yaml), not here. Renaming
+# would be a two-repo change that breaks RUM for the window between the two
+# merges, to fix a cosmetic problem. Left as-is deliberately.
+#
+# FOLLOW-UP, not done here: with Plausible gone boomtime no longer has a
+# pre-existing body rewriter, so per the rule at the top of
+# monitoring/v2-otel/hyperdx-rum/middlewares.yaml ("only apps with no existing
+# injector get a middleware in this file") its RUM tag now BELONGS in that file
+# as hyperdx-rum-inject-boomtime. That move is the rename above plus a boomtime
+# repo change; worth doing deliberately, not as a side effect of dropping
+# Plausible.
+#
+# STILL ONE REWRITE, and it must stay one. Even with a single tag to inject, do
+# not add a second rewriteBody to boomtime's chain to carry anything else --
+# chaining body rewriters is the documented SILENT failure in this cluster (the
+# second regex may never match and nothing reports it). Anything else boomtime
+# ever needs injected goes into THIS replacement string.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -50,19 +74,25 @@ spec:
     rewriteBody:
       lastModified: true
       rewrites:
-        # TWO tags, ONE rewrite -- see the header note on chaining. Plausible
-        # first (page analytics), then the HyperDX RUM loader (traces, console,
-        # session replay).
-        #
-        # data-mask-text="false" so the replay is watchable; data-mask-inputs is
-        # left at its default ON, which is what keeps anything typed into a form
-        # out of ClickHouse.
+        # data-mask-text="false" so the replay is watchable. data-mask-inputs is
+        # left at its DEFAULT (on), which is what keeps anything typed into a
+        # form out of ClickHouse -- load-bearing now that boomtime serves a
+        # public self-signup flow at /onboarding where visitors type a username,
+        # email and password. Do not add data-mask-inputs="false" here.
         - regex: "</head>"
-          replacement: '<script defer data-domain="boomtime.knowledgedump.space" src="https://analytics.knowledgedump.space/js/script.file-downloads.hash.outbound-links.pageview-props.tagged-events.js"></script><script src="/hyperdx-rum/rum.js" data-service="boomtime" data-mask-text="false" defer></script></head>'
+          replacement: '<script src="/hyperdx-rum/rum.js" data-service="boomtime" data-mask-text="false" defer></script></head>'
 
 ---
-# boomtime opt-in chain. Same shape as the shared `analytics` chain, but with the
-# boomtime-specific inject. Reference THIS from boomtime's IngressRoute in this repo.
+# boomtime opt-in chain.
+#
+# NOTE the missing `analytics-csp` compared with the amber chain below. That
+# middleware only ADDITIVELY widens an app's existing CSP to pre-authorize
+# Plausible + Google Tag Manager + GA hosts. boomtime contacts none of them now:
+# the RUM beacon is same-origin by construction (the loader derives its ingest
+# URL from its own src — see catalyst-rum/rum.js), and same-origin counts as
+# 'self' under any policy that already permits the app's own scripts. Keeping it
+# would be a header rewrite that pre-authorizes three third-party hosts the app
+# never calls.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -72,7 +102,6 @@ spec:
   chain:
     middlewares:
       - name: strip-accept-encoding
-      - name: analytics-csp
       - name: analytics-inject-boomtime
 
 ---

@@ -37,11 +37,19 @@ metadata:
     # Content is literal JSON (no ${VAR} interpolation intended) — keep Flux
     # envsubst away from it so a stray `${...}` can never mangle the registry.
     kustomize.toolkit.fluxcd.io/substitute: disabled
+  # boomtime flipped to inject:false on 2026-12-04 — Plausible is no longer used
+  # for boomtime, and its tag was dropped from the rewrite in
+  # infrastructure/base/analytics/sites-middlewares.yaml. The DOMAIN stays listed
+  # on purpose: this reconciler never deletes sites (see the header), so the site
+  # and its history still exist in Plausible and removing the line would claim
+  # otherwise. inject:false is the same honest "site exists, nothing injects"
+  # shape already used for amber.knowledgedump.space. boomtime's usage data now
+  # comes from HyperDX RUM instead.
 data:
   sites.json: |
     [
       {"domain":"knowledgedump.space"},
-      {"domain":"boomtime.knowledgedump.space","inject":true},
+      {"domain":"boomtime.knowledgedump.space","inject":false},
       {"domain":"amber.knowledgedump.space","inject":false},
       {"domain":"amberdark.net","inject":true}
     ]

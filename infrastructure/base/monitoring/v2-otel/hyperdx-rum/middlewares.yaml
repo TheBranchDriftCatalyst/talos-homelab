@@ -22,11 +22,20 @@
 #    media UIs and anything under media-private are the wrong place for this.
 #
 # WHERE THE OTHER APPS LIVE: boomtime and amberdark are instrumented too, but
-# NOT from this file. Both already carry a Plausible rewriteBody, and chaining
-# body rewriters is the silent failure described in rule 1 below -- so their RUM
-# tag is emitted from the SAME single rewrite as their Plausible tag, in
+# NOT from this file. Their RUM tag is emitted from a rewrite in
 # infrastructure/base/analytics/sites-middlewares.yaml. Look there, not here.
 # Only apps with no existing injector get a middleware in this file.
+#
+# amberdark is there for the original reason: it carries a Plausible
+# rewriteBody, and chaining body rewriters is the silent failure described in
+# rule 1 below, so its RUM tag shares that ONE rewrite with its Plausible tag.
+#
+# boomtime is there for HISTORICAL reasons only. Plausible was removed from it
+# on 2026-12-04, so it no longer has a competing injector and by the rule above
+# its tag now belongs in THIS file as hyperdx-rum-inject-boomtime. It was left
+# in place because the middleware name is referenced by boomtime's IngressRoute
+# in the BOOMTIME repo, so moving it is a two-repo change that would break RUM
+# between the two merges. Do that move deliberately, not opportunistically.
 #
 # Accept-Encoding is stripped by reusing traefik/strip-accept-encoding from the
 # analytics chain -- the rewriteBody plugin cannot match </head> in a gzip or
