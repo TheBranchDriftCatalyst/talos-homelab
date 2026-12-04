@@ -33,9 +33,12 @@ configMapGenerator:
   - name: dashboard-workload-ops
     files:
       - json/workload-ops.json
-  - name: dashboard-analytics-ops
-    files:
-      - json/analytics-ops.json
+  # dashboard-analytics-ops REMOVED 2026-12-04 — it visualised ONLY the Plausible stack
+  # (app/clickhouse-plausible/plausible-db pods, the public tracking router, the
+  # plausible-stats-exporter gauges and the site-reconciler CronJob), all of which were
+  # deleted. Its one non-Plausible row, "Injection Coverage", counted analytics-injected
+  # Traefik routers; the two routers that still inject (boomtime, amberdark) carry HyperDX
+  # RUM now and are covered by dashboard-catalyst-rum-ops below.
   - name: dashboard-catalyst-rum-ops
     files:
       - json/catalyst-rum-ops.json
@@ -157,7 +160,9 @@ resources:
   - resources/kubevirt-vm-ops.yaml
   - resources/network-ops.yaml
   - resources/traefik-ops.yaml
-  - resources/analytics-ops.yaml
+  # resources/analytics-ops.yaml deleted with the Plausible stack (2026-12-04). The
+  # `ops-analytics` Grafana folder it used (folders/ops.yaml) STAYS — catalyst-rum-ops
+  # lives in it too.
   - resources/catalyst-rum-ops.yaml
   - resources/workload-ops.yaml
   - resources/mongodb-ops.yaml

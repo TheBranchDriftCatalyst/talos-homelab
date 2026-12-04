@@ -280,7 +280,8 @@ Application deployments are **continuous and automated**. Developers push code, 
 - Infrastructure images: public registries (quay.io, ghcr.io, docker.io)
 - Application images: **ghcr.io** for anything built in CI (catalyst-ui, catalyst-data, boomtime);
   the in-cluster **Zot** registry at `registry.talos00` is for locally built / not-published images
-  (poisonarr, crossplane-demo flex + plausible exporter)
+  (poisonarr, crossplane-demo flex, catalyst-nav-operator; the plausible exporter was the
+  fourth until the Plausible stack was retired 2026-12-04)
 - Build and push application images before ArgoCD deployment
 - Tag images with git commit hash for traceability
 

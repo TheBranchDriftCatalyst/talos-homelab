@@ -1,7 +1,7 @@
 # catalyst-nav-operator.
 #
 # Build & push (no CI in this repo builds images — verified: no workflow, no Taskfile task and
-# no lefthook hook does, so this is manual like the plausible exporter's):
+# no lefthook hook does, so this is manual like the plausible exporter's was):
 #
 #   docker build --platform linux/amd64 \
 #     -t registry.talos00/talos00-registry/catalyst-nav-operator:v0.1.0 \
@@ -17,9 +17,11 @@
 # Then resolve the pushed digest and pin it in deployment.yaml — a mutable tag on a running
 # workload is an upgrade trigger, not a version.
 #
-# DIVERGENCE FROM THE PLAUSIBLE-EXPORTER PATTERN, stated because that pattern's header makes a
-# point of it: the exporter is "stdlib-only on purpose: no go.sum, no module downloads, builds
-# fully offline". This cannot be. A kubebuilder operator needs controller-runtime, so there IS
+# DIVERGENCE FROM THE PLAUSIBLE-EXPORTER PATTERN, stated because that pattern's header made a
+# point of it. (The exporter itself was DELETED on 2026-12-04 with the whole Plausible stack;
+# it lived at applications/crossplane-demo/plausible/exporter/ and is in git history only.)
+# The exporter was "stdlib-only on purpose: no go.sum, no module downloads, builds fully
+# offline". This cannot be. A kubebuilder operator needs controller-runtime, so there IS
 # a go.sum (committed) and there IS a module download step. The exporter's property was worth
 # having and is simply not available for this component.
 FROM golang:1.27-alpine AS build

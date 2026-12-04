@@ -4,16 +4,46 @@
 
 A **learning + smoke-test** stack (`TALOS-ja5`) that provisions **one minimal CR of every
 operator** in the cluster and a tiny Go `flex` service that pokes each backend and reports
-OK/FAIL/SKIPPED. It also hosts **Plausible Analytics** (`TALOS-4gg`), the only real
-user-facing app in here.
+OK/FAIL/SKIPPED.
 
-> **Current state: the demo half is PARKED at zero.** Under `TALOS-4gg` this namespace was cut
-> down to *Plausible-only*. `demo-flex`, `demo-celery-worker`, the Dragonfly, the RabbitMQ
+> **Current state: this namespace runs NOTHING.** Under `TALOS-4gg` the demo half was first
+> cut down to *Plausible-only*: `demo-flex`, `demo-celery-worker`, the Dragonfly, the RabbitMQ
 > cluster and the OpenSearch cluster all declare **`replicas: 0` in git**, and the Celery
 > `ScaledObject` carries `autoscaling.keda.sh/paused-replicas: "0"`. The CRs still exist and
-> reconcile — the operators just hold them at zero, so nothing from the smoke-test half is
-> running. Only Plausible + its CNPG Postgres + its Altinity ClickHouse are actually up.
-> Waking any of it back up is a manifest edit (Flux will revert a `kubectl scale`).
+> reconcile — the operators just hold them at zero. Then on **2026-12-04 Plausible itself was
+> retired whole** and `plausible/` was deleted, so the one real workload is gone too and the
+> per-file "demo paused (Plausible-only)" comments now mean "paused, and nothing else is
+> running either". Waking any of it back up is a manifest edit (Flux will revert a
+> `kubectl scale`).
+
+## Plausible removal (2026-12-04) — what was destroyed
+
+Deleting `plausible/` removes the `CatalystCNPGAppDB plausible-db` claim and the
+`ClickHouseInstallation plausible`. Both store on `local-path`, whose `reclaimPolicy` is
+**`Delete`** (asserted by `infrastructure/base/storage/tests/test_nfs_lifecycle_dr.py`), so
+their PVCs and the data on them go immediately and are **not recoverable from the cluster**:
+
+- **`plausible_events_db` in ClickHouse — every pageview/event ever recorded** for
+  `knowledgedump.space`, `boomtime.knowledgedump.space`, `amber.knowledgedump.space` and
+  `amberdark.net`. This had **no backup of any kind**: no barman/CNPG (it is not Postgres),
+  and the Velero `weekly-all` schedule runs with `snapshotVolumes: false` +
+  `defaultVolumesToFsBackup: false` and the CHI pods carried no opt-in volume annotation, so
+  Velero captured the manifests and none of the data. **This loss is permanent.**
+- **`plausible_db` in Postgres** — sites, site memberships, the owner user, Stats-API keys,
+  TOTP secrets, per-site timezone/dashboard settings. 3 CNPG instances × 2Gi. This one *was*
+  backed up: barman-cloud to `s3://cnpg-backups/plausible-db` in MinIO, daily at 03:15.
+  Deleting the claim deletes the `ObjectStore` and `ScheduledBackup` CRs, which stops new
+  backups and removes the recovery wiring — the **objects already in MinIO are not purged**
+  by that deletion, but nothing in git references them any more, so recovering would mean
+  re-creating an ObjectStore by hand. Verify/export before considering the bucket prefix
+  free to delete.
+
+Also removed with it: the `analytics-sites` registry ConfigMap, the site-reconciler
+Job/CronJob, the `plausible-stats-exporter` (and its `plausible-api-keys` ExternalSecret),
+the `plausible-secrets` ExternalSecret, all four `plausible*` IngressRoutes, the Authentik
+provider/application/LAN-callback for `plausible.talos00`, and the **Analytics Ops** Grafana
+dashboard. The 1Password item `plausible` (fields `secret-key-base`, `totp-vault-key`,
+`stats-api-key`) is **not** touched by git and must be cleaned up by hand if wanted.
 
 **The actual Crossplane bit is deliberately trivial** — a `provider-kubernetes` `Object` that
 renders a ConfigMap (`crossplane-made-this`). It exists to *demonstrate* Crossplane's
@@ -55,8 +85,11 @@ open http://localhost:8080/status                                 # HTML status 
 
 | URL | Exposure | What |
 | --- | --- | --- |
-| `https://plausible.talos00` | LAN-only (`lan-only`) **+ Authentik forward-auth** (`talos-admin` / `cluster-admin`); `http://` redirects to `https://` | Plausible **admin dashboard** |
-| `https://analytics.knowledgedump.space/js/*`, `/api/event` | Public (Cloudflare-proxied, external-dns-managed) | Plausible **tracker script + event ingest only** — everything else 404s |
+<!-- plausible.talos00 (LAN-only + Authentik) and analytics.knowledgedump.space (public
+     /js/ + /api/event tracking) were the two rows here until 2026-12-04. Both routes were
+     deleted with the Plausible stack; neither host has a backend any more. The
+     external-dns-created Cloudflare record for analytics.knowledgedump.space disappears with
+     the IngressRoute annotation that created it. -->
 | `demo-flex :8080/status` (Service `demo-flex:80` → pod `:8080`) | Cluster-internal (no ingress) — **currently 0 replicas** | flex OK/FAIL/SKIPPED HTML table |
 
 ---
@@ -77,7 +110,7 @@ open http://localhost:8080/status                                 # HTML status 
 | `argo-workflow.yaml` | Argo WorkflowTemplate `demo-hello` + SA/RBAC |
 | `celery/` | Celery worker + KEDA ScaledObject — *ScaledObject paused at 0* |
 | `flex/` | Go service that exercises every backend above, plus the MinIO tenant in ns `minio` (see `flex/README.md`) — *paused at `replicas: 0`* |
-| `plausible/` | Plausible Analytics (`TALOS-4gg`) — CNPG Postgres + Altinity ClickHouse + app, plus a sites registry + reconciler CronJob, a Stats-API Prometheus exporter, and a CNPG barman-cloud ObjectStore + ScheduledBackup |
+| ~~`plausible/`~~ | **DELETED 2026-12-04.** Was Plausible Analytics (`TALOS-4gg`) — CNPG Postgres + Altinity ClickHouse + app, a sites registry + reconciler CronJob, a Stats-API Prometheus exporter, and a CNPG barman-cloud ObjectStore + ScheduledBackup. See the removal note at the top for what data that destroyed. |
 | `tests/` | pytest integration suite (dev tooling, **not** part of the Flux build) |
 
 ### The Flux split (why `object/` is separate)
@@ -148,7 +181,9 @@ learning/smoke-test artifact.
 
 - `TALOS-ja5` — crossplane-demo: one minimal CR per operator + flex service + Celery/KEDA
 - `TALOS-4gg` — Plausible Analytics (CNPG Postgres + Altinity ClickHouse); also the reason the
-  demo half is parked at 0 replicas (Plausible-only)
+  demo half is parked at 0 replicas. **Retired 2026-12-04** — the stack is deleted; the only
+  surviving artifact is `infrastructure/base/analytics/`, kept because the HyperDX RUM injects
+  reuse its body-rewrite plumbing and middleware names
 - `TALOS-hk7i` — AWS S3 via Crossplane (`provider-aws-s3` + XBucket) — lives in
   `infrastructure/base/aws/`, referenced above for contrast
 - `TALOS-455u` — XGPUInstance POC-DEMO (same, `infrastructure/base/aws/`)

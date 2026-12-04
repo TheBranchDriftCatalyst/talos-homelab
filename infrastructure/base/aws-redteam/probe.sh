@@ -72,7 +72,6 @@ TALOS_HOSTS="apps.homepage.talos00 \
     obs.homepage.talos00 \
     omnitools.talos00 \
     opengym.talos00 \
-    plausible.talos00 \
     posterizarr.talos00 \
     posterr.talos00 \
     prowlarr.talos00 \
@@ -100,8 +99,10 @@ TALOS_HOSTS="apps.homepage.talos00 \
     whoami-tls.talos00 \
     whoami.priv.talos00 \
     windows-vnc.priv.talos00"
+# plausible.talos00 (TALOS_HOSTS) and analytics.knowledgedump.space (KD_HOSTS) were dropped
+# 2026-12-04: the Plausible stack was retired, both hosts have no backend, and probing a
+# nonexistent host just adds a permanent false "unreachable" to every report.
 KD_HOSTS="amber.knowledgedump.space \
-    analytics.knowledgedump.space \
     auth.knowledgedump.space \
     auth.priv.knowledgedump.space \
     bg.knowledgedump.space \

@@ -26,16 +26,21 @@
 # infrastructure/base/analytics/sites-middlewares.yaml. Look there, not here.
 # Only apps with no existing injector get a middleware in this file.
 #
-# amberdark is there for the original reason: it carries a Plausible
-# rewriteBody, and chaining body rewriters is the silent failure described in
-# rule 1 below, so its RUM tag shares that ONE rewrite with its Plausible tag.
+# BOTH are there for HISTORICAL reasons only, as of 2026-12-04. They landed in
+# the analytics file because each carried a Plausible rewriteBody and chaining
+# body rewriters is the silent failure described in rule 1 below -- so each RUM
+# tag had to share that app's ONE rewrite with its Plausible tag. Plausible has
+# since been retired from the cluster entirely, so neither app has a competing
+# injector any more and by the rule above both tags now belong in THIS file as
+# hyperdx-rum-inject-{boomtime,amberdark}.
 #
-# boomtime is there for HISTORICAL reasons only. Plausible was removed from it
-# on 2026-12-04, so it no longer has a competing injector and by the rule above
-# its tag now belongs in THIS file as hyperdx-rum-inject-boomtime. It was left
-# in place because the middleware name is referenced by boomtime's IngressRoute
-# in the BOOMTIME repo, so moving it is a two-repo change that would break RUM
-# between the two merges. Do that move deliberately, not opportunistically.
+# They were NOT moved, deliberately. The middleware names are referenced by
+# IngressRoutes in the BOOMTIME and AMBERDARK repos, so the move is a two-repo
+# change and the ordering is load-bearing: add the new middleware here, merge
+# the app repo to point at it, and only THEN remove the old one. Doing it in the
+# other order leaves an IngressRoute referencing a middleware that no longer
+# exists, which Traefik serves as a hard 500 on that route. Worth doing; not
+# worth doing as a side effect of something else.
 #
 # Accept-Encoding is stripped by reusing traefik/strip-accept-encoding from the
 # analytics chain -- the rewriteBody plugin cannot match </head> in a gzip or

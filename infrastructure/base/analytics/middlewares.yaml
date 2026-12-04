@@ -1,18 +1,41 @@
 ---
-# Central analytics-injection middleware chain (TALOS-4gg).
-# Opt an app in by adding ONE middleware ref to its IngressRoute:
-#     middlewares:
-#       - name: analytics
-#         namespace: traefik
-# Nothing here touches an app until it opts in. The Plausible host + snippet live ONLY in the
-# `analytics-inject-knowledgedump` middleware below — change them once, every opted-in app updates.
-# Works only for apps fronted by THIS Traefik; externally/statically-hosted sites embed the snippet
-# at source (pointing at the same analytics.knowledgedump.space).
+# Shared body-rewrite plumbing for injection middlewares (was: the central
+# Plausible-injection chain, TALOS-4gg).
+#
+# PLAUSIBLE WAS REMOVED FROM THIS FILE ENTIRELY on 2026-12-04 (operator decision:
+# Plausible is no longer used anywhere; the whole stack under
+# applications/crossplane-demo/plausible/ was deleted with it). Three objects went:
+#
+#   * `analytics-inject-knowledgedump` — injected the Plausible <script> for the apex
+#     data-domain=knowledgedump.space. Nothing injects at the apex now.
+#   * `analytics-csp`                  — additively widened an app's CSP to pre-authorize
+#     analytics.knowledgedump.space + www.googletagmanager.com + www.google-analytics.com.
+#     Its ONLY two consumers were the two Plausible chains. Nothing in the cluster talks to
+#     any of those three hosts any more (the GA dual-tag drop-in it pre-authorized was never
+#     activated — see TALOS-9bv), so keeping it would be a header rewrite that pre-authorizes
+#     three third-party hosts no app calls. Removed rather than left inert.
+#     NOTE the `rewriteHeaders` Traefik plugin it used STAYS declared in
+#     infrastructure/base/traefik/helmrelease.yaml — themepark's per-app CSP middlewares
+#     (infrastructure/base/themepark/middlewares.yaml) use the same plugin.
+#   * `analytics` (the chain)          — the apex opt-in handle. No IngressRoute in any repo
+#     referenced it, so deleting it breaks no route. (A route referencing a deleted
+#     middleware is a hard 500 in Traefik, which is why that was checked first.)
+#
+# WHAT IS LEFT AND WHY THIS FILE STILL EXISTS: `strip-accept-encoding` below. It is NOT
+# Plausible-specific and it has three live consumers outside this file:
+#   * `analytics-boomtime`           (sites-middlewares.yaml) — HyperDX RUM inject
+#   * `analytics-amber`              (sites-middlewares.yaml) — HyperDX RUM inject
+#   * `catalyst-nav-rum-grafana`     (monitoring/v2-otel/hyperdx-rum/middlewares.yaml)
+# Deleting it would break RUM on boomtime, amberdark AND grafana at once, because none of
+# those rewrites can match `</head>` in a gzip/brotli body.
 
 ---
-# 1) Force uncompressed upstream responses. The rewritebody plugin (v0.3.1) cannot rewrite a
-#    gzip/br body — it would see compressed bytes and the </head> match would never fire. Asking
-#    the backend for `identity` keeps the HTML plaintext so injection works.
+# Force uncompressed upstream responses. A body-rewrite plugin cannot rewrite a gzip/br
+# body — it would see compressed bytes and the `</head>` match would never fire. Asking the
+# backend for `identity` keeps the HTML plaintext so injection works.
+#
+# Lives here, in traefik ns, and is referenced cross-namespace by the HyperDX RUM chain in
+# ns monitoring. Moving it would be a multi-file, multi-namespace change for no gain.
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
 metadata:
@@ -22,65 +45,3 @@ spec:
   headers:
     customRequestHeaders:
       Accept-Encoding: "identity"
-
----
-# 2) Additive CSP fix. If (and only if) an app already sends a Content-Security-Policy, append the
-#    analytics origin to its script-src (load script.js) and connect-src (POST /api/event). This is
-#    ADDITIVE via regex — it does NOT replace the app's policy, so no existing restriction is weakened.
-#    Apps with NO CSP need nothing (the injected script isn't blocked). Apps whose CSP uses only
-#    default-src (no explicit script-src/connect-src) won't match — handle those per-app.
-#    Also pre-authorizes Google Analytics (googletagmanager.com / google-analytics.com) so the
-#    future GA dual-tag drop-in (see sites-middlewares.yaml) works without a second CSP edit —
-#    still purely additive. GA fires an <img> beacon, so google-analytics.com is added to img-src too.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: analytics-csp
-  namespace: traefik
-spec:
-  plugin:
-    rewriteHeaders:
-      rewrites:
-        - header: "Content-Security-Policy"
-          regex: "script-src ([^;]*)"
-          replacement: "script-src $1 https://analytics.knowledgedump.space https://www.googletagmanager.com https://www.google-analytics.com"
-        - header: "Content-Security-Policy"
-          regex: "connect-src ([^;]*)"
-          replacement: "connect-src $1 https://analytics.knowledgedump.space https://www.googletagmanager.com https://www.google-analytics.com"
-        - header: "Content-Security-Policy"
-          regex: "img-src ([^;]*)"
-          replacement: "img-src $1 https://www.google-analytics.com"
-
----
-# 3) THE REGISTRY: inject the Plausible tracker before </head>. This is the single source of truth
-#    for the analytics host + script extensions + tracked data-domain. The inline `window.plausible`
-#    queue stub is intentionally OMITTED here (it would need CSP 'unsafe-inline'/a hash and is only
-#    useful when the PAGE itself fires custom plausible() events — injected apps don't). Add more
-#    sites by copying this middleware with a different data-domain and its own chain.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: analytics-inject-knowledgedump
-  namespace: traefik
-spec:
-  plugin:
-    rewriteBody:
-      lastModified: true
-      rewrites:
-        - regex: "</head>"
-          replacement: '<script defer data-domain="knowledgedump.space" src="https://analytics.knowledgedump.space/js/script.file-downloads.hash.outbound-links.pageview-props.tagged-events.js"></script></head>'
-
----
-# 4) The opt-in handle. Reference THIS from an app's IngressRoute. Order matters: strip encoding on
-#    the way in, then (on the response) relax CSP + inject the script.
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: analytics
-  namespace: traefik
-spec:
-  chain:
-    middlewares:
-      - name: strip-accept-encoding
-      - name: analytics-csp
-      - name: analytics-inject-knowledgedump

@@ -426,7 +426,9 @@ The **manifests are the source of truth** — they carry extensive inline ration
 | `clusters/catalyst-cluster/traefik.yaml`                                   | Flux Kustomization + `${DOMAIN}` postBuild substitution                                                                                                                            |
 
 Traefik plugins are Yaegi-loaded **from GitHub at pod startup** — a rollout needs egress to
-github.com. Enabled: `rewritebody` + `rewriteHeaders` (analytics injection, TALOS-4gg),
+github.com. Enabled: `rewriteBody` + `rewriteHeaders` (HTML/CSP injection — originally the
+Plausible analytics chain under TALOS-4gg; Plausible was retired 2026-12-04 and the consumers
+are now themepark/catalyst-nav and the HyperDX RUM injects),
 `bouncer` (CrowdSec IPS, TALOS-pbn), `botWrangler` (LLM-scraper tarpit, TALOS-mko).
 
 > **⚠️ Stale:** [infrastructure/base/traefik/STATUS.md](../../infrastructure/base/traefik/STATUS.md)

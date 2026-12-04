@@ -424,14 +424,22 @@ spec:
     # Namespace
     namespaceOverride: 'traefik'
 
-    # Traefik plugins (Yaegi-loaded from GitHub at startup) powering the central
-    # analytics-injection middleware chain (infrastructure/base/analytics/):
-    #   rewriteBody     — injects the Plausible <script> before </head> (declared further
-    #                     down; shared with the themepark cross-app nav injection)
-    #   rewriteHeaders  — additively allows analytics.knowledgedump.space in an app's CSP
+    # Traefik plugins (Yaegi-loaded from GitHub at startup) powering every HTML/header
+    # rewriting middleware in the cluster:
+    #   rewriteBody     — injects <script>/<link> before </head> (declared further down;
+    #                     used by themepark's cross-app nav, by the HyperDX RUM injects in
+    #                     infrastructure/base/analytics/sites-middlewares.yaml, and by
+    #                     monitoring/v2-otel/hyperdx-rum/)
+    #   rewriteHeaders  — additive CSP rewriting; its ONE remaining consumer is themepark's
+    #                     per-app CSP middlewares (infrastructure/base/themepark/middlewares.yaml)
     # NOTE: enabling these means each Traefik pod fetches the plugin source on startup, so a
     # rollout needs egress to github.com. The keys here are the names
-    # Middleware.spec.plugin.<key> references. TALOS-4gg.
+    # Middleware.spec.plugin.<key> references. Originally TALOS-4gg.
+    #
+    # BOTH PLUGINS STAY even though Plausible was retired on 2026-12-04. The analytics-csp
+    # middleware that was rewriteHeaders' original reason to exist is deleted, but themepark
+    # took the plugin up independently; dropping it here would break the Catalyst theme CSP
+    # middlewares with "plugin: unknown plugin type", exactly the failure described below.
     #
     # `rewritebody` (traefik/plugin-rewritebody v0.3.1) used to be declared here for the
     # analytics injection. REMOVED 2026-09-25: its key differed from the `rewriteBody`

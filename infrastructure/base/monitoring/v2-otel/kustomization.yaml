@@ -69,9 +69,13 @@ resources:
   - clickstack
   # Browser RUM + session replay: serves the HyperDX SDK same-origin and
   # attaches the ingestion key server-side. Opted-in apps are grafana (its own
-  # middleware here) plus boomtime and amberdark (injected from the SAME single
-  # rewrite as their Plausible tag, in ../../analytics/sites-middlewares.yaml --
-  # chaining two rewriteBody middlewares is a silent failure mode).
+  # middleware here) plus boomtime and amberdark, whose RUM tags are injected
+  # from middlewares in ../../analytics/sites-middlewares.yaml -- they used to
+  # share one rewrite with a Plausible tag (chaining two rewriteBody middlewares
+  # is a silent failure mode here, so both tags came from ONE rewrite). Plausible
+  # was retired 2026-12-04 and those rewrites now carry the RUM tag alone; the
+  # middlewares still live in that file, under their old analytics-* names,
+  # because sister-repo IngressRoutes reference those names.
   - hyperdx-rum
 
   # Ingress

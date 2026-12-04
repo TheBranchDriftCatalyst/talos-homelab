@@ -66,13 +66,17 @@ NO_MIDDLEWARE_ALLOWLIST = {
     ("authentik", "authentik-local"): Accepted("Authentik login plane", "TALOS-lxz5", "2026-09-12"),
     ("authentik", "catalyst-bg"): Accepted("login-page rotating background asset", "TALOS-lxz5", "2026-09-12"),
     ("iocaine", "iocaine-public"): Accepted("tarpit — auth would defeat it", "TALOS-hg7", "2026-09-12"),
-    ("crossplane-demo", "plausible-public-tracking"): Accepted("scoped to /js/ + /api/event tracking only", "TALOS-lxz5", "2026-09-12"),
+    # ("crossplane-demo","plausible-public-tracking") entry REMOVED 2026-12-04: the Plausible
+    # stack was retired and that IngressRoute no longer exists, so the carve-out has nothing to
+    # justify. An allowlist entry for a route that is gone can only hide a future route that
+    # reuses the name.
 }
 
 # --- public routes exempt from the rate-limit+bot-wrangler chain ---
 PUBLIC_CHAIN_ALLOWLIST = {
     ("iocaine", "iocaine-public"): Accepted("tarpit", "TALOS-hg7", "2026-09-12"),
-    ("crossplane-demo", "plausible-public-tracking"): Accepted("tracking endpoint by design", "TALOS-lxz5", "2026-09-12"),
+    # ("crossplane-demo","plausible-public-tracking") entry REMOVED 2026-12-04 — route deleted
+    # with the Plausible stack. See the note in NO_MIDDLEWARE_ALLOWLIST above.
     ("authentik", "catalyst-bg"): Accepted("static image asset", "TALOS-lxz5", "2026-09-12"),
 }
 

@@ -433,7 +433,9 @@ Verified against the repo and the live cluster on 2026-08-22.
 
 - [x] Headlamp (`headlamp.priv.talos00`) — ForwardAuth, `talos-admin`
 - [x] KubeView (`kubeview.priv.talos00`) — ForwardAuth, `talos-admin`
-- [x] Goldilocks, kube-ops-view, DbGate, CrowdSec, Hubble, Plausible — ForwardAuth, `talos-admin`
+- [x] Goldilocks, kube-ops-view, DbGate, CrowdSec, Hubble — ForwardAuth, `talos-admin`
+  (Plausible was in this set until its stack was retired 2026-12-04; provider, application and
+  LAN callback route were all deleted)
 - [x] Grafana (`grafana.talos00`) — native OIDC (`generic_oauth`), not ForwardAuth
 - [x] MinIO, zot (registry), Forgejo, litellm, Linkwarden, Manyfold, boomtime — native OIDC
 - [ ] **ArgoCD (`argocd.talos00`)** — still local admin only; `dex.enabled: false` in
