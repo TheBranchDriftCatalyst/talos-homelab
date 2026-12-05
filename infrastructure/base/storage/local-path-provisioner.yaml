@@ -93,12 +93,44 @@ spec:
           configMap:
             name: local-path-config
 ---
+# VOLUME TYPE IS `local`, NOT `hostPath`, AND THAT IS WHAT MAKES THESE BACKUPABLE.
+#
+# PROVEN LIVE 2026-12-05. Velero's filesystem backup REFUSES hostPath-backed PVs --
+# pkg/podvolume/backupper.go logs "Volume <v> in pod <ns>/<p> is a hostPath volume which is
+# not supported for pod volume backup, skipping" -- and local-path-provisioner emits hostPath
+# PVs by DEFAULT. The consequence, measured across all 1585 PodVolumeBackups in this cluster:
+# 317 were emptyDir, 34 were PVC-backed and every one of those was fatboy-nfs-appdata, and
+# ZERO were local-path. Only 17 distinct PVCs cluster-wide had any volume data in Velero at
+# all. Everything on local NVMe -- registry/zot-data, plex-db-local, pihole, thelounge,
+# headscale, haven, opengym -- had never been backed up and could not be, at any setting of
+# defaultVolumesToFsBackup or any pod annotation. The backups reported Completed throughout.
+#
+# `defaultVolumeType: local` fixes it at the source. Verified end to end on this provisioner
+# version (v0.0.37), not just read from the docs: the emitted PV has .spec.local set and
+# .spec.hostPath null with nodeAffinity on kubernetes.io/hostname, Velero then produces a real
+# PodVolumeBackup via Kopia, and a restore into a fresh namespace returned the test file
+# BYTE-FOR-BYTE. The restore half was checked against a file the workload cannot recreate --
+# an earlier version of that check used a file the pod rewrote on every start, which made it
+# pass no matter what the restore did. Assert the DATA, never the phase.
+#
+# THIS ONLY AFFECTS NEWLY PROVISIONED VOLUMES. The ~120 PVs already bound are hostPath and a
+# PV's volume source cannot be changed in place, so they stay un-backupable until they are
+# recreated. That is deliberate and zero-risk: nothing running is touched. Volumes convert as
+# they are naturally recycled, and the talos02-gpu control-plane promotion will convert that
+# node's set as a side effect of evacuating it.
+#
+# Per-PVC override is `volumeType: local|hostPath` as a PVC annotation, which supersedes this.
+# CNPG volumes do not need it either way -- barman owns Postgres backups and CNPG pods/PVCs are
+# deliberately velero-excluded -- but `local` is harmless there and gives proper topology.
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: local-path
   annotations:
     storageclass.kubernetes.io/is-default-class: 'true'
+    # See the note above this StorageClass. Without this, Velero cannot back up a
+    # single volume on this class.
+    defaultVolumeType: local
 provisioner: rancher.io/local-path
 volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Delete
@@ -132,6 +164,11 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: local-path-retain
+  annotations:
+    # Same reason as `local-path` above: hostPath PVs are invisible to Velero's
+    # filesystem backup. Doubly important here -- this class exists specifically for
+    # data that cannot be re-derived, which is exactly the data a backup must hold.
+    defaultVolumeType: local
 provisioner: rancher.io/local-path
 volumeBindingMode: WaitForFirstConsumer
 reclaimPolicy: Retain
