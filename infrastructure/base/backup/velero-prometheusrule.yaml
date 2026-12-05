@@ -118,3 +118,51 @@ spec:
               Prometheus has not been able to scrape the Velero metrics
               endpoint for 10+ minutes.  Either Velero is down or its
               ServiceMonitor is broken.  Check `kubectl get pods -n backup`.
+
+        # ----------------------------------------------------------------
+        # 5. Velero server restarting / OOMKilled.
+        #
+        # WHY THIS EXISTS: on 2026-12-05 the velero server was OOMKilled
+        # (exitCode 137) in the middle of a restore, at a 768Mi limit whose
+        # 7d peak had quietly grown to 716Mi. Nothing alerted. Worse, the
+        # restart did not just pause the work -- on startup velero marked the
+        # in-flight restore Failed ("found a restore with status InProgress
+        # during the server starting") and did NOT retry it, so the restore
+        # was silently abandoned until a human reissued it by hand.
+        #
+        # VeleroDown does not cover this: the pod restarts in seconds and is
+        # scraped again long before that alert's 10m `for:` elapses, so a
+        # crash that kills a running restore looks like nothing happened.
+        # This watches the restart COUNTER instead of current liveness.
+        #
+        # Pinned to job="kube-state-metrics": KSM is double-scraped on this
+        # cluster and the other job overwrites `namespace`, so an unpinned
+        # kube_* selector reports the wrong namespace on any long lookback.
+        #
+        # Deliberately NOT scoped to reason=OOMKilled -- any repeated restart
+        # of the backup controller is worth a look, and the OOM reason is in
+        # the description's runbook rather than the selector.
+        # ----------------------------------------------------------------
+        - alert: VeleroServerRestarting
+          expr: |
+            increase(
+              kube_pod_container_status_restarts_total{
+                job="kube-state-metrics",
+                namespace="backup",
+                container="velero"
+              }[1h]
+            ) > 0
+          for: 5m
+          labels:
+            severity: warning
+            component: velero
+          annotations:
+            summary: "Velero server restarted in the last hour"
+            description: >-
+              The Velero server container restarted. A restart ABANDONS any
+              in-flight backup or restore -- velero marks it Failed on startup
+              and does not retry, so check for a Failed restore that needs
+              reissuing, not just for pod health. Most likely cause is an
+              OOMKill; confirm with
+              `kubectl -n backup get pod -l name=velero -o jsonpath='{.items[*].status.containerStatuses[*].lastState}'`
+              and compare the working set against the limit in velero.yaml.

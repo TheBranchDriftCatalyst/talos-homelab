@@ -106,20 +106,37 @@ spec:
           effect: NoSchedule
 
     # Velero server resources.
-    # Measured 7d to 2026-08-24: p50 196Mi, peak 481Mi (2.5x) -- it spikes
-    # while assembling and uploading backup tarballs.
     #
-    # NOTE this goes the OPPOSITE way to TALOS-gj3n, which lists velero as an
-    # over-declarer to cut from 128Mi to 96Mi. It is under-declared: the p50
-    # alone is 1.5x the current request. Cutting it would have made the
-    # backup controller invisible to the scheduler right when it is heaviest.
-    # BURSTABLE, limit at ~1.6x peak. (TALOS-gj3n)
+    # RAISED 2026-12-05 AFTER AN ACTUAL OOMKILL. The previous 768Mi was sized at ~1.6x a
+    # then-peak of 481Mi (measured 7d to 2026-08-24, p50 196Mi). That peak has since grown
+    # to 716Mi -- 93% of the limit -- so the headroom was gone, and the pod was OOMKilled
+    # (exitCode 137) mid-restore on 2026-12-05T17:47:35Z.
+    #
+    # THE OOM IS NOT THE WHOLE COST. On restart velero swept for in-flight work and gave up
+    # on the running restore: failureReason "found a restore with status \"InProgress\" during
+    # the server starting, mark it as \"Failed\"". It does not resume or retry -- the restore
+    # is abandoned and a human has to notice and reissue it under a new name. That is the
+    # behaviour you inherit during an incident, which is the worst time to discover it.
+    #
+    # RESTORES ARE THE HEAVY PATH, NOT BACKUPS, and the old comment only accounted for
+    # backups ("assembling and uploading backup tarballs"). The OOM happened restoring ONE
+    # namespace with ONE 64Mi volume holding a 53-byte file; a DR restore is orders of
+    # magnitude larger in item count. So this limit is deliberately NOT set at a small
+    # multiple of the observed peak -- the observed peak has never included a real restore.
+    #
+    # 2Gi is ~2.9x the 716Mi peak. Requests raised 256Mi -> 512Mi: idle is ~144Mi but the
+    # request is what the scheduler reserves, and this pod must not be squeezed out or
+    # throttled while it is the thing performing a recovery.
+    #
+    # Supersedes the TALOS-gj3n note that listed velero as an over-declarer; it was already
+    # under-declared then and is more so now. Alert VeleroServerRestarting (velero-
+    # prometheusrule.yaml) now fires on this so the next occurrence is not found by accident.
     resources:
       requests:
         cpu: 100m
-        memory: 256Mi
+        memory: 512Mi
       limits:
-        memory: 768Mi
+        memory: 2Gi
 
     # Prometheus metrics
     metrics:
