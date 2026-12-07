@@ -1,0 +1,121 @@
+---
+# Node CPU thermal alerts.
+#
+# WHY THIS EXISTS: on 2026-12-07 talos06 thermally shut itself down at 11:13Z, taking ~175
+# pods with it. The knock-on was a cluster-wide outage of every authenticated LAN service:
+# the single-replica authentik LAN outpost could not be rescheduled onto the surviving four
+# nodes, so Traefik's forward-auth middleware had no endpoint and returned HTTP 500 for every
+# *.talos00 host. Traefik itself was healthy throughout, which is what made it read as an
+# ingress failure rather than a node failure.
+#
+# THE NODE TOLD US FOR HOURS AND NOTHING WAS LISTENING. node_hwmon_temp_celsius was already
+# being scraped and stored in Mimir; there was simply NO alert anywhere in the cluster on any
+# temperature metric. Reconstructed after the fact, the CPU package hit 100C at 07:30Z --
+# nearly four hours before the shutdown -- spent 20 cumulative minutes at >=99C in its final
+# six hours, and was swinging 57C -> 100C inside single 15-minute windows. Memory was flat and
+# healthy at ~26.9GiB available the whole time, so no memory or OOM alert could ever have
+# caught it.
+#
+# ON FIRST RESTART it returned to 94C with only ~92 of its ~175 pods back, at 66% CPU
+# (10.3 of 15.6 cores) and 42% memory. A functioning heatsink does not reach T_junction at
+# 66% load, so the defect is mechanical -- dried paste, a failing or obstructed fan, or a
+# cooler unseated during the hardware moves earlier that week. These alerts do NOT fix that;
+# they make the next occurrence visible hours before it becomes an outage.
+#
+# WHY THRESHOLDS AND NOT A RATE: thermal throttling is defined against absolute T_junction
+# (100C on these Intel parts), and the failure mode is sustained proximity to it, not a rate
+# of change. The observed profile also rules out a short `for:` -- this node legitimately
+# touches 100C in brief bursts under transcode load and recovers, so a 1-minute trigger would
+# be pure noise. Both rules therefore require the temperature to be SUSTAINED.
+#
+# SELECTING THE CPU SENSOR PORTABLY, which is not optional here. The obvious selector,
+# chip="platform_coretemp_0", covers only Intel -- and it SILENTLY EXCLUDES talos03, which is
+# AMD and exposes its CPU sensor as chip="pci0000:00_0000:00:18_3". A selector that quietly
+# matches three of four nodes is the "green check that never ran" failure mode: the rule looks
+# installed and simply never evaluates for the node it omits. The first draft of this file had
+# exactly that bug.
+#
+# So the expression joins node_hwmon_temp_celsius against node_hwmon_chip_names on
+# (instance, chip) and filters by chip_name, which is the human name node_exporter derives from
+# the driver: "coretemp" on Intel, "k10temp" on AMD. Verified live -- the join returns all four
+# physical nodes (talos01/talos02-gpu/talos06 coretemp, talos03 k10temp). node_hwmon_chip_names
+# is a gauge of value 1, so the multiplication passes the temperature through unchanged and only
+# grafts the chip_name label on.
+#
+# This also excludes the sensors that must NOT be in scope: nvme_nvme0 reads 41-75C in normal
+# operation and has a different safe ceiling, and talos03's amdgpu sensor is a GPU not a CPU.
+# Including either would mean constant false alerts or a masked hot CPU.
+#
+# talos00 HAS NO TEMPERATURE SENSORS AT ALL and is deliberately uncovered: it is a Synology VMM
+# guest with no hwmon passthrough. Its thermal safety belongs to the NAS host, not to this
+# cluster. Do not "fix" that absence by widening the selector -- there is nothing to select.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: thermal-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: thermal
+    app.kubernetes.io/component: monitoring
+spec:
+  groups:
+    - name: node-thermal
+      rules:
+        # ----------------------------------------------------------------
+        # 1. Sustained high CPU temperature — the early warning.
+        #
+        # 90C for 15m. talos06 would have fired this repeatedly from 07:30Z
+        # onward, roughly 3.5h before it shut down, which is ample time to
+        # shed load or check a fan.
+        # ----------------------------------------------------------------
+        - alert: NodeCPUTemperatureHigh
+          expr: |
+            max by (kubernetes_node) (
+              node_hwmon_temp_celsius
+              * on(instance, chip) group_left(chip_name)
+                node_hwmon_chip_names{chip_name=~"coretemp|k10temp"}
+            ) >= 90
+          for: 15m
+          labels:
+            severity: warning
+            component: node
+          annotations:
+            summary: "{{ $labels.kubernetes_node }} CPU sustained >=90C"
+            description: >-
+              CPU package temperature on {{ $labels.kubernetes_node }} has been at or above
+              90C for 15 minutes (currently {{ $value | printf "%.0f" }}C). T_junction max on
+              these parts is 100C, at which the CPU cuts its own power and the node goes
+              entirely off -- not NotReady-but-reachable, fully off, stranding every pod on it.
+              Check the fan and heatsink physically; also compare node CPU utilisation, because
+              reaching this at moderate load means the cooler is at fault rather than the
+              workload. Shedding heavy work (transcoding, GPU inference) buys time but is not
+              a fix.
+
+        # ----------------------------------------------------------------
+        # 2. At T_junction — shutdown is imminent.
+        #
+        # 98C for 5m. This is the "stop what you are doing" rule. Critical,
+        # because the outcome is not degradation but an instant total loss
+        # of the node and everything pinned to it.
+        # ----------------------------------------------------------------
+        - alert: NodeCPUTemperatureCritical
+          expr: |
+            max by (kubernetes_node) (
+              node_hwmon_temp_celsius
+              * on(instance, chip) group_left(chip_name)
+                node_hwmon_chip_names{chip_name=~"coretemp|k10temp"}
+            ) >= 98
+          for: 5m
+          labels:
+            severity: critical
+            component: node
+          annotations:
+            summary: "{{ $labels.kubernetes_node }} CPU at T_junction ({{ $value | printf \"%.0f\" }}C)"
+            description: >-
+              CPU package on {{ $labels.kubernetes_node }} has been at or above 98C for 5
+              minutes and is at the thermal-shutdown threshold. The node will power itself off
+              without warning and without going NotReady first. On 2026-12-07 this exact
+              condition on talos06 produced a cluster-wide outage of all authenticated LAN
+              services, because a single-replica pod could not be rescheduled onto the
+              remaining nodes. Cordon and drain the node now if it can be spared, and fix the
+              cooling before returning it to service.
