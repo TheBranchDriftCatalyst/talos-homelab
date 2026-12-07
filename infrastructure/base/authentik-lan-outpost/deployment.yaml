@@ -97,6 +97,37 @@ spec:
           labelSelector:
             matchLabels:
               app: talos00-outpost
+      # TOLERATE THE CONTROL-PLANE TAINT. Added 2026-12-07 during an outage.
+      #
+      # WHAT HAPPENED: talos06 stopped posting node status at 03:17 and took its ~175 pods
+      # with it. Their replacements consumed the spare CPU/memory on talos01, talos03 and
+      # talos02-gpu (which went to 210 pods against a 200 maxPods cap), and THIS pod — asking
+      # for 50m CPU and 128Mi — then sat Pending for four hours with
+      # "0/5 nodes are available: 1 Insufficient cpu, 2 Insufficient memory, 2 node(s) had
+      # untolerated taint(s)". With the outpost gone the forward-auth middleware had no
+      # endpoint, so Traefik returned HTTP 500 for EVERY *.talos00 host. Public hosts that do
+      # not use the outpost kept serving 200s the whole time, which is what makes this read
+      # as "Traefik is down" when Traefik is fine.
+      #
+      # talos00 had 71% of its CPU and 62% of its memory free throughout, and was rejected
+      # only because of node-role.kubernetes.io/control-plane:NoSchedule. talos01 and talos03
+      # are also control planes but carry PreferNoSchedule, so they were already candidates;
+      # talos00 is the only node with the hard taint (configs/patches/talos00-controlplane-taint.yaml).
+      # This toleration therefore buys exactly one more candidate node — the one with headroom.
+      #
+      # WHY THIS IS THE RIGHT PLACE FOR IT, not a workaround: this pod is in the request path
+      # of every authenticated LAN service at replicas: 1 (the image has no shared session
+      # backend, see the env comment below, so scaling out breaks logins). A component that is
+      # both single-replica and universally load-bearing must have the widest possible set of
+      # places to land. 128Mi on the API-endpoint VM is a negligible cost against taking all
+      # LAN SSO to zero.
+      #
+      # This does NOT fix the underlying capacity problem — one dead node still cannot be
+      # absorbed by the remaining four. It only stops THIS pod being the thing that fails.
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
       containers:
         - name: proxy
           image: ghcr.io/goauthentik/proxy:2025.12.4
