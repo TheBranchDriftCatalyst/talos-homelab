@@ -31,6 +31,10 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # REQUIRED for the credential mount to be readable. A projected Secret volume is
+        # owned by root, and fsGroup is what sets its GROUP -- without this the files are
+        # root:root and a 0440 mount is unreadable by uid 65532.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -86,4 +90,9 @@ spec:
         - name: creds
           secret:
             secretName: protonvpn-api
-            defaultMode: 0400
+            # 0440, NOT 0400. 0400 is owner-only and the owner is root, so the container
+            # (uid 65532) got "permission denied" reading its own credential and
+            # crashlooped -- with the Secret present and correct, the image pulled, and
+            # every manifest valid. Group-readable plus fsGroup 65532 above is the least
+            # permissive combination that actually works.
+            defaultMode: 0440
