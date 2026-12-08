@@ -12,6 +12,13 @@ resources:
 
 configMapGenerator:
   - name: protonvpn-cert-manager-config
+    # Namespace set PER GENERATOR, not as a top-level `namespace:` on this
+    # kustomization. A top-level namespace rewrites EVERY resource into it -- which
+    # would silently move the `media` Role and RoleBinding into vpn-gateway, so the
+    # cert-manager would lose permission to write qBittorrent's secret while every
+    # manifest still looked correct. The backup component's kustomization carries the
+    # same warning for the same reason.
+    namespace: vpn-gateway
     files:
       - config.yaml
 # Hash suffix left ENABLED on purpose. The content hash is what rolls the pod when the
