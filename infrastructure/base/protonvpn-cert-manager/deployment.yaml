@@ -61,11 +61,17 @@ spec:
         - name: operator
           # Digest-pinned. A mutable tag on a running workload is an upgrade trigger,
           # not a version: it fast-forwards the pod across every release at once on the
-          # next pull. Built from main 241a7b6 (gzips the cached catalogue into binaryData
-          # so it fits the 1 MiB ConfigMap ceiling -- without which warmStart has nothing
-          # to load and consumers report ServerCatalogStale for an hour after every
-          # restart while the catalogue sits in memory).
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-241a7b6@sha256:d66a20872684b546acdf688c6908d3d710293765021ed335de3cae14fb33812e
+          # next pull. Built from main 42415d2, which adds the read-only key board on
+          # :8090 (see panel.yaml) and fixes two things found only by running it against
+          # the live cluster: the provider condition is ProviderReady and not Ready, and
+          # SessionState Unauthenticated is lazy-login-by-design rather than a fault,
+          # while CaptchaBlocked is the one state that needs a human.
+          #
+          # Carries 241a7b6's catalogue gzip into binaryData, which is what lets it fit
+          # the 1 MiB ConfigMap ceiling -- without that, warmStart has nothing to load and
+          # consumers report ServerCatalogStale for an hour after every restart while
+          # 18k logicals sit in memory.
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-42415d2@sha256:b1028474d4a5e4bf8bf6180707b71ba210eec5ea101957ab8968cb6a1d5bc6e6
           # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
           # is the config-file loop, which stays as the rollback path.
           args: [operator]
@@ -81,6 +87,14 @@ spec:
               containerPort: 8081
             - name: webhook
               containerPort: 9443
+            # The read-only telemetry panel. A SEPARATE port from metrics on purpose:
+            # metrics is scraped by Alloy on an interval, the panel is browsed by a
+            # human, and putting a page on the scrape port would make every Prometheus
+            # scrape and every page load share one listener's timeouts and connection
+            # budget. It is also why the panel has its own Service and IngressRoute --
+            # exposing :8080 through Traefik would publish /metrics to the LAN.
+            - name: panel
+              containerPort: 8090
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

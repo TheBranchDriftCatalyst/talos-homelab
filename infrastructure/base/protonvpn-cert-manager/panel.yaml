@@ -1,0 +1,101 @@
+---
+# The operator's read-only telemetry panel: catalyst-vpn.talos00
+#
+# WHY A SEPARATE SERVICE RATHER THAN REUSING THE WEBHOOK OR METRICS PORT.
+# The operator already listens on three ports and none of them may be published:
+#   :8080 metrics  -- exposing it through Traefik publishes /metrics to the LAN
+#   :8081 health   -- probe surface, no content
+#   :9443 webhook  -- mTLS, apiserver-only, and the Service in webhook.yaml is wired to
+#                     a cert-manager Certificate whose SANs name the webhook only
+# The panel is the one surface meant for a human, so it gets its own port and Service.
+# That separation is also what keeps a held-down browser refresh from sharing a listener
+# with Prometheus scrapes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: protonvpn-cert-manager-panel
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: panel
+spec:
+  selector:
+    app.kubernetes.io/name: protonvpn-cert-manager
+  ports:
+    - name: panel
+      port: 8090
+      targetPort: panel
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: protonvpn-cert-manager-panel
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: ingress
+  annotations:
+    description: "ProtonVPN key board - read-only operator telemetry panel"
+    # Advertised in the catalyst navbar. build_nav.py needs BOTH this annotation AND a
+    # catalyst* middleware on the route; carrying only one of the two is the silent
+    # half-configured case. Kyverno derives siteMonitor / href from these -- do not
+    # hand-write them.
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/instance: "main"
+    gethomepage.dev/name: "VPN Key Board"
+    gethomepage.dev/description: "Which pod holds which ProtonVPN key, and whether any two collide"
+    gethomepage.dev/group: "Infrastructure"
+    gethomepage.dev/weight: "45"
+    gethomepage.dev/icon: "wireguard.png"
+spec:
+  # websecure ONLY. A single IngressRoute carrying BOTH web and websecure is a trap here:
+  # Kyverno injects tls:{} onto any route with websecure, which makes the whole router
+  # TLS-only, and the HTTP half then silently 404s while showing no Flux drift. The
+  # redirect below is a separate object for exactly that reason.
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`catalyst-vpn.talos00`)
+      kind: Rule
+      middlewares:
+        # SSO. The page names every consumer, pod, Secret and server in the VPN fleet --
+        # no key material, but a complete map of the internal topology, which is the
+        # disclosure class asset-route.yaml records a past incident for.
+        #
+        # lan-only is NOT listed: the Kyverno ClusterPolicy
+        # ingressroute-lan-only-talos00 prepends {lan-only,traefik} to any route whose
+        # match is a literal Host(*.talos00). Hand-writing it here would duplicate the
+        # policy and drift from it the moment the policy changes.
+        - name: authentik-lan
+          namespace: authentik
+        # Catalyst navbar, last so auth runs first and the body injector only ever
+        # rewrites an already-authorised response.
+        - name: catalyst-nav
+          namespace: traefik
+      services:
+        - name: protonvpn-cert-manager-panel
+          port: 8090
+---
+# HTTP->HTTPS redirect for catalyst-vpn.talos00.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: protonvpn-cert-manager-panel-http
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: ingress
+  annotations:
+    description: "ProtonVPN key board - HTTP to HTTPS redirect"
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: Host(`catalyst-vpn.talos00`)
+      kind: Rule
+      middlewares:
+        - name: redirect-https
+          namespace: traefik
+      services:
+        - name: protonvpn-cert-manager-panel
+          port: 8090

@@ -63,7 +63,8 @@ at four *regions* when it was really capped at four *concurrent sessions*, and w
 rounds of changing exit country never fixed the churn.
 
 Keys are needed per concurrent session. `protonvpn-cert-manager` mints them on demand,
-which removes the cap and retires the misleading names.
+which removes the cap and retires the misleading names. As of the v3 cutover every
+consumer holds its own `protonvpn-v3/<consumer>` key.
 
 ---
 
@@ -195,22 +196,61 @@ The operator manages **both** patterns; it replaces neither.
 
 ## Current state
 
-| workload | pattern | key | source |
+| workload | pattern | key | selection |
 |---|---|---|---|
-| `media/qbittorrent` | Confined Egress | `protonvpn-v3/qbittorrent` | **API-minted** |
-| `vpn-gateway/securexng` | Confined Egress | `protonvpn-credentials/se-in-1` | legacy pool |
-| `vpn-gateway/secure-chrome` | Confined Egress | `protonvpn-credentials/se-de-1` | legacy pool |
-| `vpn-gateway/gluetun` | Shared Exit | `protonvpn-credentials/se-be-1` | legacy pool |
+| `media/qbittorrent` | Confined Egress | `protonvpn-v3/qbittorrent` | adopted |
+| `vpn-gateway/securexng` | Confined Egress | `protonvpn-v3/securexng` | adopted |
+| `vpn-gateway/secure-chrome` | Confined Egress | `protonvpn-v3/secure-chrome` | operator-placed |
+| `vpn-gateway/gluetun` | Shared Exit | `protonvpn-v3/gateway` | operator-placed |
 
-All four hold distinct keys. The three legacy-pool consumers migrate to minted keys next,
-after which `protonvpn-credentials` is retired and exclusivity becomes structural rather
-than maintained by hand.
+All four hold distinct keys, all four are off the legacy `protonvpn-credentials` pool, and
+nothing references that pool any more. Its ExternalSecrets still sync hourly and its
+retirement is TALOS-2owu.7.
+
+**"Adopted" is a third state, and it is not a failure.** The operator manages the key but
+did *not* place the tunnel, so it does not know which server gluetun chose and
+`spec.server.countries` is **not yet enforced** on that consumer. This is deliberate:
+moving a working tunnel merely because the operator has no record of placing it would
+cost a 32-89s outage plus its NAT-PMP lease, for every consumer at once on a rollout. The
+selection is applied at the first event that justifies that cost — a spec edit, a
+`rotation.trigger` bump, or a heal. The key board shows this honestly rather than
+reporting a server it cannot verify.
 
 Verified by `infrastructure/base/vpn-gateway/tests/test_vpn_key_exclusivity.py` — offline
 guards on the rotator's selection logic, plus a live assertion that no two gluetun pods
 reference the same Secret key.
 
 ---
+
+## The key board
+
+`https://catalyst-vpn.talos00` — served by the operator itself, read-only, no JavaScript.
+
+It exists because the original collision hid for months purely because **nothing showed
+which pod held which key**. Every object was individually correct; the join between them
+was wrong.
+
+The centrepiece answers exclusivity **twice**, because the two checks differ in strength
+and only the weaker one is currently available:
+
+| check | what it catches | what it misses |
+|---|---|---|
+| distinct Secret **references** | two consumers wired to one key — the configuration mistake | two *different* Secret keys holding *identical* key material |
+| distinct key **fingerprints** | identical material however it is referenced | nothing — but needs a recorded public key |
+
+Today the second reads `0 compared · 4 NOT COMPARABLE`: every key was adopted rather
+than minted here, so no public half was ever recorded. **An absent fingerprint is
+excluded from the comparison and counted separately**, never silently treated as
+distinct — a page reading "4 distinct" having compared nothing would be a green check
+that never ran, with better typography.
+
+Cells have four states, and the distinction that earns its keep is **UNKNOWN** (we did
+not measure this — hatched, always carries a reason) versus **N/A** (does not apply —
+blank, no colour). Three of the four consumers are egress-only and hold no forwarded port
+by design; amber there would tell three working consumers they need attention.
+
+The page never writes. These CRs are Flux-managed, so a spec write is drift Flux reverts,
+and a UI-set `rotation.trigger` would re-fire on every reconcile.
 
 ## Traps
 
