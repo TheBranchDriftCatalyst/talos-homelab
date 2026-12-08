@@ -173,19 +173,31 @@ def test_rotator_source_still_excludes_taken_keys():
 
 
 @pytest.mark.live
-@pytest.mark.xfail(
-    strict=False,
-    reason="KNOWN GAP, Phase 2 scope: secure-chrome (pinned se-de-1) and securexng "
-           "(starts on se-de-1) still collide. Only 4 keys exist for 4 consumers plus a "
-           "rotation pool, so full exclusivity needs the API cert-manager to mint more. "
-           "qBittorrent -- the P0 -- is already exclusive. Clears itself once Phase 2 lands.",
-)
-def test_live_no_two_gluetun_pods_share_a_key(live):
-    """The invariant itself, against the running cluster."""
+def test_live_no_two_gluetun_pods_share_a_key():
+    """
+    The invariant itself, against the running cluster.
+
+    NO LONGER xfail AS OF 2026-12-08. It was expected-to-fail while four consumers shared
+    two keys; all four now hold a distinct key:
+
+        media/qbittorrent      protonvpn-v3/qbittorrent      (API-minted, exclusive)
+        vpn-gateway/gluetun    protonvpn-credentials/se-be-1
+        vpn-gateway/securexng  protonvpn-credentials/se-in-1
+        vpn-gateway/secure-chrome protonvpn-credentials/se-de-1
+
+    This is now a REAL guard rather than a documented gap, and it is the assertion that
+    would have caught the original bug at review time. If it goes red, a key is shared
+    again and the 13x port churn is back.
+    """
+    import os
     import subprocess
     from collections import defaultdict
 
-    if not live:
+    # POSTURE_LIVE, not the `live` fixture: that fixture is defined in tests/conftest.py
+    # and pytest scopes fixtures by directory, so a suite co-located under
+    # infrastructure/base/ cannot see it and errors with "fixture not found" even when
+    # --live is passed. conftest propagates this env flag for exactly that case.
+    if os.environ.get("POSTURE_LIVE") != "1":
         pytest.skip("requires --live")
 
     out = subprocess.run(["kubectl", "get", "pods", "-A", "-o", "json"],
