@@ -29,6 +29,15 @@ spec:
     # are absent, and the pod cannot start or authenticate.
     - name: namespaces
     - name: external-secrets
+    # bootstrap-crds vendors the three vpn.catalyst.io CRDs. Without this the four
+    # VPNConsumers and the VPNProvider fail their server-side dry-run against Kinds that
+    # do not exist yet, and the whole Kustomization fails rather than partially applying.
+    - name: bootstrap-crds
+    # cert-manager issues the webhook's serving certificate from selfsigned-issuer. The
+    # Deployment's readiness is gated on the webhook's TLS listener, so without the cert
+    # the operator never goes Ready -- and the ValidatingWebhookConfiguration is
+    # failurePolicy: Fail, which would then reject every VPNConsumer write in the cluster.
+    - name: cert-manager-issuers
   healthChecks:
     - apiVersion: apps/v1
       kind: Deployment

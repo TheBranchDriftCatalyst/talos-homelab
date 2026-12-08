@@ -1,0 +1,119 @@
+---
+# EXAMPLE MANIFEST. NOT APPLIED FROM THIS REPO.
+#
+# This repo builds and tests the operator; it does not deploy it. These objects need
+# PORTING into talos-homelab (infrastructure/base/vpn-gateway/, with a Flux Kustomization
+# in clusters/catalyst-cluster/ registering the directory) by a human who checks them
+# against that cluster's actual namespace, issuer and registry. Nothing here has been
+# applied to any cluster.
+#
+# internal/controller/envtest_test.go's TestWebhookConfigMatchesTheShippedManifest reads
+# THIS file and asserts the envtest suite installs the same selector and path, so the
+# suite cannot pass against a configuration the cluster does not use.
+#
+# ---------------------------------------------------------------------------
+# WHY THE WEBHOOK IS NOT OPTIONAL
+# ---------------------------------------------------------------------------
+# The invariant is "no two live WireGuard sessions may ever share a key". VPNKeyClaim
+# holds it SERIALIZABLY -- etcd refuses the second CREATE of the derived name -- but that
+# gate fires at reconcile time, by which point the bad YAML is committed, applied, and
+# the feedback is a condition on an object somebody has to think to look at. The claim is
+# CORRECTNESS; this webhook is DIAGNOSABILITY, and the collision it catches cost 29.6
+# forwarded-port changes/hour for ~46% of wall-clock time before anyone understood why.
+#
+# CEL CANNOT DO THESE CHECKS. x-kubernetes-validations sees only the object under
+# admission; there is no expression that can ask whether ANOTHER VPNConsumer holds this
+# slot, whether providerRef names a real VPNProvider, whether another podSelector
+# overlaps, or whether the Deployment behind workloadRef is replicas:1/Recreate. (A
+# ValidatingAdmissionPolicy with a paramRef binds ONE named parameter object, not "any
+# VPNConsumer with this slot", so it does not cover them either.) Everything that CAN be
+# CEL already is -- see the XValidation markers in api/v1alpha1/vpnconsumer_types.go.
+apiVersion: v1
+kind: Service
+metadata:
+  name: protonvpn-cert-manager-webhook
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: operator
+spec:
+  selector:
+    app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: operator
+  ports:
+    - name: https
+      port: 443
+      targetPort: webhook
+      protocol: TCP
+---
+# Serving cert from the cluster-wide self-signed ClusterIssuer.
+#
+# selfsigned-issuer rather than homelab-ca-issuer: a webhook's trust comes from the
+# caBundle the apiserver is handed below, not from any shared root, so chaining to the
+# homelab CA would add a dependency on that CA's rotation to a FAIL-CLOSED admission path
+# for no gain. This matches what catalyst-nav's webhook and the vendored RabbitMQ
+# operators in this cluster do.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: protonvpn-cert-manager-webhook-cert
+  namespace: vpn-gateway
+spec:
+  secretName: protonvpn-cert-manager-webhook-cert
+  issuerRef:
+    kind: ClusterIssuer
+    name: selfsigned-issuer
+  dnsNames:
+    # BOTH spellings. The apiserver resolves the Service's short form; the long form is
+    # what some clients present during SNI. Omitting either produces an x509 hostname
+    # mismatch that surfaces as a generic webhook connection failure.
+    - protonvpn-cert-manager-webhook.vpn-gateway.svc
+    - protonvpn-cert-manager-webhook.vpn-gateway.svc.cluster.local
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: protonvpn-cert-manager-vpnconsumer
+  annotations:
+    # cainjector fills caBundle from this Certificate. caBundle is deliberately ABSENT
+    # rather than inlined: a pinned PEM goes stale at renewal and the failure lands on a
+    # fail-closed path.
+    cert-manager.io/inject-ca-from: vpn-gateway/protonvpn-cert-manager-webhook-cert
+webhooks:
+  - name: vpnconsumer.vpn.catalyst.io
+    admissionReviewVersions: [v1]
+    # The handler reads VPNProviders, VPNConsumers, VPNKeyClaims and (uncached)
+    # Deployments/StatefulSets. It writes nothing and caches nothing per request.
+    sideEffects: None
+    # Fail, not Ignore.
+    #
+    # Ignore would admit a key collision whenever the operator is rolling or unreachable
+    # -- i.e. it would reintroduce the silent failure on exactly the schedule nobody is
+    # watching. The blast radius of Fail is bounded to ONE namespaced, hand-edited kind:
+    # it CANNOT block an app deployment, an IngressRoute, a Secret or anything Flux
+    # reconciles, because the rule below selects vpnconsumers and nothing else.
+    failurePolicy: Fail
+    # 10s, not the 30s maximum. The handler does three cached reads and at most one
+    # uncached Deployment Get; a long timeout here would just extend how long a
+    # `kubectl apply` hangs while the operator is down.
+    timeoutSeconds: 10
+    clientConfig:
+      service:
+        name: protonvpn-cert-manager-webhook
+        namespace: vpn-gateway
+        path: /validate-vpn-catalyst-io-v1alpha1-vpnconsumer
+        port: 443
+    # There is NO namespaceSelector: a VPNConsumer in ANY namespace must be validated.
+    # Scoping to a label would mean a new app's namespace silently opts out of the
+    # key-exclusivity check by forgetting a label, which is the failure class this
+    # component exists to close.
+    #
+    # DELETE is absent from `operations` on purpose: a delete request carries no object
+    # to validate, a delete can only FREE a slot, and deleting one of two colliding
+    # consumers is THE REMEDY -- refusing it would make the bug unfixable.
+    rules:
+      - operations: [CREATE, UPDATE]
+        apiGroups: [vpn.catalyst.io]
+        apiVersions: [v1alpha1]
+        resources: [vpnconsumers]
+        scope: Namespaced

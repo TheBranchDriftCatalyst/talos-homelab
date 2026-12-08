@@ -1,0 +1,784 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: vpnconsumers.vpn.catalyst.io
+spec:
+  group: vpn.catalyst.io
+  names:
+    kind: VPNConsumer
+    listKind: VPNConsumerList
+    plural: vpnconsumers
+    shortNames:
+    - vpnc
+    singular: vpnconsumer
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - description: truncated SHA-256 of the Ed25519 public key; two consumers showing
+        the SAME value is the session collision
+      jsonPath: .status.credential.keyFingerprint
+      name: Key
+      type: string
+    - jsonPath: .status.assignment.exit
+      name: Exit
+      type: string
+    - description: how many logical servers satisfy this consumer constraints. 1 means
+        one validation failure from stranding.
+      jsonPath: .status.assignment.poolSize
+      name: Pool
+      type: string
+    - jsonPath: .status.assignment.serverName
+      name: Server
+      type: string
+    - jsonPath: .status.tunnel.forwardedPort
+      name: Port
+      type: integer
+    - jsonPath: .status.credential.expiresAt
+      name: Expires
+      type: date
+    - description: 'ACTIVE inbound probe: True means a SYN to the forwarded port was
+        answered. Absent when not configured.'
+      jsonPath: .status.conditions[?(@.type=="InboundReachable")].status
+      name: In
+      type: string
+    - description: ACTIVE egress probe through the pod gluetun HTTP proxy. Absent
+        when not configured.
+      jsonPath: .status.conditions[?(@.type=="EgressReachable")].status
+      name: Out
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].status
+      name: Ready
+      type: string
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VPNConsumer is one gluetun instance that needs its own WireGuard identity.
+
+          ONE OBJECT PER LIVE SESSION. ProtonVPN permits one live WireGuard session per key and
+          kills duplicates, so two consumers resolving to one Secret key continuously steal each
+          other's tunnel; the loser also loses its NAT-PMP lease. Adding a gluetun pod to the
+          cluster without a VPNConsumer of its own — or pointing two at one key — reintroduces
+          exactly the 13x port-churn bug this component was built to end.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VPNConsumerSpec is ONE LIVE WIREGUARD SESSION.
+            properties:
+              credential:
+                default: {}
+                description: |-
+                  Credential is WHAT GETS MINTED. See CredentialSpec: the word "features" was
+                  retired because Proton uses it for two unrelated things.
+                properties:
+                  inbound:
+                    default: false
+                    description: |-
+                      Inbound selects the feature set for a consumer that must accept inbound
+                      connections (qBittorrent).
+
+                      IT MINTS PortForwarding=true AND RandomNAT=true TOGETHER, because Proton
+                      documents Moderate (Type 2) NAT as INCOMPATIBLE with port forwarding and
+                      RandomNAT INVERTS Moderate NAT. Getting that pair wrong yields a tunnel that
+                      looks perfectly healthy and never receives an inbound connection — which is why
+                      it is one boolean here and not two.
+
+                      IT ALSO CONSTRAINS SELECTION to port-forward-capable servers (there is no
+                      portForwardOnly field; see VPNConsumerSpec.PortForwardOnly) and selects the
+                      INBOUND probe mechanism. One flag, three consequences, all of them implied by the
+                      others — which is exactly why it is derived rather than configured three times.
+                    type: boolean
+                  netShieldLevel:
+                    default: 0
+                    description: |-
+                      NetShieldLevel: 0 off, 1 malware, 2 ads+malware. Off by default — it is DNS
+                      filtering we do not want silently applied to cluster egress.
+                    enum:
+                    - 0
+                    - 1
+                    - 2
+                    format: int32
+                    type: integer
+                type: object
+              credentialSecret:
+                description: |-
+                  ConsumerSecretRef is the Secret key this consumer's WireGuard private key lives in.
+
+                  THE (providerRef, namespace, name, key) TUPLE *IS* THE SLOT. SlotName() hashes exactly
+                  those four values into the VPNKeyClaim name, so two VPNConsumers that resolve to the
+                  same tuple are competing for one WireGuard identity and the loser is refused at
+                  admission — and, if admission was bypassed, by etcd.
+                properties:
+                  key:
+                    description: |-
+                      Key is the Secret key holding the base64 X25519 private key gluetun consumes.
+                      Must be stable: changing it moves the slot, which orphans the old key and makes
+                      the operator mint a new identity.
+                    minLength: 1
+                    pattern: ^[-._a-zA-Z0-9]+$
+                    type: string
+                  name:
+                    description: |-
+                      Name of the Secret, in the VPNConsumer's own namespace.
+
+                      Same-namespace only, on purpose. A consumer that could write a Secret in another
+                      namespace would need a ClusterRole on secrets, and this process writes WireGuard
+                      private keys — the grant stays namespaced Roles with get/create/patch and no
+                      list/watch anywhere.
+                    minLength: 1
+                    type: string
+                  publishPublicKey:
+                    default: true
+                    description: |-
+                      PublishPublicKey also writes <key>.pub (the Ed25519 public key in PKIX PEM) and
+                      <key>.cert (Proton's certificate) beside the private key.
+
+                      WITHOUT THIS, AN ADOPTED KEY'S EXPIRY IS UNKNOWABLE. The Secret holds the X25519
+                      private key; the Ed25519 public key cannot be recovered from it (the
+                      Ed25519->X25519 map is one-way in the form we store), so there is nothing to
+                      fingerprint and nothing to ask Proton about. Adoption would then have to re-mint
+                      just to learn when the credential dies — which defeats the whole point of
+                      adoption being a no-op against a running tunnel. Default true for that reason.
+                    type: boolean
+                required:
+                - key
+                - name
+                type: object
+                x-kubernetes-validations:
+                - message: 'credentialSecret.key must not end in .pub or .cert: publishPublicKey
+                    writes <key>.pub and <key>.cert beside the private key, so such
+                    a name would collide with another consumer''s published public
+                    material'
+                  rule: '!has(self.key) || (!self.key.endsWith(''.pub'') && !self.key.endsWith(''.cert''))'
+              deletionPolicy:
+                default: Retain
+                description: DeletionPolicy decides what happens to the Secret key
+                  when the VPNConsumer goes away.
+                enum:
+                - Retain
+                - Delete
+                type: string
+              probe:
+                default: {}
+                description: Probe is the ACTIVE reachability check. One boolean;
+                  see ProbeSpec.
+                properties:
+                  enabled:
+                    default: false
+                    description: Enabled turns on active probing. The mechanism is
+                      derived; see the type comment.
+                    type: boolean
+                type: object
+              providerRef:
+                description: |-
+                  ProviderRef is a VPNProvider's metadata.name (cluster-scoped, so no namespace).
+                  Validated against existing objects by the webhook, which is the only mechanism
+                  that can: CEL sees only the object under admission.
+                minLength: 1
+                type: string
+              rotation:
+                default: {}
+                description: |-
+                  RotationSpec governs re-selection. THREE FIELDS; the four tuning knobs that used to
+                  live here moved to VPNProvider.spec.tunnel, because all four consumers in this cluster
+                  would carry identical values for them -- see TunnelPolicy.
+                properties:
+                  minInterval:
+                    default: 24h0m0s
+                    description: |-
+                      MinInterval is BOTH the floor between SCHEDULED rotations AND the scheduled
+                      period. One field, two jobs, worth stating plainly: `minInterval: 10m` does not
+                      mean "on demand, but no faster than 10m" -- it means ROTATE EVERY 10 MINUTES.
+
+                      IT DOES NOT THROTTLE A HEAL. A heal bypasses this entirely (bounded instead by
+                      validationTimeout and maxAttempts on the provider), which is what makes
+                      self-healing real: making the heal obey this would mean a tunnel that dies five
+                      minutes after a rotation cannot recover until the interval expires, and with
+                      minInterval at 720h that is "never".
+
+                      DEFAULT 24h, NOT 1h: a rotation costs a measured 32-89s of downtime plus a
+                      port-forwarding consumer's NAT-PMP lease, so an hourly default would inflict ~1
+                      minute of lost inbound every hour that nobody asked for.
+                    type: string
+                  mode:
+                    default: Server
+                    description: RotationMode is the single most important distinction
+                      in this API.
+                    enum:
+                    - Server
+                    - Identity
+                    - Disabled
+                    type: string
+                  trigger:
+                    default: 0
+                    description: |-
+                      Trigger is an OPAQUE COUNTER. Advance it (any increase) to request one rotation
+                      now; the operator records the value it acted on in
+                      status.assignment.observedTrigger and ignores it thereafter.
+
+                      AN INTEGER AND NOT A TIMESTAMP, AND THIS IS A GITOPS TRAP WORTH NAMING. A
+                      `rotateAt: <RFC3339>` field reads naturally and is unusable here: Flux re-applies
+                      the committed manifest on every reconcile, so the timestamp is restored forever
+                      and the operator re-triggers on every pass. A counter is idempotent under
+                      re-apply because the observed value lives in status, which Flux does not write.
+                      Only an INCREASE fires, so a git revert that lowers it does not rotate.
+                    format: int64
+                    minimum: 0
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: 'rotation.minInterval under 5m cannot complete: a measured
+                    server rotation takes 32-89s to re-establish the tunnel, and port-forwarding
+                    consumers lose their NAT-PMP lease across it'
+                  rule: '!has(self.minInterval) || duration(self.minInterval) >= duration(''5m'')'
+              server:
+                default: {}
+                description: "ServerSelection bounds which exits the tunnel may use.\n\nTHREE
+                  FIELDS, AND IT USED TO BE SIX. What went, and why:\n\n\tserverNames
+                  \     DELETED. It is the field whose interaction with country produced\n\t
+                  \                the 37-restart crash loop (\"country India AND
+                  names NL#...\" matches\n\t                 no server, gluetun retries
+                  every 30s, liveness fails, kubelet\n\t                 restart-loops).
+                  It needed a CEL rule purely to be safe, and with\n\t                 countries
+                  plus capability filtering there is no remaining use for\n\t                 pinning
+                  exact logicals -- static name lists are precisely what goes\n\t
+                  \                stale against Proton's server set. Deleting it
+                  removes a foot-gun,\n\t                 a CEL rule and a selector
+                  branch at once.\n\tcity             DELETED. Nothing consumed it;
+                  it was threaded through every\n\t                 selection and
+                  validation path only to be dropped before the PUT.\n\tportForwardOnly
+                  \ DERIVED from credential.inbound. An inbound consumer always needs
+                  it\n\t                 and a non-inbound one never benefits, so
+                  it was four copies of an\n\t                 already-implied value.
+                  See VPNConsumerSpec.PortForwardOnly."
+                properties:
+                  countries:
+                    description: |-
+                      Countries is the ALLOW-SET of exit countries, as gluetun names them
+                      ("Netherlands", not "NL").
+
+                      AN UNORDERED ALLOW-SET. ORDER IS MEANINGLESS. THIS IS NOT A PREFERENCE LIST.
+                      [Netherlands, Belgium] does NOT mean "Belgium as a fallback"; it means "any
+                      qualifying server in either country, chosen by gluetun with no preference". The
+                      field is named `countries` rather than `preferredCountries` precisely so it cannot
+                      imply a ranking it does not have: when the names filter is cleared and countries
+                      are PUT, GLUETUN does the picking and it has no preference order. Order could only
+                      matter if the OPERATOR picked a specific logical, which needs the unimplemented
+                      catalogue -- if that lands, THIS DOC MUST BE UPDATED before order starts counting.
+
+                      WHY A LIST, which is about healing rather than aesthetics: there are only ~7
+                      port-forward-capable Netherlands servers, so a few validation failures can exhaust
+                      the pool and strand a consumer with nowhere legal to go -- the heal then cannot
+                      run, which is the exact outage it exists to prevent. A bounded multi-country set
+                      gives the heal room while staying a HARD boundary.
+
+                      EMPTY means "unpin everything" and let gluetun's own filters choose.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  requireP2P:
+                    default: false
+                    description: |-
+                      RequireP2P restricts selection to logicals Proton marks as P2P-permitted.
+
+                      A CAPABILITY THE OPERATOR CAN KNOW AND GLUETUN STRUCTURALLY CANNOT. gluetun's own
+                      servers.json carries, per server, only tcp, udp, port_forward, stream,
+                      secure_core, free and tor -- THERE IS NO P2P FLAG -- so no SERVER_COUNTRIES value
+                      an operator writes can confine selection to P2P exits. Proton's /vpn/v1/logicals
+                      does carry it, in the per-logical Features bitmask. That asymmetry is one of the
+                      strongest arguments for the operator owning selection at all, and it matters
+                      concretely: qBittorrent's P2P guarantee today rests on nothing but port_forward
+                      being a ROUGH PROXY for P2P, and running BitTorrent over a non-P2P exit is an
+                      ACCOUNT-level risk rather than a performance one.
+
+                      NOT ENFORCED YET, AND IT FAILS LOUDLY RATHER THAN SILENTLY. Enforcement needs the
+                      catalogue client AND a VERIFIED Features-bitmask mapping; no bit value is
+                      hardcoded here and none was guessed, because an unverified mapping would
+                      confidently exclude good servers and admit bad ones while reporting that it was
+                      filtering correctly -- a filter that lies is strictly worse than an absent one you
+                      know is absent. Setting this today therefore BLOCKS rotation, with a
+                      RotationBlocked condition naming exactly what is missing.
+
+                      COMPOSES AS AN AND, NEVER A FALLBACK: countries AND port-forward AND requireP2P.
+                      An empty intersection is a condition naming the culprit, never a quiet widening --
+                      widening is how an inbound consumer lands on a non-PF server and looks healthy
+                      forever.
+
+                      A RESIDUAL RISK WORTH STATING, because pinning a specific server introduces it.
+                      Port-forward capability is NOT in the bitmask, so the operator cannot check that
+                      the logical it picked is port-forward-capable -- gluetun's own port_forward_only
+                      filter does that, and if it REJECTS the pinned name the filter matches nothing.
+                      That is handled rather than ignored: the rotation fails validation, the selection
+                      is recorded in status.assignment.failedHash, the tunnel is rolled back to the last
+                      known-good exit, and the selection is not retried until
+                      tunnel.failedSelectionCooldown. A SYSTEMATIC mismatch would exhaust maxAttempts
+                      and report StrandedUnhealthyAndCannotRotate, which is alertable.
+
+                      THE ONE SELECTION FIELD THAT GENUINELY DIFFERS BETWEEN CONSUMERS: only qbittorrent
+                      sets it, and it cannot be derived from anything else.
+                    type: boolean
+                  strategy:
+                    default: Random
+                    description: SelectionStrategy is how a server is picked within
+                      the allow-set.
+                    enum:
+                    - Random
+                    - LowestLoad
+                    type: string
+                type: object
+              suspend:
+                default: false
+                description: |-
+                  Suspend stops all reconciliation for this consumer WITHOUT releasing its claim.
+
+                  Not releasing the claim is the point: suspend is for "stop touching this while I
+                  debug it", and a suspend that freed the slot would let another consumer take the
+                  key out from under the pod that is still running on it.
+                type: boolean
+              tunnel:
+                default: {}
+                description: TunnelSpec locates the gluetun instance whose control
+                  API accepts rotations.
+                properties:
+                  controlPort:
+                    default: 8000
+                    description: ControlPort is gluetun's HTTP control server port.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  podSelector:
+                    description: |-
+                      PodSelector finds the gluetun pod in this consumer's namespace.
+
+                      MUST NOT OVERLAP another VPNConsumer's selector in the same namespace. Two
+                      consumers selecting one pod would both PUT settings at it and both believe they
+                      own its identity — the same contention as a shared key, arriving through a
+                      different door. The webhook refuses overlap; CEL cannot, because it is a
+                      cross-object property.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                  workloadRef:
+                    description: |-
+                      WorkloadReference names the workload whose pods hold this tunnel.
+
+                      Its ONLY purpose is the admission check: a workloadRef lets the webhook refuse
+                      replicas > 1 and refuse a RollingUpdate strategy, both of which put two pods on one
+                      WireGuard key — the first permanently, the second for the duration of every rollout.
+                      The second is the nastier one because it is transient and self-healing, so it reads as
+                      "flaky VPN" rather than as a configuration error.
+                    properties:
+                      kind:
+                        enum:
+                        - Deployment
+                        - StatefulSet
+                        type: string
+                      name:
+                        minLength: 1
+                        type: string
+                    required:
+                    - kind
+                    - name
+                    type: object
+                type: object
+            required:
+            - credentialSecret
+            - providerRef
+            type: object
+            x-kubernetes-validations:
+            - message: 'rotation.mode other than Disabled needs tunnel.podSelector:
+                there is nothing to PUT a server selection at otherwise, and the operator
+                would report Ready while the tunnel sat where it was'
+              rule: '!has(self.rotation) || !has(self.rotation.mode) || self.rotation.mode
+                == ''Disabled'' || (has(self.tunnel) && has(self.tunnel.podSelector))'
+          status:
+            description: VPNConsumerStatus must answer, at a glance, "who holds which
+              tunnel".
+            properties:
+              assignment:
+                description: AssignmentStatus is where the tunnel currently is.
+                properties:
+                  countries:
+                    description: Countries is the allow-set that was applied.
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  delegated:
+                    description: |-
+                      Delegated names constraints the operator could NOT evaluate and handed to gluetun,
+                      which can. Currently just port-forward capability, which is absent from Proton's
+                      Features bitmask entirely.
+
+                      RECORDED SO "ENFORCED BY SOMEBODY ELSE" IS NEVER CONFUSED WITH "NOT ENFORCED".
+                    items:
+                      type: string
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  exit:
+                    description: |-
+                      Exit is Countries RENDERED for a terminal column ("Netherlands", or
+                      "Netherlands +2"). A printer column cannot join a list, and a column that
+                      displays a raw Go slice is useless in `kubectl get` -- so the rendering happens
+                      here, once, where it can be tested.
+                    type: string
+                  exitIP:
+                    description: |-
+                      ExitIP is the chosen logical's exit address -- the probe target. Public
+                      information: any peer the consumer talks to already sees it.
+                    type: string
+                  failedAt:
+                    format: date-time
+                    type: string
+                  failedHash:
+                    description: |-
+                      FailedHash is the selectionHash of a selection that failed validation, and
+                      FailedAt is when. Together they implement the retry cooldown: re-applying a
+                      selection that just failed, every reconcile, is a rotation hot loop against a pool
+                      that is not working.
+                    type: string
+                  lastGood:
+                    description: |-
+                      LastGood is the last selection that PASSED validation, i.e. came up running (and,
+                      for an inbound consumer, with a forwarded port).
+
+                      Recorded so a selection that is accepted by the control API but never comes up can
+                      be rolled back to something known to work, rather than leaving the tunnel down
+                      because a bad country name was committed to git.
+                    properties:
+                      countries:
+                        items:
+                          type: string
+                        type: array
+                        x-kubernetes-list-type: atomic
+                    type: object
+                  load:
+                    description: |-
+                      Load is the chosen logical's advertised load, or -1 when Proton did not report
+                      one. Kept distinguishable from 0 because strategy LowestLoad must not rank by a
+                      field that is not there.
+                    format: int32
+                    type: integer
+                  observedTrigger:
+                    description: ObservedTrigger is the spec.rotation.trigger value
+                      already acted on.
+                    format: int64
+                    type: integer
+                  poolSize:
+                    description: |-
+                      PoolSize is how many logical servers satisfied this consumer's constraints at the
+                      last selection, and PoolTotal how many the catalogue held.
+
+                      SURFACED BECAUSE 2 AND 80 ARE COMPLETELY DIFFERENT OPERATIONAL STORIES. It is the
+                      difference between a heal that has somewhere to go and one about to strand, and
+                      nothing else in status shows it: a consumer with a pool of 1 is one validation
+                      failure away from being stuck, and looks identical to a healthy one until then.
+                    format: int32
+                    type: integer
+                  poolTotal:
+                    format: int32
+                    type: integer
+                  rotatedAt:
+                    format: date-time
+                    type: string
+                  selectionHash:
+                    description: |-
+                      SelectionHash is a digest of the server-selection fields the operator last
+                      applied. A spec edit changes it, which is what makes "the spec asks for a
+                      different exit" detectable without storing the spec twice.
+                    type: string
+                  serverName:
+                    description: |-
+                      ServerName is the logical the OPERATOR selected.
+
+                      NOT "what gluetun reported": gluetun's control API reports the selection FILTER
+                      and never the choice, so this is only knowable because the operator makes the
+                      choice itself from the catalogue. That is also precisely what unblocks the inbound
+                      probe, which needs an exit address.
+                    type: string
+                type: object
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              credential:
+                description: CredentialStatus is what is actually in the Secret right
+                  now.
+                properties:
+                  adopted:
+                    description: Adopted records that this key was NOT minted by the
+                      operator.
+                    type: boolean
+                  adoptedAt:
+                    format: date-time
+                    type: string
+                  expiresAt:
+                    description: |-
+                      ExpiresAt is nil when expiry is genuinely unknown, never a zero time. An
+                      expiry of "the epoch" and an unknown expiry must not look the same — the same
+                      omit-don't-zero rule the metrics follow.
+                    format: date-time
+                    type: string
+                  keyFingerprint:
+                    description: |-
+                      KeyFingerprint is the truncated hex SHA-256 of the Ed25519 public key's PKIX DER.
+
+                      PUBLIC MATERIAL, SAFE IN STATUS, and it is the whole point of the Key printer
+                      column: four DISTINCT fingerprints on one screen IS the invariant made visible,
+                      and two identical ones is the bug, visible without reading a log or decoding a
+                      Secret. Empty when a key was adopted without a published public half — which is
+                      itself the signal that publishPublicKey was off.
+                    type: string
+                  mintedAt:
+                    format: date-time
+                    type: string
+                  publicKeyPublished:
+                    type: boolean
+                  remintAfter:
+                    description: RemintAfter is set only for an adopted key of unknown
+                      expiry.
+                    format: date-time
+                    type: string
+                type: object
+              keyClaimName:
+                description: |-
+                  KeyClaimName is the VPNKeyClaim this consumer holds (or is contending for).
+                  Printed nowhere by default but essential when two consumers collide: both name
+                  the same claim, and `kubectl get vpnkeyclaim <name> -o yaml` names the winner.
+                type: string
+              observedGeneration:
+                format: int64
+                type: integer
+              phase:
+                description: |-
+                  Phase is the single-word summary in the Phase printer column.
+
+                  A phase is NOT the source of truth — conditions are. It exists because
+                  `kubectl get vpnconsumers` has to be readable at a glance, and the one question that
+                  screen must answer is "is any slot contended right now".
+                type: string
+              probe:
+                description: |-
+                  Probe is ABSENT, not zeroed, when no probe is configured. A probe status reading
+                  "0 consecutive failures" for a consumer that is never checked is the same lie as
+                  a zeroed gauge.
+                properties:
+                  consecutiveFailures:
+                    format: int32
+                    type: integer
+                  lastError:
+                    description: |-
+                      LastError is the failure, or the reason the probe could not be CONSTRUCTED (which
+                      is Unknown, not failure).
+                    type: string
+                  lastProbeTime:
+                    format: date-time
+                    type: string
+                  lastSuccessTime:
+                    format: date-time
+                    type: string
+                  mechanism:
+                    description: |-
+                      Mechanism is which probe was actually used. An OBSERVATION: the spec carries only
+                      a boolean, and this is how a reader learns what that turned into.
+                    type: string
+                  target:
+                    description: |-
+                      Target is the address dialled, or the proxy endpoint used. PUBLIC INFORMATION --
+                      an exit address and a forwarded port are both visible to any peer the consumer
+                      talks to. Recorded because "the probe failed" is unactionable without it.
+                    type: string
+                type: object
+              staleKeyClaims:
+                description: |-
+                  StaleKeyClaims names claims this consumer still HOLDS for slots it has moved away
+                  from. Held deliberately and fail-closed; see ConditionStaleKeyClaim.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: atomic
+              tunnel:
+                description: |-
+                  TunnelStatus is the OBSERVATION side of the contract spec.tunnel declares.
+
+                  spec.tunnel says how to reach a gluetun (podSelector, containerName, controlPort);
+                  this says what was found there. The pair is the whole reason the control plane
+                  (this operator) and the data plane (gluetun) can stay separate services without the
+                  interface between them living only in somebody's head: it is an API object, read back
+                  through internal/gluetun, which is the ONLY code in this repo that knows that API.
+                properties:
+                  forwardedPort:
+                    description: |-
+                      ForwardedPort is gluetun's NAT-PMP port. Absent when there is none — a forwarded
+                      port of 0 is gluetun's own "no port" sentinel and must not be reported as a
+                      measurement.
+                    format: int32
+                    type: integer
+                  gluetunStatus:
+                    description: |-
+                      GluetunStatus is /v1/vpn/status verbatim: running, stopping, starting,
+                      reconnecting, stopped or crashed.
+
+                      A STRING AND NOT A BOOLEAN. "stopping" and "crashed" are different facts with
+                      different remedies, and collapsing them into healthy/unhealthy is what let a
+                      crashed tunnel read as a transient blip.
+                    type: string
+                  healAttempts:
+                    description: |-
+                      HealAttempts counts CONSECUTIVE heals that failed validation. Reset on the first
+                      healthy observation. Bounded by rotation.maxAttempts, after which the operator
+                      stops re-selecting and reports HealExhausted rather than looping.
+                    format: int32
+                    type: integer
+                  healthy:
+                    description: |-
+                      Healthy is the rolled-up judgement the heal decision is made on: the tunnel is
+                      running AND, for an inbound consumer, holds a non-zero forwarded port.
+
+                      STORED RATHER THAN DERIVED BY READERS because the inbound part makes it
+                      consumer-specific: gluetunStatus "running" with forwardedPort absent is healthy
+                      for an egress-only consumer and NOT healthy for qBittorrent, and a dashboard
+                      cannot know which without reading the spec.
+                    type: boolean
+                  lastHealAt:
+                    format: date-time
+                    type: string
+                  lastHealthyAt:
+                    description: LastHealthyAt is the last time /v1/vpn/status said
+                      running. Absent, never zero.
+                    format: date-time
+                    type: string
+                  podName:
+                    description: PodName is the gluetun pod the last control-API call
+                      went to.
+                    type: string
+                  podUID:
+                    description: |-
+                      PodUID distinguishes "the same pod, still running" from "a replacement pod with
+                      the same name". A rotation applied to a pod that has since been replaced was
+                      applied to nothing, and the replacement starts from its env vars.
+                    type: string
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

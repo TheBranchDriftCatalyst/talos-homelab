@@ -1,0 +1,501 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.19.0
+  name: vpnproviders.vpn.catalyst.io
+spec:
+  group: vpn.catalyst.io
+  names:
+    kind: VPNProvider
+    listKind: VPNProviderList
+    plural: vpnproviders
+    shortNames:
+    - vpnprov
+    singular: vpnprovider
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.provider
+      name: Provider
+      type: string
+    - jsonPath: .spec.certificate.mode
+      name: Mode
+      type: string
+    - jsonPath: .status.sessionState
+      name: Session
+      type: string
+    - jsonPath: .status.consumers
+      name: Consumers
+      type: integer
+    - description: logical servers in the cached catalogue. Empty means never fetched,
+        which blocks rotation rather than relaxing constraints.
+      jsonPath: .status.catalogLogicals
+      name: Catalog
+      type: integer
+    - jsonPath: .status.conditions[?(@.type=="ProviderReady")].status
+      name: Ready
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VPNProvider is one upstream VPN account. Cluster-scoped: the account is not a property
+          of any namespace, and consumers in media/ and vpn-gateway/ share it.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: VPNProviderSpec is the account.
+            properties:
+              baseURL:
+                description: BaseURL overrides the API endpoint. Empty means proton.DefaultBaseURL.
+                type: string
+              certificate:
+                default: {}
+                description: "CertificatePolicy is the account-wide certificate shape.\n\nEVERY
+                  OPTIONAL DURATION IN THIS API IS A *metav1.Duration AND NOT A metav1.Duration,\nAND
+                  THAT IS LOAD-BEARING. metav1.Duration is a STRUCT, and `omitempty`
+                  IS A NO-OP ON\nSTRUCTS -- so a Go caller that leaves one unset serialises
+                  it as \"0s\", an EXPLICIT\nvalue, which means the CRD's default
+                  never applies and the CEL rule below then\nevaluates 0s > 0s and
+                  refuses the object. The failure reads as \"your durations are\nwrong\"
+                  when in fact none were supplied. A pointer is nil, omitempty drops
+                  it, the\nfield is genuinely absent, and the apiserver defaults it.
+                  Found by envtest: the test\nfixtures that left these unset were
+                  rejected by the shipped schema.\n\nEVERY CROSS-FIELD CEL RULE IN
+                  THIS API IS GUARDED WITH has(), AND THAT IS NOT\nDEFENSIVE STYLE
+                  -- IT IS REQUIRED FOR THE CRD TO INSTALL AT ALL.\n\nThese optional
+                  structs carry `+kubebuilder:default={}` so the apiserver MATERIALIZES\nthem
+                  and their children's defaults apply (without that, a hand-written
+                  YAML omitting\n`certificate:` leaves self.certificate absent and
+                  every rule referring to it errors).\nBut the apiserver ALSO evaluates
+                  each rule against the declared `default` value at CRD\nINSTALL time,
+                  before any child defaulting -- so an unguarded rule is checked against\nthe
+                  literal `{}` and fails with\n\n\tspec.properties[certificate].default:
+                  Invalid value: \"object\": no such key: duration\n\t  evaluating
+                  rule: certificate.duration must exceed certificate.renewBefore\n\nwhich
+                  rejects the whole CustomResourceDefinition. Found by envtest, not
+                  by reasoning;\n`controller-gen` emits the invalid schema perfectly
+                  happily. A VPNConsumer may override\nonly the mode, because duration/renewal
+                  arithmetic has to be consistent for the budget\nbelow to mean anything."
+                properties:
+                  duration:
+                    default: 8760h0m0s
+                    description: |-
+                      Duration requested per certificate. Proton's floor is 10 minutes (anything under
+                      returns code 2001).
+                    type: string
+                  mode:
+                    default: persistent
+                    description: |-
+                      Mode is Proton's certificate mode.
+
+                      PERSISTENT BY DEFAULT AND BY PREFERENCE. A session certificate caps at 7 days, so
+                      a CAPTCHA-blocked login (9001 — unanswerable by a process) would start killing
+                      tunnels within a week. Persistent buys up to a year of runway, which turns the
+                      CAPTCHA case from an outage into a ticket.
+                    enum:
+                    - persistent
+                    - session
+                    type: string
+                  renewBefore:
+                    default: 720h0m0s
+                    description: |-
+                      RenewBefore is the margin ahead of expiry at which renewal starts. Must be
+                      comfortably larger than reconcile.interval or a certificate can expire between
+                      passes; the VPNConsumer webhook checks that relation across both objects, which
+                      CEL cannot do because the two fields live on one object but the interval is
+                      compared against a per-consumer rotation minimum too.
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: certificate.duration must exceed certificate.renewBefore,
+                    or every reconcile pass renews immediately
+                  rule: '!has(self.duration) || !has(self.renewBefore) || duration(self.duration)
+                    > duration(self.renewBefore)'
+              credentials:
+                description: |-
+                  ProviderCredentials locates the account credential and names the keys inside it.
+
+                  FILES, NOT ENV VARS, remains the principle — the operator reads the Secret through an
+                  UNCACHED client (see internal/operator: Secrets are excluded from the manager cache)
+                  so a rotated credential is picked up on the next reconcile without a pod restart, and
+                  so the operator never needs `list` or `watch` on Secrets anywhere.
+                properties:
+                  name:
+                    description: Name of the Secret.
+                    minLength: 1
+                    type: string
+                  namespace:
+                    description: Namespace holding the Secret.
+                    minLength: 1
+                    type: string
+                  passwordKey:
+                    default: password
+                    type: string
+                  totpKey:
+                    description: |-
+                      TOTPKey names a key holding a TOTP seed for a 2FA-protected account.
+
+                      NOT IMPLEMENTED, AND SET DELIBERATELY TO FAIL LOUDLY. internal/proton has no
+                      /auth/2fa call: Login() performs the SRP exchange and stops. An account with 2FA
+                      enabled answers that exchange with code 9100 and no usable scope. Setting this
+                      field therefore makes the provider report ProviderReady=False with reason
+                      TOTPUnsupported rather than silently degrading — which is the only honest
+                      behaviour until the 2FA call exists.
+                    type: string
+                  usernameKey:
+                    default: username
+                    type: string
+                required:
+                - name
+                - namespace
+                type: object
+              probe:
+                default: {}
+                description: |-
+                  ProbePolicy bounds the ACTIVE reachability probe.
+
+                  On the provider for the same reason as TunnelPolicy: these numbers bound how hard the
+                  operator may dial a third party's infrastructure, which is a cluster-wide decision
+                  rather than a per-consumer one. Whether a consumer is probed AT ALL is per-consumer
+                  (VPNConsumer.spec.probe.enabled); how hard is not.
+                properties:
+                  failureThreshold:
+                    default: 3
+                    description: |-
+                      FailureThreshold is how many CONSECUTIVE failures count as down. More than one on
+                      purpose: a single refused SYN is routinely transient, and healing on it would
+                      rotate the tunnel -- a measured 32-89s outage plus a lost NAT-PMP lease -- in
+                      response to one dropped packet.
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                  interval:
+                    default: 5m0s
+                    description: |-
+                      Interval is how often to probe WHEN HEALTHY. On failure the effective interval
+                      BACKS OFF (doubling, capped) rather than tightening.
+                    type: string
+                  proxyPort:
+                    default: 8888
+                    description: |-
+                      ProxyPort is gluetun's HTTP-proxy port, used by the EgressProxy mechanism.
+
+                      8888 is gluetun's own default, set by HTTPPROXY_LISTENING_ADDRESS -- which takes
+                      an ADDRESS like ":8888", not a bare port; there is no HTTPPROXY_PORT variable.
+                      Verified against gluetun's documentation rather than assumed.
+
+                      On the PROVIDER because it is gluetun's default, identical everywhere. There is
+                      deliberately NO proxy-auth field yet: see ProbeSpec for why the
+                      CiliumNetworkPolicy is the mandatory mitigation, and note that adding auth will
+                      need a field when somebody actually wants it.
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  timeout:
+                    default: 10s
+                    type: string
+                type: object
+                x-kubernetes-validations:
+                - message: 'probe.interval under 1m is a port scan, not a health check:
+                    repeated connects to a Proton exit risk the ACCOUNT, which is
+                    a far worse outcome than slow detection'
+                  rule: '!has(self.interval) || duration(self.interval) >= duration(''1m'')'
+              provider:
+                default: ProtonVPN
+                description: |-
+                  Provider names the upstream. Only ProtonVPN is implemented; the field exists
+                  because the measured failure (one live session per key) is a ProtonVPN property
+                  and a second provider would need its own claim semantics, so a future one must be
+                  an explicit opt-in rather than a silent default.
+                enum:
+                - ProtonVPN
+                type: string
+              reconcile:
+                default: {}
+                description: ReconcilePolicy bounds how often this operator talks
+                  to Proton.
+                properties:
+                  interval:
+                    default: 1h0m0s
+                    description: Interval is the steady-state resync period per consumer.
+                    type: string
+                  jitterPercent:
+                    default: 10
+                    description: |-
+                      JitterPercent spreads renewals so every consumer does not hit the API together,
+                      which would turn one rate-limit or CAPTCHA into a fleet-wide outage.
+
+                      AN INTEGER PERCENT AND NOT THE 0.1 FRACTION internal/manager.Config uses.
+                      controller-gen refuses float64 in a CRD schema by default ("support for them
+                      varies across languages") and overriding that with allowDangerousTypes to
+                      preserve a knob nobody tunes would be the wrong trade. 10 here means the same
+                      thing 0.1 means there.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  mintBudgetPerHour:
+                    default: 12
+                    description: |-
+                      MintBudgetPerHour caps certificate mints per rolling hour across every consumer of
+                      this provider.
+
+                      THIS IS A CAPTCHA FUSE, NOT A POLITENESS SETTING. A mint storm (a reconcile bug, a
+                      Flux loop re-applying spec.rotation.trigger, an operator restart loop) is exactly
+                      the traffic shape that draws human verification, and 9001 cannot be answered
+                      headlessly. When the budget is exhausted the operator reports
+                      MintBudgetExhausted and leaves every existing credential untouched — a
+                      stale-but-working key beats a missing one.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                type: object
+                x-kubernetes-validations:
+                - message: reconcile.interval below 1m would hammer the Proton API;
+                    the certificates this manages last months
+                  rule: '!has(self.interval) || duration(self.interval) >= duration(''1m'')'
+              serverCatalog:
+                default: {}
+                description: |-
+                  ServerCatalogPolicy configures the /vpn/v1/logicals mirror.
+
+                  THE CATALOGUE IS WHAT MAKES THE CONSTRAINT VOCABULARY REAL. Without it,
+                  server.requireP2P and strategy LowestLoad have no data to act on, and the inbound
+                  probe has no exit address to dial. With it, all three work.
+                properties:
+                  configMapName:
+                    description: |-
+                      ConfigMapName is where the mirrored catalogue is cached, in the operator's own
+                      namespace. Empty means protonvpn-server-catalog-<provider>.
+
+                      A ConfigMap AND NOT status: the response is thousands of logical servers, far too
+                      large for an etcd object, and a status subresource is replicated to every watcher
+                      on every write. Only the reduced form is stored -- name, country, city, one exit
+                      IP, load, score and the raw feature bitmask.
+                    type: string
+                  maxAge:
+                    default: 72h0m0s
+                    description: |-
+                      MaxAge is the FRESHNESS BOUND past which the cached catalogue is refused.
+
+                      SEPARATE FROM refreshInterval, AND THE DIFFERENCE IS THE WHOLE SAFETY PROPERTY.
+                      refreshInterval says how often to try; maxAge says how old a snapshot may be and
+                      still be TRUSTED. With them equal, one failed refresh would instantly make the
+                      catalogue unusable and block every consumer's rotation. With maxAge comfortably
+                      larger, a transient failure costs nothing and only a sustained outage reports
+                      staleness.
+
+                      A STALE CATALOGUE IS NEVER USED AND NEVER BYPASSED. Past this bound the operator
+                      stays where it is and reports ServerCatalogFresh=False -- it does NOT fall back to
+                      PUTting countries and letting gluetun pick, because that would silently drop
+                      requireP2P (gluetun has no p2p field), landing the consumer on an arbitrary exit
+                      while status still claimed the constraint was satisfied.
+                    type: string
+                  refreshInterval:
+                    default: 12h0m0s
+                    description: |-
+                      RefreshInterval is how often Proton is asked for the catalogue.
+
+                      A FLOOR, NOT A SCHEDULE: a snapshot younger than this is left alone, so an
+                      operator restart that warm-starts from the ConfigMap does not immediately
+                      re-fetch. The fetch is a GET on an existing session, so it CANNOT draw a CAPTCHA
+                      -- only a full SRP login can -- which is why an interval refresh is safe here
+                      where an interval login would not be.
+                    type: string
+                type: object
+              tunnel:
+                default: {}
+                description: |-
+                  TunnelPolicy is how gluetun and Proton BEHAVE, not how any one consumer is
+                  configured.
+
+                  ─────────────────────────────────────────────────────────────────────────────────────
+                  THESE LIVED ON VPNConsumer AND WERE MOVED HERE, DELIBERATELY.
+                  ─────────────────────────────────────────────────────────────────────────────────────
+                  A field earns a place on a per-consumer object only if a REAL consumer in this cluster
+                  would set it differently from another. There are exactly four: qbittorrent (inbound),
+                  securexng and secure-chrome (egress sidecars), and the shared gateway. All four would
+                  carry IDENTICAL values for everything in this struct, because every number here is a
+                  measured property of the system rather than a preference:
+
+                    - validationTimeout's floor is the measured 32.2s/60.6s/88.8s rotation establish
+                      time over 6 real rotations. It is a fact about NAT-PMP and WireGuard
+                      re-establishment, not a taste.
+                    - maxAttempts and failedServerCooldown bound retry against Proton's server pool.
+                    - the probe numbers bound how hard we may dial a third party's infrastructure
+                      before it looks like a port scan.
+
+                  Leaving them per-consumer meant four copies of the same number, four chances to get
+                  one wrong, and a CRD where the interesting fields were buried among knobs nobody tunes.
+                properties:
+                  adoptionRemintAfter:
+                    default: 720h0m0s
+                    description: |-
+                      AdoptionRemintAfter bounds how long an adopted key of UNKNOWN expiry is trusted.
+                      Zero means never re-mint on age alone.
+                    type: string
+                  failedSelectionCooldown:
+                    default: 1h0m0s
+                    description: |-
+                      FailedSelectionCooldown is how long a selection that FAILED VALIDATION is left
+                      alone before being retried.
+
+                      NOT a per-SERVER cooldown, despite what the name on the old field implied. A
+                      per-server cooldown is not implementable from here: gluetun's control API reports
+                      the selection FILTER, never the server it chose, so the operator cannot learn
+                      which server failed. Naming it for what it actually does.
+                    type: string
+                  maxAttempts:
+                    default: 3
+                    description: |-
+                      MaxAttempts bounds CONSECUTIVE failed heals before the operator stops
+                      re-selecting and reports HealExhausted instead of looping.
+                    format: int32
+                    maximum: 10
+                    minimum: 1
+                    type: integer
+                  rotateAfter:
+                    description: |-
+                      RotateAfter forces an IDENTITY re-mint at this age even when the certificate is
+                      nowhere near expiry. Empty means never.
+                    type: string
+                  splitTCP:
+                    default: true
+                    description: |-
+                      SplitTCP is VPN Accelerator. Proton's default, unrelated to the failure modes
+                      this component exists to fix, and identical for all four consumers.
+                    type: boolean
+                  validationTimeout:
+                    default: 3m0s
+                    description: |-
+                      ValidationTimeout is how long to wait for a tunnel after a selection change.
+
+                      DO NOT shorten below the measured worst case. 6 real rotations ran 32.2s min,
+                      60.6s avg, 88.8s max; a shorter bound declares a healthy rotation failed, which
+                      previously wrote healthy servers into a failed-servers map and burned every retry.
+                    type: string
+                type: object
+            required:
+            - credentials
+            type: object
+          status:
+            description: VPNProviderStatus reports the account, not any one tunnel.
+            properties:
+              catalogFetchedAt:
+                format: date-time
+                type: string
+              catalogLogicals:
+                description: |-
+                  CatalogLogicals is how many logical servers the cached catalogue holds, and
+                  CatalogFetchedAt when it was fetched. ABSENT when never fetched -- a count of 0
+                  and "never fetched" must stay distinguishable, because the first means Proton
+                  returned nothing and the second means we have not asked.
+                format: int32
+                type: integer
+              conditions:
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              consumers:
+                description: |-
+                  Consumers is how many VPNConsumers reference this provider. Visible so that
+                  "four consumers" can never again quietly become "four consumers, two keys".
+                format: int32
+                type: integer
+              lastLoginTime:
+                format: date-time
+                type: string
+              mintsLastHour:
+                description: MintsLastHour is the budget actually spent.
+                format: int32
+                type: integer
+              observedGeneration:
+                format: int64
+                type: integer
+              sessionState:
+                description: |-
+                  SessionState makes the CAPTCHA case visible in `kubectl get vpnproviders` instead
+                  of only in a log line nobody is reading when it happens.
+                type: string
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

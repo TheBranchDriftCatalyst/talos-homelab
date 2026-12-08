@@ -2,25 +2,33 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
+# protonvpn-cert-manager, OPERATOR MODE (v3).
+#
+# THE LEGACY ConfigMap PATH IS GONE, NOT RUNNING ALONGSIDE, and that is a correctness
+# decision rather than tidy-up. The two loops would have FOUGHT over the same Secret keys:
+#
+#  - The legacy loop has NO VPNKeyClaim awareness at all, so the etcd-CAS lock that makes
+#    the invariant serializable does not arbitrate between the two paths. It only
+#    arbitrates between VPNConsumers.
+#  - They disagree on where expiry lives. The operator writes <key>.pub and <key>.cert and
+#    recovers expiry by parsing the certificate; the legacy loop reads an explicit
+#    <key>.expiry that the operator never writes. So after the operator minted, the legacy
+#    loop would see no fresh expiry and mint OVER it — leaving the Secret flapping between
+#    two keys while the pod held a third. A self-inflicted version of the exact bug this
+#    component exists to prevent.
+#
+# config.yaml and its configMapGenerator are therefore deleted, not commented out.
+#
+# THE CRDs ARE NOT HERE. They are vendored in infrastructure/base/bootstrap-crds because a
+# Kustomization holding both CRDs and CRs fails its first pass (the CRs dry-run against
+# Kinds that do not exist yet), and the VPNConsumers live across two other namespaces.
 resources:
-  - externalsecret.yaml
-  - pull-secret.yaml
-  - rbac.yaml
+  - externalsecret.yaml   # the Proton ACCOUNT credential, read via the VPNProvider
+  - pull-secret.yaml      # Zot creds; vpn-gateway has no other source and nothing mirrors it
+  - rbac.yaml             # ClusterRole for CRDs/pods/leases + NAMESPACED Roles for secrets
   - deployment.yaml
+  - webhook.yaml          # Service + cert-manager Certificate + ValidatingWebhookConfiguration
+  - vpnprovider.yaml      # the account; cluster-scoped, one per Proton login
   - podmonitor.yaml
   - alerts.yaml
-
-configMapGenerator:
-  - name: protonvpn-cert-manager-config
-    # Namespace set PER GENERATOR, not as a top-level `namespace:` on this
-    # kustomization. A top-level namespace rewrites EVERY resource into it -- which
-    # would silently move the `media` Role and RoleBinding into vpn-gateway, so the
-    # cert-manager would lose permission to write qBittorrent's secret while every
-    # manifest still looked correct. The backup component's kustomization carries the
-    # same warning for the same reason.
-    namespace: vpn-gateway
-    files:
-      - config.yaml
-# Hash suffix left ENABLED on purpose. The content hash is what rolls the pod when the
-# consumer list changes; disabling it has silently run stale config five times in this
-# repo (TALOS-h1ng). Env changes roll a pod, file-content changes do not.
+  - consumers             # the four VPNConsumers

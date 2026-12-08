@@ -1,4 +1,10 @@
 ---
+# EXAMPLE MANIFEST. NOT APPLIED FROM THIS REPO. Needs porting into talos-homelab.
+#
+# The image reference below is a PLACEHOLDER. Resolve the digest of the tag the Forgejo
+# pipeline published and pin THAT -- a mutable tag on a running workload is an upgrade
+# trigger, not a version, and `Always` on a stale tag fast-forwards the app across every
+# release at once.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,93 +12,117 @@ metadata:
   namespace: vpn-gateway
   labels:
     app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: operator
 spec:
-  # ONE replica, and it must stay one. Two instances would race to mint and write the
-  # same consumer's key; the loser's key would be overwritten while its pod still used
-  # it -- re-creating a collision from the opposite direction.
+  # replicas: 1 AND leader election ON. Not redundant: replicas:1 is the INTENT, and
+  # the lease holds during the window a rollout or node drain creates, when the old pod
+  # has not exited and the new one has started. In that window two processes would each
+  # hold their own Proton session -- doubling the rate of full logins, the ONLY
+  # CAPTCHA-exposed operation -- and each run their own copy of the hourly mint budget,
+  # so the fuse would pass 2x. The VPNKeyClaim makes two reconcilers SAFE; the lease
+  # makes them not happen.
   replicas: 1
+  # Recreate, not RollingUpdate. See the comment on replicas above: a rolling update is
+  # exactly the two-process window the lease exists to cover, and there is no reason to
+  # open it for a singleton controller with no availability requirement.
   strategy:
     type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: protonvpn-cert-manager
+      app.kubernetes.io/component: operator
   template:
     metadata:
       labels:
         app.kubernetes.io/name: protonvpn-cert-manager
+        app.kubernetes.io/component: operator
+      annotations:
+        # This cluster's Alloy scrapes by pod annotation, so there is no ServiceMonitor
+        # and no kube-rbac-proxy -- matching catalyst-nav-operator.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
     spec:
       serviceAccountName: protonvpn-cert-manager
-      # Both halves are required: this reference AND the ExternalSecret in
-      # pull-secret.yaml. Omitting either yields ImagePullBackOff after every
-      # other check has reported success.
+      # REQUIRED, and it was absent from the ported manifest. A Secret is namespaced and
+      # nothing mirrors this one, so without it the pod ImagePullBackOffs with 'no basic
+      # auth credentials' AFTER the manifests validate, the server-side dry-run passes,
+      # and Flux reports the Kustomization applied. Nothing before the kubelet knows a
+      # credential is needed, which is why this gate has been hit twice in this repo.
       imagePullSecrets:
         - name: nexus-pull-dockercfg
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        # REQUIRED for the credential mount to be readable. A projected Secret volume is
-        # owned by root, and fsGroup is what sets its GROUP -- without this the files are
-        # root:root and a 0440 mount is unreadable by uid 65532.
-        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: manager
-          # PLACEHOLDER — must be replaced with a digest-pinned reference before this is
-          # applied. Build and pin with:
-          #   docker buildx build --platform linux/amd64 \
-          #     -t registry.talos00/talos00-registry/protonvpn-cert-manager:v0.1.0 --load .
-          #   docker push registry.talos00/talos00-registry/protonvpn-cert-manager:v0.1.0
-          #   docker inspect --format '{{index .RepoDigests 0}}' <image>
-          # A mutable tag on a running workload is an upgrade trigger, not a version.
-          # Digest-pinned. A mutable tag on a running workload is an upgrade
-          # trigger, not a version: it fast-forwards the pod across every release
-          # at once on the next pull. The sha- tag is kept alongside for humans.
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-ecbcb0e@sha256:db4308a8efdfa9def23e5a24f78a8022728204c52c204aeda8fe90326e632317
-          imagePullPolicy: IfNotPresent
-          args:
-            - --config=/etc/protonvpn-cert-manager/config.yaml
-            - --creds-dir=/etc/protonvpn-creds
-            - --metrics-addr=:9095
+        - name: operator
+          # Digest-pinned. A mutable tag on a running workload is an upgrade trigger,
+          # not a version: it fast-forwards the pod across every release at once on the
+          # next pull. Built from main 5ce9b7f (the feat/crd-operator merge).
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-5ce9b7f@sha256:615f7ed086bb7a8839e7d97471e29f44990fd4b02a1e8b1ca6938eb15d66c05d
+          # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
+          # is the config-file loop, which stays as the rollback path.
+          args: [operator]
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
           ports:
             - name: metrics
-              containerPort: 9095
+              containerPort: 8080
+            - name: health
+              containerPort: 8081
+            - name: webhook
+              containerPort: 9443
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
-              drop: ["ALL"]
+              drop: [ALL]
+          # A startupProbe, not just liveness. A liveness probe with no startup probe is
+          # a crash loop by construction: a slow start kills the pod, and the restart
+          # repeats it. Here the slow part is real -- the webhook's TLS listener and the
+          # informer cache both have to come up.
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 20
+          # READINESS IS GATED ON THE WEBHOOK LISTENER, not on /healthz. The
+          # ValidatingWebhookConfiguration is failurePolicy: Fail, so a pod that reports
+          # Ready before its TLS listener is up makes the Service route VPNConsumer
+          # admission to a closed port -- and every VPNConsumer write in the cluster
+          # fails until it catches up.
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 10
+          volumeMounts:
+            - name: webhook-cert
+              mountPath: /tmp/k8s-webhook-server/serving-certs
+              readOnly: true
           resources:
             requests:
               cpu: 10m
-              memory: 32Mi
+              memory: 64Mi
             limits:
-              memory: 128Mi
-          livenessProbe:
-            httpGet: {path: /healthz, port: metrics}
-            periodSeconds: 30
-            failureThreshold: 3
-          readinessProbe:
-            httpGet: {path: /healthz, port: metrics}
-            periodSeconds: 15
-          volumeMounts:
-            - name: config
-              mountPath: /etc/protonvpn-cert-manager
-              readOnly: true
-            - name: creds
-              mountPath: /etc/protonvpn-creds
-              readOnly: true
+              memory: 256Mi
       volumes:
-        - name: config
-          configMap:
-            name: protonvpn-cert-manager-config
-        - name: creds
+        - name: webhook-cert
           secret:
-            secretName: protonvpn-api
-            # 0440, NOT 0400. 0400 is owner-only and the owner is root, so the container
-            # (uid 65532) got "permission denied" reading its own credential and
-            # crashlooped -- with the Secret present and correct, the image pulled, and
-            # every manifest valid. Group-readable plus fsGroup 65532 above is the least
-            # permissive combination that actually works.
-            defaultMode: 0440
+            secretName: protonvpn-cert-manager-webhook-cert
+            # 0444, not the default 0644 or a restrictive 0400. The process runs as
+            # 65532 and the Secret is not owned by it; an over-restrictive mode is a
+            # silent gate that presents as a webhook that never serves.
+            defaultMode: 0444

@@ -1,62 +1,183 @@
 ---
+# EXAMPLE MANIFEST. NOT APPLIED FROM THIS REPO. Needs porting into talos-homelab.
+#
+# Every rule below says what breaks without it, and -- more importantly -- what is
+# DELIBERATELY ABSENT. The absences are the security design, not an oversight.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: protonvpn-cert-manager
   namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+    app.kubernetes.io/component: operator
+# Stated explicitly with the reason, per this repo's convention for controller SAs.
+automountServiceAccountToken: true # the controller watches three CRD kinds via the API
 ---
-# NAMESPACED Roles, one per consumer namespace -- deliberately NOT a ClusterRole.
+# Cluster-wide: the CRDs, and READ-ONLY on the two workload kinds the webhook inspects.
 #
-# This service writes WireGuard private keys. A ClusterRole on secrets would let it read
-# every secret in the cluster, which is a wildly disproportionate blast radius for
-# something that needs to write two keys in two namespaces. Adding a consumer in a new
-# namespace means adding a Role there; that friction is the point.
+# ────────────────────────────────────────────────────────────────────────────────────
+# THERE IS NO `secrets` RULE IN THIS ClusterRole, AND THERE MUST NEVER BE ONE.
+# ────────────────────────────────────────────────────────────────────────────────────
+# This process holds WireGuard private keys and a ProtonVPN account password. Secret
+# access is granted ONLY through the namespaced Roles at the bottom of this file, with
+# get/create/patch and NO list and NO watch anywhere.
+#
+# That is only possible because the manager disables the controller-runtime cache for
+# Secrets (internal/operator/run.go). A cached client satisfies a Get by starting an
+# informer, and an informer LISTs and WATCHes its kind cluster-wide -- so leaving the
+# cache on would REQUIRE a ClusterRole with list+watch on secrets, and would also hold
+# every Secret in the cluster in this pod's memory. If somebody deletes that
+# DisableFor line, the operator fails closed against this RBAC, and the tempting "fix"
+# is to widen the RBAC. Do not. Restore the cache exclusion.
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
   name: protonvpn-cert-manager
-  namespace: vpn-gateway
 rules:
+  # The primary object. Full write because the controller manages finalizers on it.
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnconsumers]
+    verbs: [get, list, watch, update, patch]
+  # Finalizers are a SEPARATE subresource grant. Without it the controller cannot add
+  # or remove its finalizer, so a VPNConsumer delete would never release its claim --
+  # the slot would be locked out of its own replacement and the consumer would sit
+  # permanently Conflicted. This fails with a confusing "cannot set
+  # blockOwnerDeletion"-style error, so it is worth having explicitly.
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnconsumers/finalizers]
+    verbs: [update]
+  # Status is the whole feedback channel: a key collision becomes a condition and a
+  # printer column instead of a log line nobody reads.
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnconsumers/status, vpnproviders/status, vpnkeyclaims/status]
+    verbs: [get, update, patch]
+  # The account. READ ONLY -- the operator reports on the account, it does not author it.
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnproviders]
+    verbs: [get, list, watch]
+  # THE LOCK. create and delete are the whole mechanism: the create is the
+  # compare-and-swap, the delete is the release. No `update`: a claim is never edited,
+  # only taken or released, and an updatable lock is a lock whose holder can be
+  # rewritten.
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnkeyclaims]
+    verbs: [get, list, watch, create, delete]
+  # The gluetun pods, to resolve tunnel.podSelector to a pod IP.
+  #
+  # list+watch cluster-wide is unavoidable for a cached client, and is acceptable here:
+  # a Pod's spec and status are not secret material, and the controller only ever READS
+  # them. It never patches, deletes or evicts a pod -- restarting a gluetun is
+  # internal/gluetun's Restart() through the pod's own control API, not a kubelet
+  # operation.
   - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "create", "patch"]
-    # No "list": the service addresses secrets by exact name from its config, so listing
-    # would only widen what a compromised token could enumerate.
+    resources: [pods]
+    verbs: [get, list, watch]
+  # The webhook's replicas/strategy check. READ ONLY, and read through the APIReader
+  # (uncached) so NO informer is created for these kinds -- otherwise every Deployment
+  # and StatefulSet in the cluster would sit in this pod's memory to answer a question
+  # asked only at admission time.
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get]
+  # Leader election.
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+  # Events are DELIBERATELY NOT GRANTED. The operator's diagnostics go to
+  # status.conditions, which is queryable and does not expire after an hour. An event
+  # describing a key collision would be gone before anyone looked.
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+kind: ClusterRoleBinding
 metadata:
   name: protonvpn-cert-manager
-  namespace: vpn-gateway
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: protonvpn-cert-manager
 subjects:
   - kind: ServiceAccount
     name: protonvpn-cert-manager
     namespace: vpn-gateway
-roleRef:
-  kind: Role
-  name: protonvpn-cert-manager
-  apiGroup: rbac.authorization.k8s.io
 ---
+# ────────────────────────────────────────────────────────────────────────────────────
+# SECRET ACCESS: one namespaced Role PER NAMESPACE that holds a consumer's Secret.
+# ────────────────────────────────────────────────────────────────────────────────────
+# THIS IS THE PROPERTY INHERITED FROM THE DELETED HAND-ROLLED CLIENT, and it is the
+# reason that client existed at all: exactly one resource, exactly three verbs, no list,
+# no watch. The namespace is the boundary.
+#
+# ADDING A CONSUMER IN A NEW NAMESPACE REQUIRES ADDING A Role THERE. That is friction by
+# design: it makes "which namespaces can this process write WireGuard keys into" a
+# reviewable list in git rather than a cluster-wide grant nobody ever revisits.
+#
+# resourceNames is NOT set. `create` is meaningless with resourceNames (the name does
+# not exist yet to be matched), so restricting it would silently break first-run
+# creation of a consumer's Secret.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: protonvpn-cert-manager
+  name: protonvpn-cert-manager-secrets
   namespace: media
 rules:
   - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "create", "patch"]
+    resources: [secrets]
+    verbs: [get, create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: protonvpn-cert-manager
+  name: protonvpn-cert-manager-secrets
   namespace: media
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: protonvpn-cert-manager-secrets
 subjects:
   - kind: ServiceAccount
     name: protonvpn-cert-manager
     namespace: vpn-gateway
+---
+# The operator's own namespace: the consumers that live here, PLUS the VPNProvider
+# credential Secret, PLUS the leader-election Lease.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: protonvpn-cert-manager-secrets
+  namespace: vpn-gateway
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, patch]
+  # The server-catalogue cache. A ConfigMap in THIS namespace only, because that is
+  # where the operator writes it -- a ClusterRole on configmaps would let a catalogue
+  # bug overwrite any ConfigMap in the cluster, including the 32 Grafana dashboards and
+  # every Flux-managed config.
+  #
+  # resourceNames is NOT set: `create` is meaningless with resourceNames (the name does
+  # not exist yet to be matched), so restricting it would break first-run caching. The
+  # namespace is the boundary.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, update, patch]
+  # The lease lives here; the ClusterRole above already grants leases, but the
+  # LeaderElectionNamespace is this one and a namespaced grant is the tighter form if
+  # the cluster-wide lease rule is ever removed.
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: protonvpn-cert-manager-secrets
+  namespace: vpn-gateway
 roleRef:
-  kind: Role
-  name: protonvpn-cert-manager
   apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: protonvpn-cert-manager-secrets
+subjects:
+  - kind: ServiceAccount
+    name: protonvpn-cert-manager
+    namespace: vpn-gateway

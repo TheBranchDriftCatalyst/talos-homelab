@@ -31,6 +31,19 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
 resources:
+  # vpn.catalyst.io — protonvpn-cert-manager's own CRDs. Vendored here rather than left
+  # with the component because a Kustomization containing both CRDs and CRs fails its
+  # FIRST pass (the CRs dry-run against Kinds that do not exist yet), and the
+  # VPNConsumers live in two other namespaces besides.
+  #
+  # ALSO: these CRDs carry CEL validation rules, and the apiserver evaluates each rule
+  # against its node's `default: {}` AT INSTALL TIME. An unguarded rule errors and the
+  # whole CRD is REJECTED — all three were uninstallable at one point for exactly that
+  # reason. Re-vendor from the sister repo's deploy/crds/ after any api/v1alpha1 change;
+  # do not hand-edit.
+  - crds/vpn.catalyst.io_vpnconsumers.yaml
+  - crds/vpn.catalyst.io_vpnproviders.yaml
+  - crds/vpn.catalyst.io_vpnkeyclaims.yaml
   # Prometheus Operator CRDs (ServiceMonitor, PodMonitor, PrometheusRule, etc.)
   # Source: https://github.com/prometheus-operator/prometheus-operator/releases/download/v0.79.2/stripped-down-crds.yaml
   # Used by: cert-manager, cloudnative-pg, monitoring stack, many others

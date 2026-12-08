@@ -1,0 +1,96 @@
+---
+# EXAMPLE. Needs porting into talos-homelab; nothing here has been applied.
+#
+# One VPNProvider per ProtonVPN ACCOUNT, cluster-scoped: the account is not a property of
+# any namespace, and consumers in media/ and vpn-gateway/ share it.
+#
+# THIS IS ALSO WHERE THE TUNING LIVES. Everything under .spec.tunnel and .spec.probe used
+# to be per-consumer and was moved here, because all four consumers in this cluster would
+# carry identical values: every number below is a MEASURED property of how Proton and
+# gluetun behave, not a preference. Four copies of a measured fact is four chances to get
+# one wrong.
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNProvider
+metadata:
+  name: proton
+spec:
+  provider: ProtonVPN
+  credentials:
+    # Read through an UNCACHED client, so a rotated credential is picked up on the next
+    # reconcile with no pod restart -- and so this ServiceAccount never needs list or
+    # watch on Secrets anywhere.
+    namespace: vpn-gateway
+    name: protonvpn-account
+    usernameKey: username
+    passwordKey: password
+    # totpKey is DELIBERATELY UNSET. 2FA is NOT implemented (internal/proton has no
+    # /auth/2fa call); setting it makes the provider report ProviderReady=False with
+    # reason TOTPUnsupported rather than silently degrading.
+  certificate:
+    # persistent, not session. A session certificate caps at 7 days, so a
+    # CAPTCHA-blocked login would start killing tunnels within a week. Persistent buys
+    # up to a year, turning the CAPTCHA case from an outage into a ticket.
+    mode: persistent
+    duration: 8760h0m0s
+    renewBefore: 720h0m0s
+  reconcile:
+    interval: 1h0m0s
+    jitterPercent: 10
+    # A CAPTCHA FUSE, not a politeness setting. A mint storm is the traffic shape that
+    # draws human verification, and 9001 cannot be answered headlessly. On exhaustion the
+    # operator leaves every existing credential untouched.
+    mintBudgetPerHour: 12
+  tunnel:
+    # 3m, and DO NOT shorten it. 6 real rotations measured 32.2s min / 60.6s avg /
+    # 88.8s max to re-establish; a shorter bound declares a healthy rotation failed,
+    # which previously wrote healthy servers into a failed-servers map and burned every
+    # retry attempt.
+    validationTimeout: 3m0s
+    # Consecutive FAILED heals before the operator stops re-selecting. Resets on the
+    # first healthy observation.
+    maxAttempts: 3
+    # How long a selection that failed VALIDATION is left alone. Named for what it
+    # actually does: a per-SERVER cooldown is NOT implementable, because gluetun's
+    # control API reports the selection filter and never the server it chose.
+    failedSelectionCooldown: 1h0m0s
+    # Bounds how long an adopted key of UNKNOWN expiry is trusted. Only reached when
+    # publishPublicKey was off when the key was written.
+    adoptionRemintAfter: 720h0m0s
+  probe:
+    # HOW HARD to probe, cluster-wide. WHETHER a consumer is probed is per-consumer
+    # (VPNConsumer.spec.probe.enabled).
+    #
+    # 5m and not 30s: a repeated connect to a Proton exit is indistinguishable from a
+    # port scan, and the cost of being wrong there is an ACCOUNT problem rather than a
+    # failed test. The probe also BACKS OFF on failure instead of tightening, so a
+    # genuine outage is declared in ~35 minutes. That latency is the deliberate price.
+    interval: 5m0s
+    timeout: 10s
+    # More than one, because a single refused SYN is routinely transient and a heal costs
+    # a measured 32-89s outage plus the NAT-PMP lease.
+    failureThreshold: 3
+    # gluetun's own default, set by HTTPPROXY_LISTENING_ADDRESS -- which takes an ADDRESS
+    # like ":8888"; there is no HTTPPROXY_PORT variable. Verified against gluetun's
+    # documentation rather than assumed.
+    proxyPort: 8888
+  serverCatalog:
+    # THE CATALOGUE IS WHAT MAKES THE CONSTRAINT VOCABULARY REAL. It simultaneously
+    # enables server.requireP2P filtering, strategy LowestLoad ordering, and the inbound
+    # probe's exit address -- all three were stubbed without it.
+    #
+    # refreshInterval is a FLOOR on how often Proton is asked, not a schedule that must
+    # run: a snapshot younger than this is left alone, so a restart that warm-starts from
+    # the ConfigMap does not immediately re-fetch. The fetch is a GET on an existing
+    # session and therefore CANNOT draw a CAPTCHA -- only a full SRP login can.
+    refreshInterval: 12h0m0s
+    # maxAge is the FRESHNESS BOUND past which the cache is REFUSED, and it is
+    # deliberately much larger than refreshInterval. With them equal, ONE failed refresh
+    # would instantly make the catalogue unusable and block every consumer's rotation.
+    #
+    # Past this bound the operator STAYS PUT and reports ServerCatalogFresh=False. It
+    # does NOT fall back to PUTting countries and letting gluetun pick: that would
+    # silently drop requireP2P, landing the consumer on an arbitrary exit while status
+    # still claimed the constraint was satisfied.
+    maxAge: 72h0m0s
+    # Defaults to protonvpn-server-catalog-<provider> in the operator's namespace.
+    configMapName: protonvpn-server-catalog-proton
