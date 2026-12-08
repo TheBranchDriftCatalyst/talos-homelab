@@ -61,10 +61,11 @@ spec:
         - name: operator
           # Digest-pinned. A mutable tag on a running workload is an upgrade trigger,
           # not a version: it fast-forwards the pod across every release at once on the
-          # next pull. Built from main 298b34f (raises the /vpn/v1/logicals response bound from
-          # 8 MiB to 64 MiB -- the catalogue legitimately exceeds 8 MiB and the fetch was
-          # failing closed, which is why ServerCatalogFresh stayed False).
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-298b34f@sha256:0450e6ec7d3f8abd7f2c79a4361c10aba93d606118eadb4e28d0032466f89d41
+          # next pull. Built from main 241a7b6 (gzips the cached catalogue into binaryData
+          # so it fits the 1 MiB ConfigMap ceiling -- without which warmStart has nothing
+          # to load and consumers report ServerCatalogStale for an hour after every
+          # restart while the catalogue sits in memory).
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-241a7b6@sha256:d66a20872684b546acdf688c6908d3d710293765021ed335de3cae14fb33812e
           # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
           # is the config-file loop, which stays as the rollback path.
           args: [operator]
