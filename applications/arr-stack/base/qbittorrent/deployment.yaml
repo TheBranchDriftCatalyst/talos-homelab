@@ -534,6 +534,36 @@ spec:
                           log(f"vpn {st} request failed: {e}")
                       time.sleep(3)
 
+              def vpn_is_up():
+                  # The tunnel-is-up gate for pf_watchdog. Reads /v1/vpn/status, NOT
+                  # /v1/publicip/ip.
+                  #
+                  # THIS DISTINCTION IS THE WHOLE BUG. pf_watchdog used to gate on
+                  # vpn_public_ip(), and /v1/publicip/ip returns EMPTY on this cluster --
+                  # a fact already recorded against the pod's rotation annotations, where
+                  # the same endpoint made every vpn-rotator Job false-fail and exit 1
+                  # (TALOS-1gp). An always-empty gate meant pf_watchdog hit its early
+                  # return on every single pass and NEVER fired. The recovery path that
+                  # exists specifically to rescue a stuck NAT-PMP port has therefore never
+                  # run once since it was written.
+                  #
+                  # Measured 2026-12-07: /v1/vpn/status {"status":"running"} and real
+                  # egress working (public IP 205.147.16.136 via an external lookup from
+                  # inside the netns), while /v1/publicip/ip returned "" and
+                  # /v1/portforward returned port 0. qBittorrent sat firewalled with DHT
+                  # at 0 nodes, and the WebUI kept showing a STALE external IP and
+                  # transfer rate from the last working session, so it looked alive.
+                  #
+                  # The original intent -- "do not act during a normal reconnect" -- is
+                  # preserved and is actually better served here: during a reconnect the
+                  # status is stopping/starting/reconnecting, not "running", so this still
+                  # declines to act. It just uses a field that is populated.
+                  try:
+                      r = urllib.request.urlopen(f"{GLUETUN_API}/v1/vpn/status", timeout=5)
+                      return json.loads(r.read()).get("status") == "running"
+                  except Exception:
+                      return False
+
               def pf_watchdog():
                   # Recover a forwarded port that failed to establish on a live tunnel.
                   global pf_zero_since, last_pf_restart
@@ -542,8 +572,9 @@ spec:
                       pf_zero_since = None
                       return
                   # forwarded==0 is only a problem if the VPN is actually up; during a normal
-                  # reconnect the public IP is briefly empty and we must NOT act.
-                  if not vpn_public_ip():
+                  # reconnect we must NOT act. See vpn_is_up() for why this is NOT the public
+                  # IP check it used to be.
+                  if not vpn_is_up():
                       pf_zero_since = None
                       return
                   if pf_zero_since is None:
