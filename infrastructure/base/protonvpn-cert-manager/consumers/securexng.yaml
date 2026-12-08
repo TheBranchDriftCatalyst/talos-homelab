@@ -53,7 +53,13 @@ spec:
   tunnel:
     podSelector:
       matchLabels:
-        app: securexng
+      # app.kubernetes.io/name, NOT app. Verified against the live pods: the three
+      # vpn-gateway gluetun pods carry only app.kubernetes.io/name, and qbittorrent
+      # happens to carry both. Selecting on `app` matched nothing for three of four and
+      # the operator reported 'no running pod with an IP matches tunnel.podSelector'.
+      # (Note a CiliumNetworkPolicy endpointSelector is the opposite case -- there the
+      # dotted label matches nothing -- so the two must not be copied between each other.)
+        app.kubernetes.io/name: securexng
     controlPort: 8000
     workloadRef:
       kind: Deployment
