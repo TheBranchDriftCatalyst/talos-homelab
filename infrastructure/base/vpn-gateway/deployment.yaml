@@ -80,7 +80,20 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: protonvpn-credentials
-                  key: se-nl-1  # Change to se-de-1, se-be-1, se-in-1 to rotate
+                  key: se-be-1
+                  # EXCLUSIVE KEY -- DO NOT POINT ANOTHER POD AT THIS ONE.
+                  # ProtonVPN identifies a WireGuard peer solely by its key and permits
+                  # ONE live session per key, killing duplicates. A second pod on this key
+                  # steals this one's tunnel endpoint and its NAT-PMP lease, which churns
+                  # the forwarded port: measured 29.6 changes/hour while contended vs
+                  # 2.3/hour when free. See
+                  # docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md.
+                  #
+                  # The old comment here said "Change to se-de-1, se-be-1, se-in-1 to
+                  # rotate" -- that is exactly how the collision happened. Rotation is the
+                  # vpn-rotator's job and it now refuses to hand out a key another pod
+                  # holds. All four keys are spoken for; a fifth needs minting before any
+                  # pod can move.
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
             - name: SERVER_COUNTRIES
