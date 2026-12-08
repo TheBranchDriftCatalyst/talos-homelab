@@ -259,21 +259,53 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: protonvpn-credentials
-                  key: se-nl-1  # Netherlands — pinned; see SERVER_NAMES below
+                  key: se-de-1  # Germany — pinned; see SERVER_NAMES below
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
             - name: SERVER_COUNTRIES
-              value: "Netherlands"  # Good for torrenting
-            # Pin to the ONLY Netherlands servers ProtonVPN flags port-forward-capable
-            # (all Amsterdam). Random selection across all 56 NL servers kept landing on the
-            # 49 non-PF ones, where NAT-PMP fails ("adding port mapping: connection timeout")
-            # and gluetun churns the forwarded port every few minutes — which forced qBittorrent
-            # to re-announce to trackers constantly and stalled inbound connections. Restricting
-            # to this PF-capable pool removes that failure mode; gluetun still rotates among the 7
-            # if one is unhealthy. Refresh this list if ProtonVPN's server set changes (source:
-            # /gluetun/servers.json, .protonvpn.servers where .port_forward==true, country NL).
+              value: "Germany"  # see the port-churn note below
+            # GERMANY, NOT NETHERLANDS, as of 2026-12-07. The NL pool had the
+            # port-forward-capable filter working correctly and STILL churned the
+            # forwarded port every ~4 minutes: MEASURED 1,062 changes in 72h.
+            #
+            # The cause is not the one the paragraph below this describes, and not a
+            # reconnect — there was NO wireguard reconnection between port changes, the
+            # tunnel was stable throughout. NL#712's NAT-PMP is answered by a ROTATING
+            # GATEWAY POOL whose members do not share lease state, so each renewal lands
+            # on a different gateway (46.29.25.131 -> .144 -> .147 -> .130) and that
+            # gateway, having no record of the previous lease, issues a brand-new port.
+            #
+            # We could not avoid it by picking another NL server: ProtonVPN flags exactly
+            # SEVEN NL servers port-forward-capable, this config was already pinned to all
+            # seven, and gluetun cycled the other four and landed back on NL#712 every
+            # time (13:23, 15:54, 18:05 on 2026-12-06). No spare to fall back to.
+            #
+            # Germany has 8 PF servers and a key already in 1Password. THIS IS A TEST,
+            # NOT A CERTAIN FIX: the rotating-gateway behaviour may be provider-wide
+            # rather than NL#712-specific. Verify with the churn count --
+            #   kubectl logs -n media deploy/qbittorrent -c gluetun --since=2h \
+            #     | grep -c "external port changed"            # baseline was ~15/hour
+            #   kubectl logs -n media deploy/qbittorrent -c gluetun --since=2h \
+            #     | grep "gateway external IPv4"               # must be ONE address
+            # If churn persists with a rotating gateway, pin a single server
+            # (SERVER_NAMES: "DE#23") to test one, and revert to NL if that fails too.
+            #
+            # ---- the ORIGINAL 2026-08-28 reason for pinning, still load-bearing ----
+            # Pin to the ONLY servers ProtonVPN flags port-forward-capable. Random
+            # selection across all of a country's servers kept landing on non-PF ones,
+            # where NAT-PMP fails ("adding port mapping: connection timeout") and gluetun
+            # churns the forwarded port every few minutes — which forced qBittorrent to
+            # re-announce to trackers constantly and stalled inbound connections.
+            # Restricting to the PF-capable pool removes THAT failure mode; gluetun still
+            # rotates among the 8 if one is unhealthy. Refresh this list if ProtonVPN's
+            # server set changes (source: /gluetun/servers.json, .protonvpn.servers where
+            # .port_forward==true, matching country). Verified current 2026-12-07.
+            #
+            # SERVER_NAMES MUST MATCH SERVER_COUNTRIES. A mismatch makes the filter
+            # (country AND names AND port_forward) match nothing, gluetun cannot select a
+            # server, and the pod restart-loops — 37 restarts the last time it happened.
             - name: SERVER_NAMES
-              value: "NL#316,NL#412,NL#512,NL#612,NL#712,NL#843,NL#943"
+              value: "DE#23,DE#187,DE#221,DE#435,DE#468,DE#521,DE#731,DE#768"
             - name: HTTPPROXY
               value: "off"
             - name: SHADOWSOCKS
