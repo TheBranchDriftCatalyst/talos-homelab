@@ -49,6 +49,20 @@ spec:
     # one workload, so diversity is close to free.
     mode: Server
     minInterval: 12h
+    # TRIGGER BUMP, deliberately committed rather than clicked. This is the GitOps-correct
+    # way to force a rotation: the value lives in git, the intent is reviewable, and
+    # nothing can revert it back and forth. It is also the warm-up for the whole operator
+    # -- the first rotation is what forces the first Proton login AND the first
+    # /vpn/v1/logicals fetch, which is what populates the POOL/EXIT/SERVER columns that
+    # read empty on a cold start.
+    #
+    # secure-chrome was chosen as the subject because it is egress-only (no NAT-PMP lease
+    # to lose) and its blast radius is one workload. NOT qbittorrent: rotating that drops
+    # the forwarded port, which is the exact churn this whole effort removed.
+    #
+    # Increment to force another. Do not reset to 0 -- the operator compares against
+    # status.assignment.observedTrigger, so going backwards reads as a change too.
+    trigger: 1
 
   tunnel:
     podSelector:
