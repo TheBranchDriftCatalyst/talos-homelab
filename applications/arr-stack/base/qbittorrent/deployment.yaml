@@ -259,36 +259,42 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: protonvpn-credentials
-                  key: se-de-1  # Germany — pinned; see SERVER_NAMES below
+                  key: se-nl-1  # Netherlands — pinned; see SERVER_NAMES below
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
             - name: SERVER_COUNTRIES
-              value: "Germany"  # see the port-churn note below
-            # GERMANY, NOT NETHERLANDS, as of 2026-12-07. The NL pool had the
-            # port-forward-capable filter working correctly and STILL churned the
-            # forwarded port every ~4 minutes: MEASURED 1,062 changes in 72h.
+              value: "Netherlands"  # least-bad of the four; see the note below
+            # THE FORWARDED PORT CHURNS AND NO PROTONVPN SERVER FIXES IT.
+            # Measured 2026-12-07/08, and the Germany experiment is why this
+            # comment exists rather than another server list.
             #
-            # The cause is not the one the paragraph below this describes, and not a
-            # reconnect — there was NO wireguard reconnection between port changes, the
-            # tunnel was stable throughout. NL#712's NAT-PMP is answered by a ROTATING
-            # GATEWAY POOL whose members do not share lease state, so each renewal lands
-            # on a different gateway (46.29.25.131 -> .144 -> .147 -> .130) and that
-            # gateway, having no record of the previous lease, issues a brand-new port.
+            # Symptom: qBittorrent flaps between firewalled and not. NL churned
+            # the forwarded port 1,062 times in 72h (~15/hour). The cause is NOT
+            # a reconnect -- there is NO wireguard reconnection between changes,
+            # the tunnel is stable -- and NOT the non-PF-server problem the
+            # paragraph below fixed in 2026-08-28. ProtonVPN answers NAT-PMP
+            # from a ROTATING GATEWAY POOL whose members share no lease state,
+            # so each renewal lands on a different gateway which, having no
+            # record of the previous lease, issues a brand-new port.
             #
-            # We could not avoid it by picking another NL server: ProtonVPN flags exactly
-            # SEVEN NL servers port-forward-capable, this config was already pinned to all
-            # seven, and gluetun cycled the other four and landed back on NL#712 every
-            # time (13:23, 15:54, 18:05 on 2026-12-06). No spare to fall back to.
+            # WE TESTED GERMANY AND IT WAS WORSE, 3x:
             #
-            # Germany has 8 PF servers and a key already in 1Password. THIS IS A TEST,
-            # NOT A CERTAIN FIX: the rotating-gateway behaviour may be provider-wide
-            # rather than NL#712-specific. Verify with the churn count --
-            #   kubectl logs -n media deploy/qbittorrent -c gluetun --since=2h \
-            #     | grep -c "external port changed"            # baseline was ~15/hour
-            #   kubectl logs -n media deploy/qbittorrent -c gluetun --since=2h \
-            #     | grep "gateway external IPv4"               # must be ONE address
-            # If churn persists with a rotating gateway, pin a single server
-            # (SERVER_NAMES: "DE#23") to test one, and revert to NL if that fails too.
+            #     Netherlands   15.0 changes/hour    4 distinct gateways
+            #     Germany       49.4 changes/hour   17 distinct gateways
+            #
+            # So this is ProtonVPN architecture, not one bad server, and no
+            # choice of country or server within ProtonVPN escapes it. The
+            # remaining ProtonVPN keys are worse bets still: Belgium has 3 PF
+            # servers and India 2, against NL's 7.
+            #
+            # NETHERLANDS IS KEPT AS THE LEAST-BAD OPTION. The real fix is a
+            # provider whose port forwarding is static (AirVPN: reserve a port
+            # in their panel and it is permanently yours) or session-stable
+            # (PIA). gluetun supports both natively -- airvpn 1,530 servers,
+            # PIA 447 with 301 PF-flagged. Tracked for the owner's decision.
+            #
+            # DO NOT "fix" this by trying another ProtonVPN country. That
+            # experiment has been run and is recorded above.
             #
             # ---- the ORIGINAL 2026-08-28 reason for pinning, still load-bearing ----
             # Pin to the ONLY servers ProtonVPN flags port-forward-capable. Random
@@ -305,7 +311,7 @@ spec:
             # (country AND names AND port_forward) match nothing, gluetun cannot select a
             # server, and the pod restart-loops — 37 restarts the last time it happened.
             - name: SERVER_NAMES
-              value: "DE#23,DE#187,DE#221,DE#435,DE#468,DE#521,DE#731,DE#768"
+              value: "NL#316,NL#412,NL#512,NL#612,NL#712,NL#843,NL#943"
             - name: HTTPPROXY
               value: "off"
             - name: SHADOWSOCKS
