@@ -181,6 +181,67 @@ data:
         # Random selection among tied
         return random.choice(tied)
 
+    def keys_held_by_unmanaged_pods() -> set:
+        """
+        WireGuard keys held by gluetun pods this rotator does NOT manage.
+
+        THIS EXISTS BECAUSE THE ROTATOR USED TO MANUFACTURE THE EXACT OUTAGE IT IS
+        SUPPOSED TO AVOID. ProtonVPN identifies a WireGuard peer SOLELY by its key and
+        permits one live session per key, killing duplicates. pick_server_weighted()
+        excluded only the calling pod's own current server, so nothing stopped it
+        assigning a key that a DIFFERENT pod was already holding. With four keys, four
+        consumers and two rotating pods cycling every 35 minutes, a rotating pod landed
+        on qBittorrent's pinned se-nl-1 roughly half the wall-clock. Each collision
+        stole qBittorrent's tunnel endpoint, its NAT-PMP lease went with it, and the
+        forwarded port churned -- measured at 29.6 port changes/hour while contended
+        versus 2.3/hour when free, a 13x difference gated cleanly on contention
+        (docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md).
+
+        WHY POD SPECS AND NOT JUST STATE: for a pod this rotator manages, the live key
+        is whatever it last PUT through the control API, so state["pod_servers"] is
+        authoritative and the spec is stale. For every OTHER gluetun pod -- the pinned
+        ones, and anything that appears in future -- the spec IS the live key, because
+        nothing rewrites it. Both halves are needed; neither alone is complete.
+
+        Deliberately scans ALL namespaces with no label selector. A pod that forgets the
+        rotation label, or a new gluetun that nobody told the rotator about, still holds
+        a real session against a real key. Failing safe here means seeing keys we do not
+        manage, not only the ones we do.
+
+        On any kubectl failure this returns an EMPTY set, which degrades to the old
+        behaviour rather than blocking rotation. That is the intended direction: a
+        rotator that cannot enumerate is worse than one that rotates imperfectly.
+        """
+        cmd = ["kubectl", "get", "pods", "-A", "-o", "json"]
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, check=True)
+            data = json.loads(result.stdout)
+        except Exception as e:
+            log(f"Could not enumerate gluetun pods for key exclusivity: {e}", "WARN")
+            return set()
+
+        held = set()
+        for item in data.get("items", []):
+            meta = item.get("metadata", {})
+            labels = meta.get("labels", {})
+            # Pods we manage: our own state is authoritative, not their stale spec.
+            if labels.get("vpn-gateway.io/rotation") == "enabled":
+                continue
+            for container in item.get("spec", {}).get("containers", []):
+                if container.get("name") != "gluetun":
+                    continue
+                for env in container.get("env", []):
+                    if env.get("name") != "WIREGUARD_PRIVATE_KEY":
+                        continue
+                    key = (env.get("valueFrom", {})
+                              .get("secretKeyRef", {})
+                              .get("key"))
+                    if key:
+                        held.add(key)
+                        log(f"  key {key} is held by unmanaged pod "
+                            f"{meta.get('namespace')}/{meta.get('name')}")
+        return held
+
     def discover_pods() -> List[Dict]:
         """
         Discover pods with vpn-gateway.io/rotation=enabled label
@@ -768,6 +829,13 @@ data:
             sys.exit(0)
         log(f"Discovered {len(pods)} pods for API-based rotation")
 
+        # Keys held by pods outside this rotator's control. Computed once per run:
+        # pinned pods do not change key mid-run, and re-listing per pod would be N
+        # extra API calls for an identical answer.
+        unmanaged_keys = keys_held_by_unmanaged_pods()
+        if unmanaged_keys:
+            log(f"Keys reserved by unmanaged pods: {sorted(unmanaged_keys)}")
+
         # Rotate each pod
         results = []
         skipped = 0
@@ -794,6 +862,29 @@ data:
             if not servers:
                 log(f"No healthy servers available! All {len(all_servers)} servers failed recently.", "ERROR")
                 servers = all_servers  # Fallback to all servers
+
+            # KEY EXCLUSIVITY. One ProtonVPN WireGuard key = one live session; a second
+            # peer on the same key steals the first one's tunnel and its NAT-PMP lease.
+            # Exclude every key already spoken for: those held by pods we do not manage
+            # (read from their specs) and those we have assigned to OTHER managed pods
+            # (read from our own state, which is authoritative for them).
+            taken = set(unmanaged_keys)
+            for other_deployment, other_server in state.get("pod_servers", {}).items():
+                if other_deployment != deployment and other_server:
+                    taken.add(other_server)
+            exclusive = [s for s in servers if s not in taken]
+            if exclusive:
+                servers = exclusive
+            else:
+                # Not enough keys to give everyone their own. Rotating anyway would
+                # knowingly cause the collision this block exists to prevent, so skip
+                # and leave the pod on the key it already holds -- a stale exit is
+                # strictly better than a stolen tunnel. Mint another key to fix this.
+                log(f"No uncontended key available for {pod_name} "
+                    f"({len(all_servers)} keys, {len(taken)} already held) -- "
+                    f"skipping rather than causing a collision", "WARN")
+                skipped += 1
+                continue
 
             # Try rotation with retries on different servers
             success = False
