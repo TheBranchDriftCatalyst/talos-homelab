@@ -124,6 +124,15 @@ rules:
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, create, patch]
+  # Events. WITHOUT this the operator logs, on every startup:
+  #   "Server rejected event (will not retry!)" err="events is forbidden"
+  # controller-runtime SWALLOWS that failure, so the process runs fine and the cost is
+  # invisible: `kubectl describe vpnconsumer` shows no history, so the record of why a
+  # tunnel was rotated or healed lives ONLY in operator logs that rotate away. An
+  # operator whose decisions a human has to audit should leave them on the object.
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -167,6 +176,15 @@ rules:
   - apiGroups: [coordination.k8s.io]
     resources: [leases]
     verbs: [get, list, watch, create, update, patch]
+  # Events. WITHOUT this the operator logs, on every startup:
+  #   "Server rejected event (will not retry!)" err="events is forbidden"
+  # controller-runtime SWALLOWS that failure, so the process runs fine and the cost is
+  # invisible: `kubectl describe vpnconsumer` shows no history, so the record of why a
+  # tunnel was rotated or healed lives ONLY in operator logs that rotate away. An
+  # operator whose decisions a human has to audit should leave them on the object.
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

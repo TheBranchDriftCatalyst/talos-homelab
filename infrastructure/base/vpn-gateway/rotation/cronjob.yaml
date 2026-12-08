@@ -8,6 +8,25 @@ metadata:
     app.kubernetes.io/name: vpn-rotator
     app.kubernetes.io/component: cronjob
 spec:
+  # SUSPENDED 2026-12-08: protonvpn-cert-manager now owns rotation for all four
+  # consumers, and two rotation controllers on one fleet is not merely redundant --
+  # it makes the operator's reported state WRONG. Measured on the live cluster: this
+  # CronJob PUT vpn-gateway/gluetun to India at 22:35:38 while the operator's
+  # VPNConsumer status reported serverName IS-CZ#1, because the operator records the
+  # server IT selected and has no way to observe a third party moving the tunnel
+  # underneath it. Anything reading status.assignment -- the telemetry panel most of
+  # all -- would then display a confident lie.
+  #
+  # It also silently defeats the operator's rotation.minInterval, which exists as the
+  # diversity floor: this job moves a tunnel every 35 minutes regardless of how long
+  # the operator intended it to stay put.
+  #
+  # Suspended rather than deleted, deliberately. The offline half of
+  # tests/test_vpn_key_exclusivity.py execs rotate.py straight out of
+  # configmap-script.yaml, so removing these files deletes the regression guard that
+  # proves the original key-collision bug cannot come back. Full retirement (and
+  # re-homing that guard onto the operator) is TALOS-2owu.7.
+  suspend: true
   # Run every 35 minutes (script adds 0-10 min jitter = ~40 min effective)
   schedule: "*/35 * * * *"
   concurrencyPolicy: Forbid
