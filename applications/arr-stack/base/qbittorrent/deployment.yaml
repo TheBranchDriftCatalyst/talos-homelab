@@ -258,8 +258,21 @@ spec:
             - name: WIREGUARD_PRIVATE_KEY
               valueFrom:
                 secretKeyRef:
-                  name: protonvpn-credentials
-                  key: se-nl-1  # Netherlands — pinned; see SERVER_NAMES below
+                  # API-MINTED AND EXCLUSIVE TO THIS POD. Written by
+                  # protonvpn-cert-manager (infrastructure/base/protonvpn-cert-manager),
+                  # which mints one WireGuard key per consumer precisely so that no two
+                  # gluetun instances ever present the same key to ProtonVPN.
+                  #
+                  # Was protonvpn-credentials/se-nl-1 -- one of four hand-made keys shared
+                  # across four consumers, with a rotator cycling two more pods through the
+                  # same pool. That sharing is what churned this pod's forwarded port at
+                  # 29.6 changes/hour versus 2.3/hour when uncontended.
+                  #
+                  # DO NOT point another pod at this key, and do not add this Secret to the
+                  # rotator's pool. The cert-manager owns it; a second holder reintroduces
+                  # the collision.
+                  name: protonvpn-v3
+                  key: qbittorrent
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
             - name: SERVER_COUNTRIES
