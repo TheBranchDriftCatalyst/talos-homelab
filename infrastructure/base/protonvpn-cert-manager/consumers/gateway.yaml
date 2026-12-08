@@ -1,0 +1,75 @@
+---
+# PATTERN B (Shared Exit proxy gateway). The only NON-SIDECAR consumer.
+#
+# gluetun runs in its own pod exposing socks5:1080 and http-proxy:8080; clients opt in by
+# pointing at that address. See docs/02-architecture/vpn-consumer-patterns.md.
+#
+# Three invariants differ from a sidecar, and two of them shape this spec:
+#  - NO KILLSWITCH. A client whose proxy setting is wrong or ignored egresses over the
+#    ordinary cluster network with no error. Nothing here can fix that; it is the trade.
+#  - NO INBOUND. A forwarded port would arrive in THIS pod's namespace and cannot be
+#    routed to a client, so requiring one would shrink the pool to buy nothing.
+#  - BLAST RADIUS IS EVERY CLIENT. A rotation interrupts everything proxying through this
+#    pod at once, with nothing retrying on their behalf.
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNConsumer
+metadata:
+  name: gateway
+  namespace: vpn-gateway
+spec:
+  providerRef: default
+
+  credentialSecret:
+    name: protonvpn-v3
+    key: gateway
+    publishPublicKey: true
+
+  credential:
+    inbound: false
+    netShieldLevel: 0
+
+  server:
+    # Wider than qBittorrent's set: this is general-purpose browsing egress, so the P2P
+    # and port-forward constraints do not apply and jurisdiction is the only criterion.
+    # All outside the 14-Eyes arrangement.
+    # ISO CODES, NOT NAMES, AND THIS IS NOT A STYLE CHOICE. Proton's logicals API
+    # reports ExitCountry as a code ("NL"); the catalogue matcher compares
+    # case-insensitively and DELIBERATELY refuses to own a name->code table, because a
+    # static one goes stale and failing it is catastrophically quiet. Writing
+    # "Netherlands" here empties the pool and reads as "Proton has no Dutch servers".
+    # Failure signature: poolSize 0 with a large poolTotal.
+    #
+    # NOTE the asymmetry with gluetun, which uses full NAMES in SERVER_COUNTRIES and in
+    # its servers.json. Same concept, two vocabularies, one per side of the operator.
+    countries: [CH, RO, IS, PL, CZ]  # Switzerland, Romania, Iceland, Poland, Czech Republic
+    # Random, NOT LowestLoad. LowestLoad needs the /vpn/v1/logicals catalogue, which is
+    # not wired yet, so setting it would BLOCK rotation entirely — including the heal.
+    # A strategy that silently disables the thing it is meant to inform is worse than a
+    # dumber one that works. Revisit once the catalogue lands.
+    strategy: Random
+
+  rotation:
+    # 24h, not 720h. Rotation is CHEAP for an egress-only consumer — no lease to lose —
+    # so genuine IP diversity is worth having here, which is what the retired vpn-rotator
+    # CronJob was actually for. Daily rather than hourly because of blast radius, not cost.
+    mode: Server
+    minInterval: 24h
+
+  tunnel:
+    podSelector:
+      matchLabels:
+        app: gluetun
+    controlPort: 8000
+    # This Deployment was RollingUpdate until 2026-12-08, so every rollout surged a second
+    # pod onto the same key. Recreate now; this reference keeps it honest.
+    workloadRef:
+      kind: Deployment
+      name: gluetun
+
+  # Probeable, and this is the half I initially got wrong. There is no forwarded port to
+  # dial, but HTTPPROXY is already on for this pod, so the operator can make a request
+  # THROUGH the proxy and prove the egress path end-to-end. Mechanism derived.
+  probe:
+    enabled: true
+
+  deletionPolicy: Retain

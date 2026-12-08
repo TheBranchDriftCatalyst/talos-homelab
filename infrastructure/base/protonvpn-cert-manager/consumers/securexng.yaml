@@ -1,0 +1,70 @@
+---
+# PATTERN A (Confined Egress sidecar), EGRESS-ONLY variant.
+#
+# gluetun shares this workload's netns, so the killswitch is a KERNEL property: no second
+# route out, and no app misconfiguration can defeat it. That is why securexng is a
+# sidecar rather than a client of the shared gateway — it must not be able to leak even if
+# its own config is wrong. See docs/02-architecture/vpn-consumer-patterns.md.
+#
+# The easiest case in the fleet: no inbound, so no NAT-PMP lease to lose, and the blast
+# radius of a rotation is this one workload.
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNConsumer
+metadata:
+  name: securexng
+  namespace: vpn-gateway
+spec:
+  providerRef: default
+
+  credentialSecret:
+    name: protonvpn-v3
+    key: securexng
+    publishPublicKey: true
+
+  credential:
+    inbound: false
+    netShieldLevel: 0
+
+  server:
+    # ISO CODES, NOT NAMES, AND THIS IS NOT A STYLE CHOICE. Proton's logicals API
+    # reports ExitCountry as a code ("NL"); the catalogue matcher compares
+    # case-insensitively and DELIBERATELY refuses to own a name->code table, because a
+    # static one goes stale and failing it is catastrophically quiet. Writing
+    # "Netherlands" here empties the pool and reads as "Proton has no Dutch servers".
+    # Failure signature: poolSize 0 with a large poolTotal.
+    #
+    # NOTE the asymmetry with gluetun, which uses full NAMES in SERVER_COUNTRIES and in
+    # its servers.json. Same concept, two vocabularies, one per side of the operator.
+    countries: [CH, RO, IS, PL, CZ]  # Switzerland, Romania, Iceland, Poland, Czech Republic
+    # Random, NOT LowestLoad. LowestLoad needs the /vpn/v1/logicals catalogue, which is
+    # not wired yet, so setting it would BLOCK rotation entirely — including the heal.
+    # A strategy that silently disables the thing it is meant to inform is worse than a
+    # dumber one that works. Revisit once the catalogue lands.
+    strategy: Random
+
+  rotation:
+    # 12h — the cheapest rotation in the fleet. No lease to lose and the blast radius is
+    # one workload, so diversity is close to free.
+    mode: Server
+    minInterval: 12h
+
+  tunnel:
+    podSelector:
+      matchLabels:
+        app: securexng
+    controlPort: 8000
+    workloadRef:
+      kind: Deployment
+      name: securexng
+
+  # REQUIRES A DEPLOYMENT CHANGE THAT IS NOT YET MADE: this pod runs HTTPPROXY=off, so
+  # there is no backchannel for the operator to probe through and this will report
+  # Unknown (condition absent, not False). Flipping HTTPPROXY=on opens an INBOUND port on
+  # a Confined Egress pod — the app's killswitch is unaffected, but any workload that can
+  # reach that port gains a VPN exit. THERE IS NO PROXY-AUTH FIELD IN THE API, so a
+  # CiliumNetworkPolicy admitting the operator only is the SOLE mitigation — not one of
+  # two. vpn-gateway has no CNP today, so that would be its first. Enable deliberately.
+  probe:
+    enabled: false
+
+  deletionPolicy: Retain

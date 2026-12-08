@@ -1,0 +1,120 @@
+---
+# PATTERN A (Confined Egress sidecar), INBOUND variant. The PoC consumer.
+#
+# Rationale for the patterns themselves lives in
+# docs/02-architecture/vpn-consumer-patterns.md -- not repeated here, because a manifest
+# that restates its own design is pure drift surface. Only the per-consumer WHY is below.
+#
+# qBittorrent is the PoC because it is the ONLY consumer whose symptom is measurable:
+# connection_status plus the forwarded-port change rate. Those two numbers proved the
+# original bug (29.6 changes/hour contended vs 2.3/hour exclusive), so they are the only
+# thing that can prove the operator works. The other three are egress-only and would
+# migrate with no observable signal either way.
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNConsumer
+metadata:
+  name: qbittorrent
+  namespace: media
+spec:
+  providerRef: default
+
+  credentialSecret:
+    name: protonvpn-v3
+    key: qbittorrent          # BARE name — gluetun's existing secretKeyRef is unchanged
+    # Writes .pub/.cert/.expiry beside the key. Load-bearing, not audit sugar: an X25519
+    # private key cannot be mapped back to its Ed25519 public key, so without the public
+    # half an adopted key's expiry is unknowable and the only way to learn it is to mint
+    # a replacement — i.e. to change a working tunnel's identity as a side effect.
+    publishPublicKey: true
+
+  credential:
+    # The ONE consumer that needs inbound. Drives BOTH halves: the certificate is minted
+    # with PortForwarding + RandomNAT, AND selection is confined to port-forward-capable
+    # servers. Getting the NAT half backwards yields a tunnel that looks perfectly
+    # healthy and never receives an inbound connection.
+    inbound: true
+    netShieldLevel: 0
+
+  server:
+    # Counts are port-forward-capable servers, read from gluetun's servers.json on the
+    # live pod (1600 servers; 125 countries have at least one). Germany and Belgium were
+    # dropped deliberately: Germany has an established Abmahnung industry around torrent
+    # monitoring, a poor fit for the one BitTorrent consumer, and Belgium was 14-Eyes with
+    # only 6 PF servers — exposure without heal room. Netherlands is kept knowingly
+    # despite 9-Eyes because it is the only exit with a measured baseline.
+    # ISO CODES, NOT NAMES, AND THIS IS NOT A STYLE CHOICE. Proton's logicals API
+    # reports ExitCountry as a code ("NL"); the catalogue matcher compares
+    # case-insensitively and DELIBERATELY refuses to own a name->code table, because a
+    # static one goes stale and failing it is catastrophically quiet. Writing
+    # "Netherlands" here empties the pool and reads as "Proton has no Dutch servers".
+    # Failure signature: poolSize 0 with a large poolTotal.
+    #
+    # NOTE the asymmetry with gluetun, which uses full NAMES in SERVER_COUNTRIES and in
+    # its servers.json. Same concept, two vocabularies, one per side of the operator.
+    countries:
+      - CH  # Switzerland     · 18 PF — Proton's own jurisdiction, outside 14-Eyes
+      - RO  # Romania         · 14 PF — struck down EU data retention, outside 14-Eyes
+      - NL  # Netherlands     · 14 PF — the measured 2.3/h baseline
+      - ES  # Spain           · 12 PF
+      - PL  # Poland          · 12 PF — outside 14-Eyes
+      - CZ  # Czech Republic  ·  6 PF — outside 14-Eyes
+      - IS  # Iceland         ·  4 PF — strong privacy statute
+    # ~80 PF-capable servers, so a failed-server cooldown cannot strand the heal.
+    # ORDER HAS NO EFFECT — confirmed: this is an unordered allow-set, not a ranking.
+    # Sorted by PF count below purely for human reading.
+    #
+    # P2P is a SERVER capability, not a certificate feature — it cannot be minted, only
+    # selected. gluetun's servers.json has no p2p field at all, so this constraint is
+    # expressible only because the operator reads Proton's logicals bitmask.
+    #
+    # ON, AND IT FILTERS FOR REAL AS OF 2026-12-08. The P2P bit is 1<<2, read from
+    # ProtonVPN's OWN python-proton-vpn-api-core ServerFeatureEnum and independently
+    # corroborated by gluetun's decoder citing the same enum. Two agreeing sources is what
+    # moved this from "ship it inert" to "ship it enforcing" — a filter asserted on one
+    # source would confidently exclude good servers and admit bad ones.
+    #
+    # It can never be delegated to gluetun: there is no p2p field anywhere in gluetun's
+    # servers.json, so the operator reading Proton's catalogue is the ONLY place this
+    # constraint can be expressed at all.
+    #
+    # An empty intersection is RotationBlocked naming requireP2P — the pool narrows, the
+    # mechanism is never disabled.
+    requireP2P: true
+    # Random, NOT LowestLoad. LowestLoad needs the /vpn/v1/logicals catalogue, which is
+    # not wired yet, so setting it would BLOCK rotation entirely — including the heal.
+    # A strategy that silently disables the thing it is meant to inform is worse than a
+    # dumber one that works. Revisit once the catalogue lands.
+    strategy: Random
+
+  rotation:
+    # SELF-HEAL ONLY, and minInterval is how that intent is expressed. Every rotation
+    # costs a measured 32-89s re-establish AND drops the NAT-PMP lease — for this
+    # consumer that is precisely the churn the whole effort removed, so scheduled
+    # rotation is pure cost. 720h makes the diversity path effectively never fire while
+    # leaving the mechanism available to the health-gated path.
+    mode: Server
+    minInterval: 720h
+
+  tunnel:
+    podSelector:
+      matchLabels:
+        app: qbittorrent
+    controlPort: 8000
+    # Read-only, and it catches two things a pod alone cannot show: replicas>1 (N pods on
+    # one key) and RollingUpdate on a replicas:1 Deployment (maxSurge 25% -> ceil = 1, so
+    # every rollout briefly runs two peers on one key). This one is already Recreate.
+    workloadRef:
+      kind: Deployment
+      name: qbittorrent
+
+  # Dials the exit IP + forwarded port. The mechanism is DERIVED from credential.inbound,
+  # so this cannot be set to a probe shape the consumer does not support. It is the only
+  # signal that catches firewalled-but-running — the state where gluetun reports running,
+  # the port is non-zero, and inbound is nonetheless dead.
+  probe:
+    enabled: true
+
+  # Deleting the key kills a live tunnel, and `kubectl delete vpnconsumers --all` is one
+  # keystroke from `kubectl get`. This object declares intent ABOUT a credential;
+  # removing it should stop managing the credential, not destroy it.
+  deletionPolicy: Retain
