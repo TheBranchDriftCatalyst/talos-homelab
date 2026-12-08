@@ -1,0 +1,40 @@
+# One entry per LIVE WireGuard session. This list IS the invariant.
+#
+# ProtonVPN permits one live session per key and kills duplicates, so a gluetun pod that
+# is not listed here, or two pods sharing a `name`, recreates the collision that caused
+# 29.6 forwarded-port changes/hour (vs 2.3 uncontended). The service refuses to start on
+# a duplicate name rather than silently reintroducing it.
+#
+# `name` is BOTH the Secret key the private key lands under AND the metric label. It
+# must stay stable: renaming orphans the old key and mints a new identity.
+#
+# CANARY FIRST. Only qbittorrent is listed to begin with -- it is the consumer whose
+# symptom is measurable (connection_status + port-change rate), so it is the one that
+# can actually prove the service works. The other three get added once it has held for
+# 24h. Adding all four at once would change four tunnel identities simultaneously with
+# no way to attribute a failure, which is the confusion this service exists to end.
+consumers:
+  - name: qbittorrent
+    namespace: media
+    secretName: protonvpn-v3
+    inbound: true   # needs NAT-PMP: PortForwarding on, Moderate NAT off
+
+  # Staged, deliberately commented until the canary proves out:
+  # - name: gateway
+  #   namespace: vpn-gateway
+  #   secretName: protonvpn-v3
+  # - name: securexng
+  #   namespace: vpn-gateway
+  #   secretName: protonvpn-v3
+  # - name: secure-chrome
+  #   namespace: vpn-gateway
+  #   secretName: protonvpn-v3
+
+# Persistent, not session. A session certificate caps at 7 days, so a CAPTCHA-blocked
+# login would start killing tunnels within a week. Persistent buys a year of runway,
+# which is the entire mitigation for a failure mode that cannot be automated around.
+certMode: persistent
+certDuration: 8760h   # 365d
+renewBefore: 720h     # 30d — renewal starts a month out, so a long auth outage is survivable
+reconcileInterval: 1h
+jitterFraction: 0.1

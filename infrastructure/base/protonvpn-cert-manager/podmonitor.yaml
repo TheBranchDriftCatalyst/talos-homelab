@@ -1,0 +1,21 @@
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: protonvpn-cert-manager
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+spec:
+  # {} would mean "this monitor's own namespace" under Prometheus Operator semantics,
+  # which happens to be right here, but any:true is stated explicitly so moving the
+  # monitor later cannot silently produce zero scrape targets.
+  namespaceSelector:
+    matchNames: [vpn-gateway]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: protonvpn-cert-manager
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 60s
+      path: /metrics

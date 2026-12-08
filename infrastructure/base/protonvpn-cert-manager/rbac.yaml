@@ -1,0 +1,62 @@
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: protonvpn-cert-manager
+  namespace: vpn-gateway
+---
+# NAMESPACED Roles, one per consumer namespace -- deliberately NOT a ClusterRole.
+#
+# This service writes WireGuard private keys. A ClusterRole on secrets would let it read
+# every secret in the cluster, which is a wildly disproportionate blast radius for
+# something that needs to write two keys in two namespaces. Adding a consumer in a new
+# namespace means adding a Role there; that friction is the point.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: protonvpn-cert-manager
+  namespace: vpn-gateway
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+    # No "list": the service addresses secrets by exact name from its config, so listing
+    # would only widen what a compromised token could enumerate.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: protonvpn-cert-manager
+  namespace: vpn-gateway
+subjects:
+  - kind: ServiceAccount
+    name: protonvpn-cert-manager
+    namespace: vpn-gateway
+roleRef:
+  kind: Role
+  name: protonvpn-cert-manager
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: protonvpn-cert-manager
+  namespace: media
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: protonvpn-cert-manager
+  namespace: media
+subjects:
+  - kind: ServiceAccount
+    name: protonvpn-cert-manager
+    namespace: vpn-gateway
+roleRef:
+  kind: Role
+  name: protonvpn-cert-manager
+  apiGroup: rbac.authorization.k8s.io

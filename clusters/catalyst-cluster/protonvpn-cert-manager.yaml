@@ -1,0 +1,36 @@
+---
+# ProtonVPN certificate manager.
+#
+# Mints one WireGuard key per consumer so that no two gluetun instances ever share a
+# session. ProtonVPN permits one live session per key and kills duplicates; four
+# instances sharing two hand-made keys churned qBittorrent's NAT-PMP port at 29.6
+# changes/hour versus 2.3/hour uncontended. Source lives in the sister repo
+# panda/protonvpn-cert-manager; only the manifests are here.
+#
+# A COMPONENT DIRECTORY IS NOT PICKED UP WITHOUT THIS FILE. infrastructure/base is not
+# globbed, so a perfectly valid kustomization sitting in that tree is simply never
+# applied -- one of the silent gates that makes a new component look deployed when it
+# is not.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: protonvpn-cert-manager
+  namespace: flux-system
+spec:
+  interval: 30m
+  timeout: 5m
+  path: ./infrastructure/base/protonvpn-cert-manager
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    # external-secrets must be up or both the Proton credential and the Zot pull secret
+    # are absent, and the pod cannot start or authenticate.
+    - name: namespaces
+    - name: external-secrets
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: protonvpn-cert-manager
+      namespace: vpn-gateway

@@ -1,0 +1,80 @@
+---
+# The VPN subsystem had NO alerting before this: no rule on gluetun_up,
+# qbittorrent_port_in_sync, gluetun_forwarded_port or vpn_rotator_up -- dashboard panels
+# only. That is why a key collision churned ports for months and surfaced as "Traefik is
+# down". These rules cover the cert-manager; the gluetun-side gaps are separate.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: protonvpn-cert-manager
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: protonvpn-cert-manager
+spec:
+  groups:
+    - name: protonvpn-cert-manager
+      rules:
+        # THE one that cannot be automated around. A human must open a browser.
+        # Critical despite nothing breaking today: existing certificates keep working
+        # until they expire, so the damage is silent and lands weeks later.
+        - alert: ProtonVPNCaptchaRequired
+          expr: protonvpn_captcha_required == 1
+          for: 10m
+          labels: {severity: critical, component: vpn}
+          annotations:
+            summary: "ProtonVPN demands human verification (CAPTCHA)"
+            description: >-
+              The cert-manager cannot authenticate: Proton returned code 9001, which no
+              process can answer. Nothing is broken yet -- issued certificates stay valid
+              until expiry -- which is exactly why this must not be left. Log in to
+              proton.me in a browser to clear the challenge, then confirm
+              protonvpn_last_success_timestamp_seconds advances.
+
+        - alert: ProtonVPNCertExpiringSoon
+          expr: (protonvpn_cert_expiry_timestamp_seconds - time()) < 172800
+          for: 30m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "{{ $labels.consumer }} WireGuard certificate expires in <48h"
+            description: >-
+              Renewal normally starts 30 days out, so reaching 48h means renewal has been
+              failing for weeks. Check protonvpn_auth_failures_total by code and the
+              cert-manager logs. When this certificate expires that consumer's tunnel
+              stops.
+
+        - alert: ProtonVPNCertMintFailing
+          expr: increase(protonvpn_cert_mint_failures_total[1h]) > 2
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "Certificate minting failing for {{ $labels.consumer }}"
+            description: >-
+              Repeated mint failures. Existing credentials are left untouched by design,
+              so nothing breaks immediately, but the consumer will not get a fresh key.
+
+        # Catches the silent death: the pod is up, /healthz answers, and the reconcile
+        # loop has quietly stopped making progress. Liveness cannot see this.
+        - alert: ProtonVPNCertManagerStalled
+          expr: (time() - protonvpn_last_success_timestamp_seconds) > 14400
+          for: 30m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "cert-manager has not completed a reconcile in >4h"
+            description: >-
+              Interval is 1h, so four missed passes means it is wedged rather than slow.
+              A healthy /healthz proves the HTTP server is alive, not that work is
+              happening -- check the logs.
+
+        # The invariant itself, from the other side. If two live gluetun pods ever report
+        # the same key again, that is the original bug returning.
+        - alert: ProtonVPNAuthFailing
+          expr: increase(protonvpn_auth_failures_total[1h]) > 3
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "ProtonVPN auth failing (code {{ $labels.code }})"
+            description: >-
+              code 8002 = wrong account password (note the OpenVPN service credentials
+              are NOT the API credentials); 9001 = CAPTCHA; 5003 = our client version is
+              version-gated and proton.ClientVersion needs bumping -- that one is not a
+              credential problem at all.
