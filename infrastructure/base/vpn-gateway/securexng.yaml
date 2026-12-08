@@ -86,8 +86,17 @@ spec:
             - name: WIREGUARD_PRIVATE_KEY
               valueFrom:
                 secretKeyRef:
-                  name: protonvpn-credentials
-                  key: se-in-1
+                  # OPERATOR-MANAGED AND EXCLUSIVE. Was protonvpn-credentials/se-in-1 -- one of
+                  # four hand-made pool keys shared across four consumers. The VPNConsumer for this
+                  # workload has declared protonvpn-v3/securexng since the v3 cutover, so until this line
+                  # changed the operator was managing a key THE POD DID NOT USE: any mint or rotation
+                  # landed somewhere this container never reads, and the operator's view of which key
+                  # is live diverged silently from reality.
+                  #
+                  # Do not point another pod at this key, and do not add this Secret to any rotation
+                  # pool. The operator owns it; a second holder reintroduces the collision.
+                  name: protonvpn-v3
+                  key: securexng
                   # EXCLUSIVE TO THIS POD. Was se-de-1, which secure-chrome also holds --
                   # two live WireGuard peers on one key, which ProtonVPN resolves by killing
                   # duplicates, so the two pods continuously stole each other's tunnel.

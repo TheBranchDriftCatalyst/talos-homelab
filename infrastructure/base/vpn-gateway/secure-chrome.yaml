@@ -110,8 +110,17 @@ spec:
             - name: WIREGUARD_PRIVATE_KEY
               valueFrom:
                 secretKeyRef:
-                  name: protonvpn-credentials
-                  key: se-de-1  # Germany server
+                  # OPERATOR-MANAGED AND EXCLUSIVE. Was protonvpn-credentials/se-de-1 -- one of
+                  # four hand-made pool keys shared across four consumers. The VPNConsumer for this
+                  # workload has declared protonvpn-v3/secure-chrome since the v3 cutover, so until this line
+                  # changed the operator was managing a key THE POD DID NOT USE: any mint or rotation
+                  # landed somewhere this container never reads, and the operator's view of which key
+                  # is live diverged silently from reality.
+                  #
+                  # Do not point another pod at this key, and do not add this Secret to any rotation
+                  # pool. The operator owns it; a second holder reintroduces the collision.
+                  name: protonvpn-v3
+                  key: secure-chrome
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
             - name: SERVER_COUNTRIES
