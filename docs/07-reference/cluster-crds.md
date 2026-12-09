@@ -29,7 +29,7 @@ Snapshot taken **2026-08-09** against the live cluster (`kubectl get crd`).
 - **NoSQL / object / search** — MongoDB, MinIO, ClickHouse (Altinity), OpenSearch operators.
 - **Virtualization** — KubeVirt + CDI (VMs, DataVolumes, instancetypes).
 - **Observability** — OTel-first v2 stack: Prometheus-operator CRDs (ServiceMonitors) scraped by Alloy → Mimir; Grafana operator, OpenTelemetry operator. (Tempo operator removed — TALOS-suxd.5.)
-- **Autoscaling** — KEDA (event-driven) + VPA via Goldilocks (right-sizing).
+- **Autoscaling** — KEDA (event-driven)
 - **Policy** — Kyverno (+ PolicyReports / wgpolicyk8s).
 - **Backup** — Velero (very active — 1200+ pod-volume backups).
 - **Infra-as-code** — Crossplane + providers (demo-level usage).
