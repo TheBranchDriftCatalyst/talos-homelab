@@ -34,6 +34,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -824,34 +825,46 @@ func gate(ctx *Ctx, a Artifact, content string) error {
 // category error gate()'s carrier check exists to close.
 //
 // What it checks instead is the one property every carrier must have, generalised rather than
-// re-litigated rule by rule: the rendered bytes must still be well-formed AS THAT CARRIER.
+// re-litigated rule by rule: the rendered bytes must still be well-formed AS THAT CARRIER — ALL
+// of them, not merely the first. `yaml.Unmarshal` into a single value decodes only the FIRST
+// document of a `---`-separated stream and returns nil even when a later one is malformed; a
+// round-trip built on it would have validated document #1 and waved through 2..N, which is
+// worse than no gate at all, because it reads as covered. Three of this family's seven real
+// targets (webhook.yaml, secure-chrome.yaml, securexng.yaml) ARE multi-document, so this is not
+// a hypothetical: `yaml.NewDecoder` is run in a loop, decoding and discarding one document per
+// iteration, until every document has been seen or one of them fails to parse.
+//
 // Before this, nothing in the write path ever parsed a non-markdown artifact's rendered bytes at
 // all — a grep of the package finds no yaml.Unmarshal/yaml.NewDecoder anywhere in it outside
 // SplitFrontMatter, which parses markdown FRONTMATTER, a different thing pointed at a different
 // problem. The output was safe only because renderMetric/spliceRegion happened to be careful;
 // that is a renderer's discipline, not an enforced gate, and more renderers are coming
-// (filemap, state, versions, urls) that will write into YAML without that same discipline
-// being guaranteed. A cheap yaml.Unmarshal round-trip over the exact bytes about to be written
-// catches a splice that corrupts the document — a bare line landing where a `#` comment was
-// expected, an unbalanced flow collection, a duplicate key YAML itself rejects — before it
-// reaches disk, in both generate and check mode, the same as the markdown half already does.
+// (filemap, state, versions, urls) that will write into YAML without that same discipline being
+// guaranteed, and with no reason to confine themselves to a file's first document either. This
+// closes that gap for every document in the stream, in both generate and check mode, the same
+// as the markdown half already does.
 //
 // The failure names both the file (the headline, the same place blameRegion's a.Rel lands) and
 // the artifact key (the finding line, "artifacts.<name>", the same shape blameKey's output
 // takes) — a gate that fails without naming what to fix is a gate people switch off.
 func gateYAML(a Artifact, content string) error {
-	var probe any
-	err := yaml.Unmarshal([]byte(content), &probe)
-	if err == nil {
-		return nil
+	dec := yaml.NewDecoder(strings.NewReader(content))
+	for {
+		var probe any
+		err := dec.Decode(&probe)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf(
+				"refusing to write %s — docsgen would be emitting a document that is not valid "+
+					"YAML:\n  artifacts.%s: %v [yaml-parse]\n"+
+					"fix the renderer or the region's content — a marker-owned artifact writes "+
+					"only the region, so a parse failure here is almost always the splice, not "+
+					"the surrounding manifest",
+				a.Rel, a.Name, err)
+		}
 	}
-	return fmt.Errorf(
-		"refusing to write %s — docsgen would be emitting a document that is not valid YAML:\n"+
-			"  artifacts.%s: %v [yaml-parse]\n"+
-			"fix the renderer or the region's content — a marker-owned artifact writes only the "+
-			"region, so a parse failure here is almost always the splice, not the surrounding "+
-			"manifest",
-		a.Rel, a.Name, err)
 }
 
 // blameKey maps a finding back to the config key that produced it, so the error a human reads

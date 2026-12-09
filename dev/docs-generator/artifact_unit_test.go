@@ -954,6 +954,27 @@ var _ = Describe("the pre-write gate and non-markdown carriers", Label("unit"), 
 		Expect(err.Error()).To(ContainSubstring("yaml-parse"))
 	})
 
+	It("REFUSES a multi-document stream whose FIRST document is fine but a LATER one is not — "+
+		"the gap the re-review found: yaml.Unmarshal into a single value only decodes document "+
+		"#1 of a `---`-separated stream and returns nil even when document #2+ is malformed, "+
+		"so a round-trip built on it validates document #1 and waves through the rest. Three "+
+		"of this family's seven real targets (webhook.yaml, secure-chrome.yaml, securexng.yaml) "+
+		"ARE multi-document; nothing in discoverArtifacts/findRegion confines a marker to "+
+		"document #1, so this is the shape a future marker could land in.", func() {
+		a := Artifact{Name: "metric:multi.yaml", Rel: "multi.yaml", Region: "metric-churn"}
+		// Document #1 is perfectly valid on its own. Document #2's bare `**...**` line is the
+		// same genuine parse error as the single-document spec above — reused here so the only
+		// variable is "which document", not "what kind of defect".
+		content := "kind: ConfigMap\nmetadata:\n  name: good\n---\nkind: ConfigMap\nmetadata:\n  name: bad\n**not valid yaml**\n"
+
+		err := gate(&Ctx{Cfg: &Config{}}, a, content)
+
+		Expect(err).To(HaveOccurred(), "a malformed SECOND document must refuse exactly like a malformed first one")
+		Expect(err.Error()).To(ContainSubstring("multi.yaml"), "must name the FILE")
+		Expect(err.Error()).To(ContainSubstring("artifacts.metric:multi.yaml"), "must name the ARTIFACT KEY")
+		Expect(err.Error()).To(ContainSubstring("yaml-parse"))
+	})
+
 	It("refuses a malformed YAML target in CHECK mode too, matching how the markdown half of "+
 		"the gate already behaves — a gate that only fires on write is a gate `check` cannot "+
 		"rely on", func() {
