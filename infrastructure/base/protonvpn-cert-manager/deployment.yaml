@@ -39,9 +39,12 @@ spec:
       annotations:
         # This cluster's Alloy scrapes by pod annotation, so there is no ServiceMonitor
         # and no kube-rbac-proxy -- matching catalyst-nav-operator.
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "8080"
-        prometheus.io/path: /metrics
+        # NO prometheus.io/* annotations. This pod has a dedicated PodMonitor
+        # (podmonitor.yaml), and Alloy ALSO discovers by these annotations -- carrying
+        # both meant the same /metrics endpoint was scraped twice under different job
+        # labels, so every series existed in duplicate and every dashboard panel drew
+        # each line twice. The PodMonitor is the one that survives: it is explicit,
+        # versioned next to the workload, and names the job.
     spec:
       serviceAccountName: protonvpn-cert-manager
       # REQUIRED, and it was absent from the ported manifest. A Secret is namespaced and

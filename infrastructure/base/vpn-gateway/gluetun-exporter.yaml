@@ -127,6 +127,26 @@ spec:
       # Match any pod with app.kubernetes.io/name label (gluetun, securexng, etc)
       - key: app.kubernetes.io/name
         operator: Exists
+      # ...EXCEPT protonvpn-cert-manager, which is not a gluetun exporter.
+      #
+      # "Exists" matches every pod in this namespace carrying that label AND a container
+      # port named `metrics`, which is a far wider net than the name suggests. The
+      # operator names its port `metrics` too, so it was being scraped by this monitor,
+      # by its OWN PodMonitor, and by Alloy's prometheus.io annotation discovery --
+      # THREE jobs, three copies of every series. Measured: protonvpn_panel_consumers
+      # returned three identical results, one per job.
+      #
+      # That is the kube-state-metrics dual-scrape trap in miniature: every panel draws
+      # each line three times, sum() triple-counts, and Alloy logs
+      # err-mimir-sample-duplicate-timestamp. The annotations were removed from the
+      # operator's Deployment in the same change; this exclusion closes the other half.
+      #
+      # Surgical NotIn rather than a narrower positive selector, because the three real
+      # targets (gluetun, securexng, vpn-rotator-exporter, all :9091) share no label
+      # beyond this one -- a tighter selector would silently drop one of them.
+      - key: app.kubernetes.io/name
+        operator: NotIn
+        values: [protonvpn-cert-manager]
   podMetricsEndpoints:
     - port: metrics
       path: /metrics
