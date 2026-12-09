@@ -1,0 +1,119 @@
+---
+# clickstack-app's Mongoose connection wedges, and takes the whole log pipeline with it.
+#
+# THE FAILURE, measured 2026-12-09. clickstack-app and clickstack-mongodb-0 start in the
+# SAME SECOND (both 2026-12-07T15:53:33Z). Mongoose's initial connect runs before mongod
+# has finished initialising the replica set, fails, and NEVER RECOVERS -- it just buffers
+# operations forever. Two days later the app was still logging
+# `teams.find() buffering timed out after 10000ms` every ten seconds, while a fresh
+# connection opened from inside that same pod succeeded immediately.
+#
+# WHY IT MATTERS FAR BEYOND HYPERDX. The wedge cascades:
+#
+#   mongoose wedged -> app 500s on its OpAMP endpoint
+#                   -> otel-collector's supervisor cannot fetch config, never goes Ready
+#                   -> the Service has no ready backend, so "no route to host"
+#                   -> alloy-node buffers log batches it cannot deliver
+#                   -> memory climbs until OOMKilled (exit 137), 275 times on talos06
+#
+# Only talos06's alloy-node actually died, because it is the busiest node. The other four
+# sat at 0 restarts against the identical broken collector -- so the whole thing reads as
+# a talos06 problem and is nothing of the sort.
+#
+# WHY THIS IS CONDITIONAL AND FIFTEEN-MINUTELY, unlike its weekly siblings. The other
+# wedge-busters restart healthy workloads on a schedule because their wedges are rare and
+# the restart is harmless. This one has an unambiguous, cheap SIGNATURE, so it can check
+# first and act only when actually wedged. A weekly restart would leave the log pipeline
+# dead for up to seven days -- 275 OOM kills happened inside two.
+#
+# NOT A SUBSTITUTE FOR THE REAL FIX. The app's readiness probe only tests its API port,
+# which stays up while Mongo is unreachable -- the HelmRelease already carries a comment
+# saying exactly that about a previous incident. A readiness probe that exercised Mongo
+# would make Kubernetes do this automatically in ~30s. Tracked as TALOS-0xbw; this
+# CronJob is the backstop until then, and should be deleted when that lands.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: wedge-buster-clickstack-mongo
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: wedge-buster
+    app.kubernetes.io/component: maintenance
+spec:
+  # Every 15 minutes. Cheap: two reads, and a restart only when the signature matches.
+  schedule: "*/15 * * * *"
+  # Skip a fire if the previous one is still running -- a stuck rollout is not helped
+  # by starting a second one on top of it.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: wedge-buster
+        spec:
+          restartPolicy: Never
+          serviceAccountName: wedge-buster
+          automountServiceAccountToken: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: restart
+              # alpine/k8s, NOT bitnami/kubectl (Broadcom pulled the Docker Hub free
+              # tier) and NOT registry.k8s.io/kubectl (distroless, no shell for this).
+              image: alpine/k8s:1.31.7
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 128Mi}
+              command: [/bin/sh, -c]
+              args:
+                - |
+                  set -eu
+                  NS=monitoring
+
+                  # Signature 1: the app is actively failing Mongo operations. This is
+                  # the precise symptom -- not "mongo is down" (it is up) but "this
+                  # process's connection to it is dead".
+                  if kubectl -n "$NS" logs deploy/clickstack-app --since=5m 2>/dev/null \
+                       | grep -q MongooseError; then
+                    WEDGED=yes
+                  else
+                    WEDGED=no
+                  fi
+
+                  # Signature 2: the collector has no ready endpoint. Logged as
+                  # CORROBORATION, not used as the trigger -- the collector can be
+                  # unready for its own reasons, and restarting the app would not help
+                  # those.
+                  READY=$(kubectl -n "$NS" get endpointslice \
+                            -l kubernetes.io/service-name=clickstack-otel-collector \
+                            -o jsonpath='{.items[*].endpoints[*].conditions.ready}' 2>/dev/null || echo "")
+
+                  echo "== $(date -u) mongoose-wedged=$WEDGED collector-endpoint-ready=[$READY]"
+
+                  if [ "$WEDGED" != "yes" ]; then
+                    echo "no wedge signature; doing nothing"
+                    exit 0
+                  fi
+
+                  echo "== $(date -u) MongooseError seen in the last 5m -- restarting clickstack-app"
+                  kubectl -n "$NS" rollout restart deploy/clickstack-app
+                  kubectl -n "$NS" rollout status deploy/clickstack-app --timeout=5m
+
+                  # The collector's supervisor retries OpAMP with backoff, so it
+                  # recovers on its own once the app answers -- measured at ~100s. It is
+                  # deliberately NOT restarted here: doing so would reset its backoff
+                  # and, if the app were still broken, turn a self-limiting retry loop
+                  # into a tight crash loop.
+                  echo "== $(date -u) done; collector recovers on its own via OpAMP retry"

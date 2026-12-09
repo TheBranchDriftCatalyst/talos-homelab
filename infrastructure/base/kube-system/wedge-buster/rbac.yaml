@@ -32,6 +32,21 @@ rules:
   - apiGroups: ['apps']
     resources: ['deployments/status', 'daemonsets/status', 'statefulsets/status']
     verbs: ['get']
+  # READ-ONLY, for cronjob-clickstack-mongo only. That one is CONDITIONAL: it reads
+  # clickstack-app's logs for the `MongooseError` signature and restarts only when the
+  # wedge is actually present, instead of restarting a healthy workload on a schedule.
+  # Checking costs these rules; not checking costs either a weekly pointless restart of
+  # the log pipeline or a seven-day outage waiting for one.
+  #
+  # `pods` as well as `pods/log` is required: `kubectl logs deploy/x` LISTS pods first
+  # to resolve the Deployment to a pod name.
+  - apiGroups: ['']
+    resources: ['pods', 'pods/log']
+    verbs: ['get', 'list']
+  # The corroborating readiness check on the collector's endpoint.
+  - apiGroups: ['discovery.k8s.io']
+    resources: ['endpointslices']
+    verbs: ['get', 'list']
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
