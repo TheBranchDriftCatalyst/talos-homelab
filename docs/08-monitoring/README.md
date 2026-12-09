@@ -18,9 +18,9 @@ ClickStack, all in the `monitoring` namespace — is documented in
 
 <!-- docs:gen:nav -->
 
-| Doc                                  | What it covers                                                                                                                                                                           |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [observability.md](observability.md) | An OTEL-native stack in one namespace — Alloy collects everything and fans out to Mimir, Loki and ClickStack — and this explains why each backend is deployed the way it is. |
+| Doc                                  | What it covers                                                                                                                                                                                                                                      |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [observability.md](observability.md) | An OTEL-native stack in one namespace — Alloy collects everything and fans out to Mimir, Loki and ClickStack — and this explains why each backend is deployed the way it is. Tempo was removed in TALOS-suxd.5; ClickStack is the only trace store. |
 
 <!-- /docs:gen:nav -->
 

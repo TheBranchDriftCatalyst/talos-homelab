@@ -7,7 +7,12 @@ covers:
 freshness: tracks-code
 tickets:
   - TALOS-2owu
-bluf: Two topologies — Confined Egress (gluetun in the workload's pod, kernel-enforced killswitch) and Shared Exit (standalone gluetun serving a proxy port). They differ in leak guarantee and inbound support, but obey one shared invariant: every gluetun instance holds its own WireGuard key, because ProtonVPN kills duplicate sessions on a shared key.
+bluf: >-
+  Two topologies — Confined Egress (gluetun in the workload's pod, kernel-enforced
+  killswitch) and Shared Exit (standalone gluetun serving a proxy port). They differ in
+  leak guarantee and inbound support, but obey one shared invariant: every gluetun
+  instance holds its own WireGuard key, because ProtonVPN kills duplicate sessions on a
+  shared key.
 pinned: >-
   The pattern split does NOT follow the namespace split. Three of four gluetun instances are
   Confined Egress, and two of those live in the vpn-gateway namespace alongside the one
@@ -274,3 +279,12 @@ and a UI-set `rotation.trigger` would re-fire on every reconcile.
 - `docs/02-architecture/vpn-egress-rotation-designs.md` — the earlier inline-vs-pool comparison
 - `infrastructure/base/protonvpn-cert-manager/` — the operator's manifests
 - sister repo `panda/protonvpn-cert-manager` — the operator's source
+
+---
+
+## Related Issues
+
+<!-- Beads tracking for this doc -->
+
+- TALOS-2owu — API-driven ProtonVPN credential selection; the operator this doc describes
+- TALOS-2owu.7 — retiring the legacy rotator stack, done 2026-12-09

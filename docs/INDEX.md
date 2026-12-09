@@ -92,13 +92,6 @@ Docs that live next to the manifests they describe.
 | [applications/gaming/base/kubevirt/README.md](../applications/gaming/base/kubevirt/README.md)                                            | KubeVirt gaming VM                                           |
 | [applications/home-automation/base/linkwarden/MIGRATION-RUNBOOK.md](../applications/home-automation/base/linkwarden/MIGRATION-RUNBOOK.md) | Linkwarden migration                                         |
 
-### Clusters & Tools
-
-| Path                                                                               | Covers                                                       |
-| ---------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| [clusters/aws-k3s/README.md](../clusters/aws-k3s/README.md)                        | AWS k3s + Cilium ClusterMesh — **dormant** (apiserver at 0/0) |
-| [clusters/aws-k3s/ami/README.md](../clusters/aws-k3s/ami/README.md)                | AMI build for the k3s node                                   |
-
 ---
 
 ## Known Overlaps & Contradictions
