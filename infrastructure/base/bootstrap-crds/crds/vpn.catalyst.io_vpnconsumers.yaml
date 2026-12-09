@@ -276,17 +276,33 @@ spec:
                 properties:
                   countries:
                     description: |-
-                      Countries is the ALLOW-SET of exit countries, as gluetun names them
-                      ("Netherlands", not "NL").
+                      Countries is the ALLOW-SET of exit countries, as PROTON reports them: ISO CODES
+                      ("NL"), NOT full names.
+
+                      THIS IS NOT A STYLE CHOICE AND GETTING IT WRONG IS SILENT. Proton's logicals carry
+                      ExitCountry as a two-letter code, and the matcher is a case-insensitive equality
+                      (internal/catalog.CaseInsensitiveMatcher). It DELIBERATELY refuses to own a
+                      name->code table, because such a table goes stale against Proton's server set and
+                      a stale table excludes good servers while reporting success. So "Netherlands"
+                      matches nothing and silently empties the pool. The signature is poolSize: 0
+                      against a large poolTotal, with a RotationBlocked condition naming countries as
+                      the culprit -- it reads as "Proton has no Dutch servers", which is why it is
+                      called out here.
+
+                      NOTE gluetun uses full NAMES for the same concept. Two vocabularies, one per side
+                      of the boundary; this field is on the Proton side.
 
                       AN UNORDERED ALLOW-SET. ORDER IS MEANINGLESS. THIS IS NOT A PREFERENCE LIST.
-                      [Netherlands, Belgium] does NOT mean "Belgium as a fallback"; it means "any
-                      qualifying server in either country, chosen by gluetun with no preference". The
-                      field is named `countries` rather than `preferredCountries` precisely so it cannot
-                      imply a ranking it does not have: when the names filter is cleared and countries
-                      are PUT, GLUETUN does the picking and it has no preference order. Order could only
-                      matter if the OPERATOR picked a specific logical, which needs the unimplemented
-                      catalogue -- if that lands, THIS DOC MUST BE UPDATED before order starts counting.
+                      [NL, BE] does NOT mean "BE as a fallback"; it means "any qualifying server in
+                      either country". The field is named `countries` rather than `preferredCountries`
+                      precisely so it cannot imply a ranking it does not have.
+
+                      THE REASON ORDER IS MEANINGLESS CHANGED, AND THE ANSWER DID NOT. This doc used to
+                      say order could not matter because GLUETUN did the picking, and left a tripwire
+                      asking to be updated if the operator ever picked a specific logical. That landed:
+                      the operator now filters the catalogue to a candidate pool and chooses within it
+                      by spec.server.strategy, then PUTs a single name. Order is still meaningless --
+                      the strategy decides, not the list position.
 
                       WHY A LIST, which is about healing rather than aesthetics: there are only ~7
                       port-forward-capable Netherlands servers, so a few validation failures can exhaust
@@ -314,13 +330,18 @@ spec:
                       being a ROUGH PROXY for P2P, and running BitTorrent over a non-P2P exit is an
                       ACCOUNT-level risk rather than a performance one.
 
-                      NOT ENFORCED YET, AND IT FAILS LOUDLY RATHER THAN SILENTLY. Enforcement needs the
-                      catalogue client AND a VERIFIED Features-bitmask mapping; no bit value is
-                      hardcoded here and none was guessed, because an unverified mapping would
-                      confidently exclude good servers and admit bad ones while reporting that it was
-                      filtering correctly -- a filter that lies is strictly worse than an absent one you
-                      know is absent. Setting this today therefore BLOCKS rotation, with a
-                      RotationBlocked condition naming exactly what is missing.
+                      ENFORCED as of 2026-12-08, with the bit VERIFIED rather than guessed. The P2P bit
+                      is 1<<2, confirmed against TWO independent sources: ProtonVPN's own
+                      python-proton-vpn-api-core ServerFeatureEnum, and gluetun's decoder. No bit value
+                      was assumed, because an unverified mapping would confidently exclude good servers
+                      and admit bad ones while reporting that it was filtering correctly -- a filter
+                      that lies is strictly worse than an absent one you know is absent.
+
+                      IT CAN NEVER BE DELEGATED. gluetun has no p2p field at all, so if the operator
+                      does not apply this, nothing does. Contrast port-forward capability, which is NOT
+                      in the Features bitmask and IS delegated to gluetun's port_forward_only -- and is
+                      recorded as delegated in status.assignment.delegated, so "enforced by somebody
+                      else" is never confused with "not enforced".
 
                       COMPOSES AS AN AND, NEVER A FALLBACK: countries AND port-forward AND requireP2P.
                       An empty intersection is a condition naming the culprit, never a quiet widening --
