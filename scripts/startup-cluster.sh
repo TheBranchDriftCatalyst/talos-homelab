@@ -528,6 +528,66 @@ if [[ -n "$(kubectl get pods -n traefik --no-headers 2> /dev/null)" ]]; then
   fi
 fi
 
+# PER-NODE INGRESS PROBE. The check above greps logs; this one asks the question.
+#
+# WHY BOTH, AND WHY THIS ONE IS THE IMPORTANT ONE. On 2026-12-03 and again on the
+# previous boot, one Traefik pod came back phase=Running ready=true with ZERO routers
+# loaded and 404'd every Host, while the log-grep row above printed
+# "no dropped routers" about five minutes earlier. Two boots in a row where the
+# verification table was GREEN while ingress was dead on the node *.talos00 resolves to.
+#
+# The log grep cannot see it: that pod logs no error, it simply has no routes. Only an
+# HTTP request through each node's own Traefik distinguishes "serving" from "running".
+#
+# THE WILDCARD HIDES IT. *.talos00 resolves to 192.168.1.54 only, so a browser test
+# exercises ONE pod -- the other four can be dead or alive and nothing shows. Equally,
+# when 192.168.1.54's pod is the broken one, every service looks down at once and it
+# reads as a total outage rather than one bad pod. Blast radius on 2026-12-03:
+# registry.talos00 is on that address, so image pulls failed cluster-wide with
+# containerd reporting NotFound, which looks exactly like registry data loss.
+#
+# NOT keyed on restart count. restarts=1 was the discriminator both times it was caught
+# by hand, but it is a correlation, not the signal: on 2026-12-09 two pods sat at
+# restarts=1 and both served correctly. The probe is the signal.
+#
+# The Host is DERIVED from a live IngressRoute rather than hardcoded, so this keeps
+# working when whichever app was named here gets renamed or removed.
+if [[ -n "$(kubectl get pods -n traefik --no-headers 2> /dev/null)" ]]; then
+  probe_host=$(kubectl get ingressroute -A -o jsonpath='{range .items[*]}{range .spec.routes[*]}{.match}{"\n"}{end}{end}' 2> /dev/null |
+    grep -oE 'Host\(`[a-z0-9.-]+\.talos00`\)' | head -1 | grep -oE '[a-z0-9.-]+\.talos00')
+  node_ips=$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}' 2> /dev/null)
+
+  if [[ -z "$probe_host" || -z "$node_ips" ]]; then
+    # UNKNOWN, not green. A probe that could not be built has measured nothing, and
+    # printing a pass here would be the same failure this check exists to correct.
+    printf "  %-16s ${RED}unknown — could not derive a probe host or node list${NC}\n" "ingress per-node"
+    YELLOWS=$((YELLOWS + 1))
+  else
+    ing_bad=()
+    while read -r _n _ip; do
+      [[ -z "$_ip" ]] && continue
+      _code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 6 \
+        -H "Host: $probe_host" "http://$_ip/" 2> /dev/null)
+      # Any router match is a pass: 301/302 (redirect-https), 200, 401/403 (auth) all
+      # mean a route exists. 404 means this pod loaded no router for a host that
+      # demonstrably has one. 000 means the node did not answer at all.
+      case "$_code" in
+        404 | 000 | "") ing_bad+=("$_n:$_code") ;;
+      esac
+    done <<< "$node_ips"
+
+    if [[ ${#ing_bad[@]} -eq 0 ]]; then
+      printf "  %-16s ${GREEN}all nodes route %s${NC}\n" "ingress per-node" "$probe_host"
+    else
+      printf "  %-16s ${RED}%s node(s) serve NO routers: %s${NC}\n" \
+        "ingress per-node" "${#ing_bad[@]}" "${ing_bad[*]}"
+      printf "  %-16s ${DIM}kubectl delete pod -n traefik --field-selector spec.nodeName=<node>${NC}\n" ""
+      printf "  %-16s ${DIM}the replacement loads routes in ~30s${NC}\n" ""
+      YELLOWS=$((YELLOWS + 1))
+    fi
+  fi
+fi
+
 # Workloads that can never produce a pod. A Deployment at 0/N with FailedCreate
 # is INVISIBLE to every other row here and to Flux, which reports Ready=True
 # because the manifest applied fine. themepark hit this on 2026-11-06: the live
