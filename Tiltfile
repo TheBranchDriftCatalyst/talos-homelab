@@ -307,7 +307,7 @@ Ready! UI Groups:
   3-infra-observe  - Grafana, Mimir, Loki, Alloy
   4-security       - Cowrie Honeypot (SSH/Telnet)
   5-ops            - Cluster status, GPU tests, deployments
-  6-vpn-gateway    - Gluetun, SecureXNG, VPN rotation
+  6-vpn-gateway    - Gluetun, SecureXNG (rotation is the protonvpn-cert-manager operator)
   7-catalyst-llm   - LLM Scaler, Ollama, Open WebUI, SillyTavern
 
 Note: Some resources may show 'pending' if not yet deployed.
