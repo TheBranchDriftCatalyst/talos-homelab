@@ -285,7 +285,7 @@
       "id": 5,
       "type": "timeseries",
       "title": "Forwarded-port CHURN per hour  \u2014  the original bug, measured",
-      "description": "THE metric this whole subsystem exists to keep flat.\n\nMeasured baselines over 72h: a key HELD BY A SIBLING churned 29.6 changes/hour; the same key FREE churned 2.3/hour. 13x, gated cleanly on contention. The residual ~2.3/h is genuine Proton NAT-PMP flakiness and is not worth chasing.\n\nSustained double digits here means two peers are presenting one WireGuard key again. Note the symptom is deceptive at the app: qBittorrent reads 'firewalled' with single-digit DHT WHILE DOWNLOADING FINE, because only INBOUND is broken.\n\nAny judgement needs a >=24h window -- churn is ~50%-duty and bursty, and a 3-minute look produced a confident false negative during the original hunt.",
+      "description": "THE metric this whole subsystem exists to keep flat.\n\nMeasured baselines over 72h: a key HELD BY A SIBLING churned 29.6 changes/hour; the same key FREE churned 2.3/hour. 13x, gated cleanly on contention. The residual ~2.3/h is genuine Proton NAT-PMP flakiness and is not worth chasing.\n\nREADS protonvpn_live_forwarded_port, NOT protonvpn_tunnel_forwarded_port. The latter is written at reconcile, and the consumer reconcile interval is ONE HOUR -- changes() over it cannot see a port moving on a two-minute period and under-reports by roughly thirty times. It would have read 'almost no churn' throughout the exact incident this panel exists to catch. The live series is sampled from gluetun every 30s by the operator's PortPoller.\n\nSustained double digits means two peers are presenting one WireGuard key again. The symptom is deceptive at the app: qBittorrent reads 'firewalled' with single-digit DHT WHILE DOWNLOADING FINE, because only INBOUND is broken.\n\nAny judgement needs a >=24h window -- churn is ~50%-duty and bursty, and a 3-minute look produced a confident false negative during the original hunt.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
@@ -303,7 +303,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "changes(protonvpn_tunnel_forwarded_port{job=\"vpn-gateway/protonvpn-cert-manager\"}[1h])",
+          "expr": "changes(protonvpn_live_forwarded_port{job=\"vpn-gateway/protonvpn-cert-manager\"}[1h])",
           "range": true,
           "instant": false,
           "refId": "A",
