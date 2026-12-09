@@ -12,7 +12,22 @@ metadata:
 spec:
   replicas: 1
   strategy:
-    type: Recreate  # Required for PVC mounts
+    # Recreate, NOT the default RollingUpdate, and NOT (only) for the PVC.
+    #
+    # The stated reason used to be "Required for PVC mounts". That is wrong: the config
+    # PVC is RWO local-path, node-scoped, so a surged pod lands on the same node and
+    # mounts it fine. Someone moving config off the PVC would have read that comment and
+    # "safely" deleted this line.
+    #
+    # THE REAL REASON IS THE WIREGUARD KEY. A replicas:1 Deployment with the default
+    # strategy still surges ONE extra pod (maxSurge 25% -> ceil = 1), so every rollout
+    # briefly runs two gluetuns presenting the SAME key to ProtonVPN, which permits one
+    # live session per key and kills the duplicate. The loser also loses its NAT-PMP
+    # lease. Measured: 29.6 forwarded-port changes/hour contended vs 2.3 free.
+    #
+    # Enforced by the admission webhook via spec.tunnel.workloadRef, and asserted
+    # statically by test_vpn_key_exclusivity.py::test_key_bearing_workloads_cannot_run_two_pods.
+    type: Recreate
   selector:
     matchLabels:
       app: qbittorrent
@@ -21,35 +36,12 @@ spec:
       labels:
         app: qbittorrent
         app.kubernetes.io/name: qbittorrent
-        # DISABLED deliberately (2026-09-17). The vpn-rotator CronJob (every 35m,
-        # infrastructure/base/vpn-gateway/rotation/) rotates WIREGUARD_PRIVATE_KEY
-        # between the se-nl-1 / se-de-1 / se-be-1 / se-in-1 fields of the
-        # 1Password item `protonvpn-wireguard` and DERIVES SERVER_COUNTRIES from
-        # the key name (se-in-1 -> India). It does NOT touch SERVER_NAMES, which
-        # is pinned below to Netherlands servers -- so the moment it rotated off
-        # NL the filter became "country India AND names NL#..." which matches
-        # nothing, gluetun could not select a server, the liveness probe failed
-        # and the container restart-looped. That is the recurrent qBittorrent VPN
-        # outage (37 restarts on one pod). The killswitch held throughout, so
-        # torrents stalled rather than leaking.
-        #
-        # The rotator now clears `names` alongside the country change, so the
-        # impossible filter can no longer form, and selection falls to this
-        # instance's port_forward_only -- landing on a PF-capable server in
-        # whichever country it rotates to (NL 7, DE 8, BE 3, IN 2 available).
-        #
-        # STILL `disabled` pending verification: the rotator's own Jobs were
-        # failing independently (TALOS-1gp -- it validated via
-        # /v1/publicip/ip, which returns empty on this cluster, so every
-        # rotation false-failed and exited 1). That is fixed in the same change
-        # but must be observed running green before this is flipped to
-        # `enabled`, or we would re-enable into a broken rotator.
-        vpn-gateway.io/rotation: disabled
-        # Rotate at most every 4h instead of the 35m CronJob cadence -- rotation
-        # changes the forwarded port, and port churn forces constant tracker
-        # re-announces and stalls inbound connections (see SERVER_NAMES below).
-        # The rotator still rotates sooner if the tunnel is unhealthy.
-        vpn-gateway.io/rotation-interval: 4h
+        # The vpn-gateway.io/rotation labels that were here are GONE (2026-12-09).
+        # They selected pods for the vpn-rotator CronJob, which is deleted. Rotation is
+        # now spec.rotation on the VPNConsumer, and the operator finds this pod by
+        # spec.tunnel.podSelector on app.kubernetes.io/name -- not by these labels.
+        # The old comment asked for the rotator to "be observed running green before
+        # this is flipped to enabled", which can never happen now.
       annotations:
         # Note: Scraped via ServiceMonitor (not pod annotations) to avoid duplicates
         # Velero backup: only config, exclude downloads
@@ -275,8 +267,22 @@ spec:
                   key: qbittorrent
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
+            # The BOOT default, and only that: the operator PUTs a single name once it
+            # places this consumer, and that selection wins until the pod restarts. These
+            # are the same seven countries as the VPNConsumer's spec.server.countries, in
+            # GLUETUN's spelling -- the consumer uses Proton's ISO codes, gluetun uses
+            # full names, and "Czech Republic" is NOT "Czechia" here. Keeping the two in
+            # sync means a container restart lands inside the allow-set instead of
+            # snapping to a country the operator's model excludes.
             - name: SERVER_COUNTRIES
-              value: "Netherlands"  # least-bad of the four; see the note below
+              value: "Switzerland,Romania,Netherlands,Spain,Poland,Czech Republic,Iceland"
+            # Makes the operator's DELEGATION real. internal/catalog documents
+            # port-forward capability as "delegated to gluetun's port_forward_only"
+            # because the capability is absent from Proton's Features bitmask -- but this
+            # env was never actually set on any workload, so the delegation was a comment
+            # and the SERVER_NAMES pin was doing the work.
+            - name: PORT_FORWARD_ONLY
+              value: "on"
             # THE FORWARDED PORT CHURNS AND NO PROTONVPN SERVER FIXES IT.
             # Measured 2026-12-07/08, and the Germany experiment is why this
             # comment exists rather than another server list.
@@ -320,11 +326,27 @@ spec:
             # server set changes (source: /gluetun/servers.json, .protonvpn.servers where
             # .port_forward==true, matching country). Verified current 2026-12-07.
             #
-            # SERVER_NAMES MUST MATCH SERVER_COUNTRIES. A mismatch makes the filter
-            # (country AND names AND port_forward) match nothing, gluetun cannot select a
-            # server, and the pod restart-loops — 37 restarts the last time it happened.
-            - name: SERVER_NAMES
-              value: "NL#316,NL#412,NL#512,NL#612,NL#712,NL#843,NL#943"
+            # ---- THE PIN IS GONE, AND PORT_FORWARD_ONLY REPLACES IT (2026-12-09) ----
+            # Read the paragraph above: the 2026-08-28 reason for pinning was "the ONLY
+            # servers ProtonVPN flags port-forward-capable", sourced by hand from
+            # servers.json where .port_forward==true. That is precisely what
+            # PORT_FORWARD_ONLY does natively, except gluetun re-derives it on every
+            # update instead of it going stale in a comment.
+            #
+            # IT HAD BECOME A TIME BOMB. The pin only ever stayed consistent because the
+            # vpn-rotator cleared `names` whenever it changed the country. That rotator is
+            # deleted. Nothing clears names now -- so the first heal or 720h rotation that
+            # moves this consumer to CH/RO/ES/PL/CZ/IS produces "country AND names",
+            # which matches nothing, and the 37-restart loop the old comment warns about.
+            #
+            # IT ALSO BLINDED THE INBOUND PROBE. The exit address is only determinable
+            # when the filter pins exactly ONE name; with seven, gluetun's control API
+            # cannot say which it chose, so InboundReachable sat Unknown with
+            # ExitAddressUnknown -- the one probe that catches "firewalled while
+            # downloading fine" could not run on the only consumer that needs it.
+            #
+            # Verified before removing: all seven of this consumer's countries are in
+            # gluetun's vocabulary AND all seven have port-forward-capable servers.
             - name: HTTPPROXY
               value: "off"
             - name: SHADOWSOCKS
