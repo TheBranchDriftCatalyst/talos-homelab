@@ -536,7 +536,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Candidate pool  \u2014  catalogue narrowed by countries and P2P",
-      "description": "How many of Proton's logicals actually match a consumer's spec.server.countries and requireP2P. A pool of 0 against a large total is the signature of COUNTRY NAMES where ISO CODES are required: Proton reports ExitCountry as 'NL', and writing 'Netherlands' empties the pool while reading like Proton has no Dutch servers.\n\nSourced from protonvpn_panel_* rather than protonvpn_candidate_pool_*: the reconciler declares those gauges but never writes them, so the series do not exist and this panel would be permanently blank. A metric declared and never set is indistinguishable from a healthy metric with nothing to report.",
+      "description": "How many of Proton's logicals actually match a consumer's spec.server.countries and requireP2P. A pool of 0 against a large total is the signature of COUNTRY NAMES where ISO CODES are required: Proton reports ExitCountry as 'NL', and writing 'Netherlands' empties the pool while reading like Proton has no Dutch servers.\n\nSourced from protonvpn_panel_* rather than protonvpn_candidate_pool_*. The reconciler DOES write those, from the selection path -- but a gauge lives in the process and that path runs only when a consumer is placed, so after any operator restart the series is absent until the next rotation (12h-720h here), and never appears at all for an adopted consumer. Not dead: unsampleable, which on a dashboard is the same thing. The panel_* series are recomputed from CR status on every scrape.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
