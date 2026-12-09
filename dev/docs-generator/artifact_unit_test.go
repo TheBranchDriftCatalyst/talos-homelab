@@ -932,4 +932,60 @@ var _ = Describe("the pre-write gate and non-markdown carriers", Label("unit"), 
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("title"))
 	})
+
+	It("REFUSES a YAML target whose rendered bytes are not valid YAML at all — the gap the "+
+		"review found: nothing in the write path previously parsed a non-markdown artifact's "+
+		"rendered bytes, so a renderer that corrupts the document had no gate to catch it", func() {
+		a := Artifact{Name: "metric:manifest.yaml", Rel: "manifest.yaml", Region: "metric-churn"}
+		// The exact shape of the original, now-fixed defect: renderMetric's markdown-bold
+		// output, spliced in with NO `#` prefix at all. `**` at the start of a plain scalar is
+		// not just "a stray line" — YAML reads a leading `*` as an alias indicator, so this is
+		// a genuine parse error, not merely content yaml.Unmarshal happens to be strict about.
+		// This is not a contrived string: it is what renderMetric produced before it
+		// carrier-detected, confirmed against gopkg.in/yaml.v3 directly before being pinned
+		// here (`did not find expected alphabetic or numeric character`).
+		content := "---\n# <!-- docs:gen:metric-churn -->\n**bare bold line, not a comment**\n# <!-- /docs:gen:metric-churn -->\napiVersion: v1\nkind: ConfigMap\n"
+
+		err := gate(&Ctx{Cfg: &Config{}}, a, content)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("manifest.yaml"), "must name the FILE")
+		Expect(err.Error()).To(ContainSubstring("artifacts.metric:manifest.yaml"), "must name the ARTIFACT KEY")
+		Expect(err.Error()).To(ContainSubstring("yaml-parse"))
+	})
+
+	It("refuses a malformed YAML target in CHECK mode too, matching how the markdown half of "+
+		"the gate already behaves — a gate that only fires on write is a gate `check` cannot "+
+		"rely on", func() {
+		// renderMetric is disciplined by construction (it always `#`-prefixes a YAML body), so
+		// this cannot corrupt the SPLICED region — it corrupts the HAND-WRITTEN bytes outside
+		// it instead, which is exactly the part gate() must still catch: the merged document,
+		// not merely the renderer's own output, is what gets written.
+		root := GinkgoT().TempDir()
+		cfg := &Config{
+			DocsRoot: "docs",
+			Artifacts: map[string]ArtifactSpec{
+				"metric": {Renderer: "metric", Region: "metric", Discover: true},
+			},
+		}
+		rel := "infra/thing.yaml"
+		abs := filepath.Join(root, rel)
+		Expect(os.MkdirAll(filepath.Dir(abs), 0o755)).To(Succeed())
+		existing := "kind: [unterminated\n# <!-- docs:gen:metric-ghost -->\n# old\n# <!-- /docs:gen:metric-ghost -->\n"
+		Expect(os.WriteFile(abs, []byte(existing), 0o644)).To(Succeed())
+
+		doc := MakeDoc("docs/claims.md", "---\ntype: reference\nstatus: current\ncovers: [repo]\nclaims:\n  - id: ghost\n    says: x\n    mode: verified\n    at: \"2026-01-01\"\n    j: q\n    value: 1/hour\n    scope: [path:repo]\n---\n\n# H\n")
+		// Discovery reads ctx.Docs/ctx.MarkerSources, never the filesystem directly — the YAML
+		// file on disk above is what Generate reads and gates, but discoverArtifacts needs its
+		// own corpus entry to find the marker at all, exactly as Build() wires it in practice.
+		ctx := &Ctx{Root: root, Cfg: cfg, Docs: []Doc{doc},
+			MarkerSources: []SourceFile{{Path: rel, Text: existing}},
+			BySlug:        map[string]Component{}}
+
+		_, err := Generate(ctx, true)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("yaml-parse"))
+		Expect(err.Error()).To(ContainSubstring(rel))
+	})
 })

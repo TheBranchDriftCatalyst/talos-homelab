@@ -43,6 +43,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Artifact is one generated document, resolved from one `artifacts:` entry in config.
@@ -783,8 +785,12 @@ func gate(ctx *Ctx, a Artifact, content string) error {
 	// `metric` region targeted a YAML manifest: gate() refused to write a file whose comment
 	// block was perfectly valid YAML, because the unrelated check it ran does not apply to the
 	// carrier at all. Every markdown target keeps exactly the behaviour described below.
+	//
+	// A non-`.md` target is not EXEMPT from the gate — only from these two markdown-specific
+	// rules. gateYAML is the carrier-appropriate replacement; see its own comment for why a
+	// check that actually parses the rendered bytes is required here, not merely nice to have.
 	if !strings.HasSuffix(a.Rel, ".md") {
-		return nil
+		return gateYAML(a, content)
 	}
 	doc := MakeDoc(a.Rel, content)
 	scratch := &Ctx{Root: ctx.Root, Cfg: ctx.Cfg, Docs: []Doc{doc}, BySlug: map[string]Component{}}
@@ -809,6 +815,43 @@ func gate(ctx *Ctx, a Artifact, content string) error {
 		"refusing to write %s — docsgen would be emitting a document its own ruleset rejects:\n  %s\n"+
 			"%s",
 		a.Rel, strings.Join(lines, "\n  "), remedy)
+}
+
+// gateYAML is the non-markdown half of the pre-write gate.
+//
+// It deliberately does NOT re-apply ruleFrontmatterSchema/ruleTaxonomyStructure — both are
+// markdown-document rules with no meaning for YAML, and reinstating them would reopen the exact
+// category error gate()'s carrier check exists to close.
+//
+// What it checks instead is the one property every carrier must have, generalised rather than
+// re-litigated rule by rule: the rendered bytes must still be well-formed AS THAT CARRIER.
+// Before this, nothing in the write path ever parsed a non-markdown artifact's rendered bytes at
+// all — a grep of the package finds no yaml.Unmarshal/yaml.NewDecoder anywhere in it outside
+// SplitFrontMatter, which parses markdown FRONTMATTER, a different thing pointed at a different
+// problem. The output was safe only because renderMetric/spliceRegion happened to be careful;
+// that is a renderer's discipline, not an enforced gate, and more renderers are coming
+// (filemap, state, versions, urls) that will write into YAML without that same discipline
+// being guaranteed. A cheap yaml.Unmarshal round-trip over the exact bytes about to be written
+// catches a splice that corrupts the document — a bare line landing where a `#` comment was
+// expected, an unbalanced flow collection, a duplicate key YAML itself rejects — before it
+// reaches disk, in both generate and check mode, the same as the markdown half already does.
+//
+// The failure names both the file (the headline, the same place blameRegion's a.Rel lands) and
+// the artifact key (the finding line, "artifacts.<name>", the same shape blameKey's output
+// takes) — a gate that fails without naming what to fix is a gate people switch off.
+func gateYAML(a Artifact, content string) error {
+	var probe any
+	err := yaml.Unmarshal([]byte(content), &probe)
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf(
+		"refusing to write %s — docsgen would be emitting a document that is not valid YAML:\n"+
+			"  artifacts.%s: %v [yaml-parse]\n"+
+			"fix the renderer or the region's content — a marker-owned artifact writes only the "+
+			"region, so a parse failure here is almost always the splice, not the surrounding "+
+			"manifest",
+		a.Rel, a.Name, err)
 }
 
 // blameKey maps a finding back to the config key that produced it, so the error a human reads
