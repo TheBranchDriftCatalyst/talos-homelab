@@ -83,6 +83,26 @@ type Claim struct {
 	Scope     []string // what code this is about; same vocabulary as covers:
 	Successor string   // required for `superseded`
 
+	// Value is the measured quantity, when the claim IS a measurement.
+	//
+	// A MEASUREMENT IS A CLAIM, NOT A NEW KIND, and that is why this lives here rather than
+	// beside doc()/diagram(). Those two exist because prose and mermaid are NOT checkable and
+	// have no falsifier — forcing them into claim() would push authors to invent fake ones. A
+	// measured number is the opposite: it is checkable (`j` is the query that produced it), it
+	// has a falsifier (re-running the query over a comparable window disagrees), and it is
+	// indexed to a world-state. It already fits this shape exactly, and reusing it means a
+	// measurement DECAYS for free — see Decayed.
+	//
+	// That decay is not a nicety. "29.6 forwarded-port changes/hour while contended" is written
+	// out in nine places in this repo, and the system it measured — rotator-induced WireGuard
+	// key contention — was deleted on 2026-12-09. A generator that re-ran the query today would
+	// confidently return a different number about a different world. Demoting to `asserted` is
+	// the correct answer; re-measuring is not.
+	//
+	// Empty for an ordinary claim. A claim WITH a value must be `verified` and dated, because a
+	// measurement with no measurement date is not a measurement.
+	Value string
+
 	File    string // where the claim was written
 	Line    int
 	Carrier string // md-frontmatter | hash-comment | slash-comment
@@ -141,7 +161,7 @@ func (c Claim) Decayed(ctx *Ctx) (bool, string) {
 
 var (
 	claimHeadRe  = regexp.MustCompile(`claim\(\s*(enforced|verified|asserted|superseded)\s*(?:@\s*([0-9]{4}-[0-9]{2}-[0-9]{2}))?\s*\)\s*([a-z0-9][a-z0-9._-]*)\s*:\s*(.+?)\s*$`)
-	claimFieldRe = regexp.MustCompile(`^\s*(?://|#)?\s*(j|f|scope|successor)\s*:\s*(.+?)\s*$`)
+	claimFieldRe = regexp.MustCompile(`^\s*(?://|#)?\s*(j|f|scope|successor|value)\s*:\s*(.+?)\s*$`)
 	commentRe    = regexp.MustCompile(`^\s*(?://+|#+)\s?`)
 )
 
@@ -213,6 +233,8 @@ func ParseClaims(file, text, carrier string) []Claim {
 					c.F = strings.TrimSpace(c.F + " " + strings.TrimSpace(stripped))
 				case openField == "successor":
 					c.Successor = strings.TrimSpace(c.Successor + " " + strings.TrimSpace(stripped))
+				case openField == "value":
+					c.Value = strings.TrimSpace(c.Value + " " + strings.TrimSpace(stripped))
 				case openField == "scope":
 					for _, sc := range strings.Split(stripped, ",") {
 						if sc = strings.TrimSpace(sc); sc != "" {
@@ -230,6 +252,8 @@ func ParseClaims(file, text, carrier string) []Claim {
 				c.J = fm[2]
 			case "f":
 				c.F = fm[2]
+			case "value":
+				c.Value = fm[2]
 			case "scope":
 				for _, s := range strings.Split(fm[2], ",") {
 					if s = strings.TrimSpace(s); s != "" {

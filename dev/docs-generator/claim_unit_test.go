@@ -274,3 +274,55 @@ var _ = Describe("destination ranking", Label("unit"), func() {
 		Expect(hits[0].File).To(Equal("b"))
 	})
 })
+
+// Specs for `value:` — a claim that IS a measurement.
+//
+// These exist because a measured number was about to be given its own block kind beside
+// doc()/diagram(), which would have duplicated modality, dating and decay. A measurement
+// already fits the claim shape: `j` is the query that produced it, `f` is what would
+// disagree, and `scope` indexes it to a world-state. Reusing the shape means a measurement
+// decays instead of being silently re-measured against a world that has since changed.
+var _ = Describe("claim values", Label("unit"), func() {
+	It("parses a value alongside the other fields", func() {
+		cs := ParseClaims("a.yaml", ""+
+			"# claim(verified@2026-12-08) churn-contended: a key held by a sibling churns the\n"+
+			"#   forwarded port\n"+
+			"#   value: 29.6/hour\n"+
+			"#   j: 972 changes over 32.8h of contended wall-clock\n"+
+			"#   f: the same query over a comparable contended window disagrees materially\n"+
+			"#   scope: path:infrastructure/base/vpn-gateway\n", "hash")
+		Expect(cs).To(HaveLen(1))
+		Expect(cs[0].Value).To(Equal("29.6/hour"))
+		Expect(cs[0].Mode).To(Equal(Verified))
+		Expect(cs[0].At).To(Equal("2026-12-08"))
+		Expect(cs[0].Scope).To(ContainElement("path:infrastructure/base/vpn-gateway"))
+	})
+
+	It("keeps reading fields after a WRAPPED value", func() {
+		// The same shape as the `f:` bug pinned above: a wrapped field used to end the claim,
+		// taking `scope:` with it and making decay impossible while the engine reported itself
+		// clean. A value is the field most likely to wrap, because it carries units and a
+		// qualifier.
+		cs := ParseClaims("a.yaml", ""+
+			"# claim(verified@2026-12-08) churn-free: the same key uncontended\n"+
+			"#   value: 2.3/hour, which is Proton's own NAT-PMP flakiness and is\n"+
+			"#     not worth chasing\n"+
+			"#   f: a free window measures materially above 2.3\n"+
+			"#   scope: path:infrastructure/base/vpn-gateway\n", "hash")
+		Expect(cs).To(HaveLen(1))
+		Expect(cs[0].Value).To(ContainSubstring("not worth chasing"))
+		Expect(cs[0].F).To(Equal("a free window measures materially above 2.3"))
+		Expect(cs[0].Scope).To(
+			ContainElement("path:infrastructure/base/vpn-gateway"),
+			"scope must survive a wrapped value, or the measurement cannot decay",
+		)
+	})
+
+	It("leaves Value empty for an ordinary claim", func() {
+		// The field is additive: every existing claim in the corpus must keep parsing with an
+		// empty Value rather than acquiring one by accident.
+		cs := ParseClaims("a.yaml", "# claim(asserted) plain: a design rationale with no number\n#   f: n/a\n", "hash")
+		Expect(cs).To(HaveLen(1))
+		Expect(cs[0].Value).To(BeEmpty())
+	})
+})
