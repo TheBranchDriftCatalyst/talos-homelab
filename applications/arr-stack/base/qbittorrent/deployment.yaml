@@ -23,7 +23,17 @@ spec:
     # strategy still surges ONE extra pod (maxSurge 25% -> ceil = 1), so every rollout
     # briefly runs two gluetuns presenting the SAME key to ProtonVPN, which permits one
     # live session per key and kills the duplicate. The loser also loses its NAT-PMP
-    # lease. Measured: 29.6 forwarded-port changes/hour contended vs 2.3 free.
+    # lease. Measured:
+    #
+    # <!-- docs:gen:metric-port-churn-contention -->
+
+    # 29.6 changes/hour contended, 2.3/hour free (13x) — measured
+    # verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway
+    # changed 2026-12-09, verified 2026-12-08): treat this as history, not a
+    # current reading. Re-run `72h of Loki rotation events cross-referenced
+    # against gluetun po…` and restamp before relying on it.
+
+    # <!-- /docs:gen:metric-port-churn-contention -->
     #
     # Enforced by the admission webhook via spec.tunnel.workloadRef, and asserted
     # statically by test_vpn_key_exclusivity.py::test_key_bearing_workloads_cannot_run_two_pods.
@@ -257,8 +267,8 @@ spec:
                   #
                   # Was protonvpn-credentials/se-nl-1 -- one of four hand-made keys shared
                   # across four consumers, with a rotator cycling two more pods through the
-                  # same pool. That sharing is what churned this pod's forwarded port at
-                  # 29.6 changes/hour versus 2.3/hour when uncontended.
+                  # same pool. That sharing is what churned this pod's forwarded port -- see
+                  # the rollout-strategy comment above (spec.strategy) for the measured rate.
                   #
                   # DO NOT point another pod at this key, and do not add this Secret to the
                   # rotator's pool. The cert-manager owns it; a second holder reintroduces

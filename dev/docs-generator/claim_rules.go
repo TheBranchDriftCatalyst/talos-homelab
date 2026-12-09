@@ -108,6 +108,31 @@ func ruleClaimDecayed(ctx *Ctx, claims []Claim) []Finding {
 	return out
 }
 
+// ruleClaimValueDated: a claim carrying `value:` must be `verified` and dated.
+//
+// A measurement with no measurement date is not a measurement — there is nothing for Decayed to
+// compare against, so an undated value would be permanently "current" no matter how old the
+// world it describes has become, which is the exact failure mode claim.go's Value field exists
+// to close. `enforced` is not an escape hatch either: a continuously-checked gate is still not
+// a point-in-time reading, and `asserted`/`superseded` have no `at` to check against at all.
+func ruleClaimValueDated(ctx *Ctx, claims []Claim) []Finding {
+	var out []Finding
+	for _, c := range claims {
+		if strings.TrimSpace(c.Value) == "" {
+			continue
+		}
+		if c.Mode != Verified || strings.TrimSpace(c.At) == "" {
+			out = append(out, Finding{
+				Rule: "claim-value-dated", Path: c.Ref(),
+				Message: fmt.Sprintf(
+					"claim %q carries a value but is not verified-and-dated (mode=%s, at=%q) — "+
+						"a measurement with no measurement date is not a measurement", c.ID, c.Mode, c.At),
+			})
+		}
+	}
+	return out
+}
+
 // ruleClaimContradiction: one id, two different statements.
 //
 // Not a style rule. Two comments asserting opposite things about the same subject is exactly
@@ -195,6 +220,7 @@ func RunClaimRules(ctx *Ctx, claims []Claim) []Finding {
 		ruleClaimJustification,
 		ruleClaimEnforcedResolves,
 		ruleClaimDecayed,
+		ruleClaimValueDated,
 		ruleClaimContradiction,
 		ruleClaimSuperseded,
 		ruleClaimScope,

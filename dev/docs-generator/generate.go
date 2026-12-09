@@ -72,6 +72,7 @@ var renderers = map[string]func(*Ctx, ArtifactSpec) string{
 	"nav":                 renderNav,
 	"knowledge":           renderKnowledge,
 	"folder-readme":       renderFolderReadme,
+	"metric":              renderMetric,
 }
 
 func rendererNames() []string {
@@ -159,14 +160,33 @@ func AllArtifacts(ctx *Ctx) ([]Artifact, error) {
 // ls-files` already excludes, and would report (and try to write) every discovered marker once
 // per copy.
 //
-// Matching is substring containment on the exact opening marker line, e.g.
-// `<!-- docs:gen:inline-docs -->`. That is deliberately loose: it only decides which files are
-// CANDIDATES. Whatever state the markers are actually in — missing a closer, nested, inverted —
-// is judged later by findRegion exactly as it would be for a declared artifact, because discovery
-// adds callers to that function and must not relax what it enforces. A file with a closing
-// marker but no opener is the one state this substring test cannot see, and that is correct: with
-// no opener there is no evidence the family claims the file at all, so it is not a candidate and
-// the existing declared-artifact path (if any) is the only thing that can own it.
+// Matching is PREFIX, not exact-literal: a candidate line, once trimmed (and once a leading `#`
+// comment is peeled — see isMarkerLine), must open EITHER the family's own marker
+// (`<!-- docs:gen:inline-docs -->`) OR one extended by a suffix of its own
+// (`<!-- docs:gen:metric-port-churn-contention -->` for family `metric`). Exact-literal is the
+// special case of a suffix set of exactly one, so every pre-existing single-marker family keeps
+// matching exactly as before.
+//
+// THE REASON FOR THE EXTENSION: one declared `discover: true` entry was enough while a family
+// had ONE occurrence shape per document (a folder's inline docs, a knowledge index). A measured
+// VALUE does not: `metric` covers however many distinct measurements this repo ever writes
+// down, each needing its OWN marker so its OWN region can be found and spliced independently,
+// and inventing one family per measurement would recreate the hand-maintained list this whole
+// mechanism exists to remove — the exact failure discovery was built to stop. Prefix matching
+// lets ONE family (`metric`) serve every `metric-<claim-id>` region that ever gets written,
+// with no config edit when the next one is.
+//
+// Matching a line is still deliberately loose about everything AFTER that: whatever state the
+// pair is actually in — missing a closer, nested, inverted — is judged later by findRegion
+// exactly as it would be for a declared artifact, because discovery adds callers to that
+// function and must not relax what it enforces. A closing marker with no opener is the one state
+// this test cannot see, and that is correct: with no opener there is no evidence the family
+// claims the file at all, so it is not a candidate and the existing declared-artifact path (if
+// any) is the only thing that can own it.
+//
+// THE CORPUS IS ctx.Docs PLUS ctx.MarkerSources, never a second filesystem walk: markdown and
+// non-markdown are already collected apart (see MarkerSources' doc comment), and a family like
+// `metric` whose nine real matches split across both needs both to find all of them.
 //
 // Root for a match is the directory containing it — "each match's root is its own file's
 // directory", which is the whole reason `root:` is forbidden on a `discover:` entry rather than
@@ -185,48 +205,60 @@ func discoverArtifacts(ctx *Ctx) ([]Artifact, error) {
 		if !spec.Discover {
 			continue
 		}
-		region := strings.TrimSpace(spec.Region)
+		family := strings.TrimSpace(spec.Region)
 		render, known := renderers[ctx.Cfg.RendererFor(name, spec)]
-		if !known || region == "" {
+		if !known || family == "" {
 			// Already reported by validateArtifacts (unknown renderer, or validateDiscover's
 			// "region missing"); do not pile a second, less specific error on top of it.
 			continue
 		}
-		open, _ := regionMarkers(region)
 
-		var matches []string
+		type regionMatch struct{ rel, region string }
+		var matches []regionMatch
 		for _, d := range ctx.Docs {
-			if strings.Contains(d.Text, open) {
-				matches = append(matches, d.Path)
+			for _, region := range discoveredRegions(d.Text, family) {
+				matches = append(matches, regionMatch{d.Path, region})
 			}
 		}
-		sort.Strings(matches)
+		for _, f := range ctx.MarkerSources {
+			for _, region := range discoveredRegions(f.Text, family) {
+				matches = append(matches, regionMatch{f.Path, region})
+			}
+		}
+		sort.Slice(matches, func(i, j int) bool {
+			if matches[i].rel != matches[j].rel {
+				return matches[i].rel < matches[j].rel
+			}
+			return matches[i].region < matches[j].region
+		})
 
 		// AN ENUMERATION MATCHING NOTHING IS AN ERROR NAMING THE KEY — the same rule
 		// validateArtifactScopes and validateNavRows enforce for `scope:` and `nav:`. A
 		// discoverable family that finds no markers must say so, not silently generate nothing
 		// and look identical to a family that was never wired up at all.
 		if len(matches) == 0 {
+			open, _ := regionMarkers(family)
 			problems = append(problems, fmt.Sprintf(
-				"artifacts.%s: discoverable — no tracked document carries `%s`, so this family "+
-					"describes nothing; add the marker to a document, or remove the family",
-				name, open))
+				"artifacts.%s: discoverable — no tracked document carries `%s` or a `%s-<suffix>` "+
+					"of it, so this family describes nothing; add the marker to a document, or "+
+					"remove the family",
+				name, open, family))
 			continue
 		}
 
-		for _, rel := range matches {
-			// A fresh variable per match (not the range variable, which Go 1.22+ already scopes
-			// per-iteration, but a new name regardless) so the closure below unambiguously binds
-			// to THIS match rather than relying on the reader to know which Go version fixed the
-			// old trap.
+		for _, m := range matches {
+			// A fresh variable per match so the closure below unambiguously binds to THIS
+			// match rather than relying on the reader to know which Go version fixed the old
+			// range-variable-capture trap.
 			matchSpec := spec
 			matchSpec.Discover = false
-			matchSpec.Root = discoveredRoot(rel)
-			matchSpec.Path = path.Base(rel)
+			matchSpec.Root = discoveredRoot(m.rel)
+			matchSpec.Path = path.Base(m.rel)
+			matchSpec.Region = m.region
 			out = append(out, Artifact{
-				Name:   name + ":" + rel,
-				Rel:    rel,
-				Region: region,
+				Name:   name + ":" + m.rel,
+				Rel:    m.rel,
+				Region: m.region,
 				Spec:   matchSpec,
 				Render: func(ctx *Ctx) string { return render(ctx, matchSpec) },
 			})
@@ -238,6 +270,43 @@ func discoverArtifacts(ctx *Ctx) ([]Artifact, error) {
 	}
 	return out, nil
 }
+
+// discoveredRegions returns every DISTINCT region name opened in text whose name is the family
+// itself, or the family extended by `-<suffix>` — see discoverArtifacts' prefix-matching comment
+// above. A line is a candidate opener exactly when isMarkerLine would accept it as one (bare, or
+// `#`-commented) AND its name passes that test; this does not open findRegion to anything looser
+// than it already accepts, because findRegion is still what judges whether a candidate's pair is
+// actually well-formed.
+func discoveredRegions(text, family string) []string {
+	seen := map[string]bool{}
+	var names []string
+	for _, ln := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(ln)
+		if rest, ok := strings.CutPrefix(t, "#"); ok {
+			t = strings.TrimSpace(rest)
+		}
+		m := discoverMarkerRe.FindStringSubmatch(t)
+		if m == nil {
+			continue
+		}
+		name := m[1]
+		if name != family && !strings.HasPrefix(name, family+"-") {
+			continue
+		}
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// discoverMarkerRe recognises an OPENING marker line (not the closer — a closer never starts a
+// region, and matching it too would make every family also match its own `/docs:gen:x` close
+// line as if it were a second open, double-counting every real region). The name group reuses
+// regionNameRe's shape so a discovered name is always one validateRegion would also accept.
+var discoverMarkerRe = regexp.MustCompile(`^<!-- docs:gen:([a-z0-9]+(?:-[a-z0-9]+)*) -->$`)
 
 // discoveredRoot is the directory a discovered match's Root is set to: the directory containing
 // it, or "" for a match at the repository root. "" rather than "." because every renderer that
@@ -580,6 +649,48 @@ func validateNav(cfg *Config, key, renderer string, spec ArtifactSpec) []string 
 	return problems
 }
 
+// validateMetricArtifacts checks that every resolved `metric` match names a claim that actually
+// exists, carries a usable value, and is in a modality a decayed-or-current render can trust.
+//
+// This cannot live in validateArtifacts either, for the identical reason validateArtifactScopes
+// cannot: a metric region's claim id comes from a MARKER FOUND IN THE TREE (discoverArtifacts'
+// prefix match), not from anything declared in config, so there is nothing to resolve against
+// until the corpus has been walked and every claim comment parsed.
+func validateMetricArtifacts(ctx *Ctx, artifacts []Artifact) error {
+	claims := CollectClaims(ctx)
+	var problems []string
+	for _, a := range artifacts {
+		if ctx.Cfg.RendererFor(a.Name, a.Spec) != metricFamily {
+			continue
+		}
+		claimID, ok := metricClaimID(a.Region)
+		if !ok || claimID == "" {
+			problems = append(problems, fmt.Sprintf(
+				"%s: region `%s` names no claim id — a metric region must be named "+
+					"`%s-<claim-id>`", a.Rel, a.Region, metricFamily))
+			continue
+		}
+		claim, found := findClaim(claims, claimID)
+		if !found {
+			problems = append(problems, fmt.Sprintf(
+				"%s: region `%s` names claim %q, which does not exist in the claim corpus — "+
+					"write it as `claim(verified@<date>) %s: ...` with a `value:`, or fix the "+
+					"marker's suffix", a.Rel, a.Region, claimID, claimID))
+			continue
+		}
+		if strings.TrimSpace(claim.Value) == "" {
+			problems = append(problems, fmt.Sprintf(
+				"%s: claim %q (%s) has no `value:` — a metric region has nothing to render "+
+					"without one", a.Rel, claimID, claim.Ref()))
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	sort.Strings(problems)
+	return errors.New("config:\n  " + strings.Join(problems, "\n  "))
+}
+
 // validateArtifactScopes rejects a scope that matches NO component, naming the key.
 //
 // This cannot live in validateArtifacts: whether a prefix matches anything is a fact about the
@@ -662,6 +773,19 @@ func validateNavRows(ctx *Ctx) error {
 // Only the two rules that judge a document's own bytes are run. broken-links, colocation and
 // covers-resolves need the surrounding repository, and the artifact is not on disk yet.
 func gate(ctx *Ctx, a Artifact, content string) error {
+	// Both rules below judge MARKDOWN document shape — a frontmatter block, a heading
+	// structure — which has no meaning for a non-`.md` target. Running them anyway is not
+	// merely pointless, it is actively wrong: MakeDoc sniffs ANY leading `---\n` as a
+	// frontmatter OPEN regardless of file type, and a Kubernetes manifest commonly has
+	// exactly one `---` (the document separator) and no second one to close it, which
+	// SplitFrontMatter reports as "unterminated frontmatter block" — a markdown finding about
+	// bytes that were never meant to be markdown. This surfaced empirically the first time a
+	// `metric` region targeted a YAML manifest: gate() refused to write a file whose comment
+	// block was perfectly valid YAML, because the unrelated check it ran does not apply to the
+	// carrier at all. Every markdown target keeps exactly the behaviour described below.
+	if !strings.HasSuffix(a.Rel, ".md") {
+		return nil
+	}
 	doc := MakeDoc(a.Rel, content)
 	scratch := &Ctx{Root: ctx.Root, Cfg: ctx.Cfg, Docs: []Doc{doc}, BySlug: map[string]Component{}}
 	findings := append(ruleFrontmatterSchema(scratch), ruleTaxonomyStructure(scratch)...)
@@ -803,6 +927,13 @@ func Generate(ctx *Ctx, check bool) ([]GenResult, error) {
 	// same "config:" shape the other validators use, not a second error shape to recognise.
 	artifacts, err := AllArtifacts(ctx)
 	if err != nil {
+		return nil, err
+	}
+	// A metric match's claim id comes from a MARKER DISCOVERED IN THE TREE, not from config —
+	// there is nothing to check until the corpus has been walked and the claim comments parsed,
+	// which is why this cannot live in validateArtifacts and instead runs here, over the
+	// resolved set, the same way validateArtifactScopes needs a *Ctx rather than a *Config.
+	if err := validateMetricArtifacts(ctx, artifacts); err != nil {
 		return nil, err
 	}
 	var out []GenResult

@@ -17,6 +17,27 @@ pinned: >-
   The pattern split does NOT follow the namespace split. Three of four gluetun instances are
   Confined Egress, and two of those live in the vpn-gateway namespace alongside the one
   Shared Exit pod. The naming has implied otherwise and cost debugging time.
+claims:
+  # The canonical measurement behind "one WireGuard key per gluetun instance" below. It used to
+  # be hand-typed in nine places (clusters/catalyst-cluster/protonvpn-cert-manager.yaml,
+  # this file, docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md,
+  # infrastructure/base/protonvpn-cert-manager/{consumers/qbittorrent,webhook}.yaml,
+  # infrastructure/base/vpn-gateway/{deployment,secure-chrome,securexng}.yaml and
+  # applications/arr-stack/base/qbittorrent/deployment.yaml) — one claim now, nine
+  # `<!-- docs:gen:metric-port-churn-contention -->` regions. See artifact_metric.go for why a
+  # decayed render still shows the value rather than going silent.
+  - id: port-churn-contention
+    says: a gluetun pod sharing its WireGuard key with a sibling churns its NAT-PMP forwarded
+      port at 29.6 changes/hour; the same key held exclusively churns at 2.3/hour (13x)
+    mode: verified
+    at: "2026-12-08"
+    j: 72h of Loki rotation events cross-referenced against gluetun port-change counts,
+      bucketed by whether a sibling held the key — see
+      docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md
+    f: a comparable contended window measures materially below 29.6/hour, or a free window
+      measures materially above 2.3/hour
+    value: 29.6 changes/hour contended, 2.3/hour free (13x)
+    scope: [path:infrastructure/base/vpn-gateway]
 ---
 
 # VPN consumer patterns
@@ -43,15 +64,16 @@ ProtonVPN identifies a peer *solely* by its public key and permits one live sess
 key, killing duplicates. Two pods on one key therefore steal each other's tunnel
 continuously; the loser also loses its NAT-PMP lease, so its forwarded port churns.
 
-Measured over 72h on `se-nl-1`:
+Measured on `se-nl-1`:
 
-```
-HELD by a sibling:  32.8 h,  972 port changes  ->  29.6 / hour
-FREE:               39.1 h,   89 port changes  ->   2.3 / hour
-```
+<!-- docs:gen:metric-port-churn-contention -->
 
-13×, gated cleanly on contention. The residual 2.3/h is genuine Proton NAT-PMP flakiness
-and is not worth chasing.
+**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway changed 2026-12-09, verified 2026-12-08): treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it.
+
+<!-- /docs:gen:metric-port-churn-contention -->
+
+13×, gated cleanly on contention when the number above is current rather than decayed. The
+residual 2.3/h is genuine Proton NAT-PMP flakiness and is not worth chasing.
 
 This is a property of **gluetun instances**, not of workloads, namespaces or patterns. A
 Shared Exit pod needs exactly one key no matter how many clients use it; three sidecars

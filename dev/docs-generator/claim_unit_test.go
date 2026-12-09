@@ -63,6 +63,16 @@ var _ = Describe("claim parsing", Label("unit"), func() {
 		Expect(cs[0].Mode).To(Equal(Enforced))
 		Expect(cs[0].Scope).To(Equal([]string{"path:infrastructure/foo"}))
 	})
+
+	It("reads `value:` from the structured frontmatter form too — the ONLY production path a "+
+		"metric region's claim is written through, and the frontmatter struct literal simply "+
+		"never carried the field until this spec caught it: every metric claim parsed as "+
+		"having an empty Value, and the renderer rendered an empty string", func() {
+		d := MakeDoc("d.md", "---\ntype: reference\nstatus: current\ncovers:\n  - repo\nclaims:\n  - id: m1\n    says: a measurement\n    mode: verified\n    at: \"2026-01-01\"\n    j: some query\n    value: 29.6/hour\n    scope:\n      - path:infrastructure/foo\n---\n\n# H\n")
+		cs := ClaimsFromFrontmatter(d)
+		Expect(cs).To(HaveLen(1))
+		Expect(cs[0].Value).To(Equal("29.6/hour"))
+	})
 })
 
 var _ = Describe("claim rules", Label("unit"), func() {
@@ -107,6 +117,30 @@ var _ = Describe("claim rules", Label("unit"), func() {
 			{ID: "dup", Says: "the key is api_key", File: "a.yaml", Line: 1},
 			{ID: "dup", Says: "The  key is   api_key", File: "b.yaml", Line: 2},
 		})).To(BeEmpty())
+	})
+
+	It("flags a value carried by a claim that is not verified — a measurement with no "+
+		"measurement date is not a measurement", func() {
+		f := ruleClaimValueDated(ctx, []Claim{{ID: "m", Mode: Asserted, Value: "29.6/hour"}})
+		Expect(f).To(HaveLen(1))
+		Expect(f[0].Rule).To(Equal("claim-value-dated"))
+	})
+
+	It("flags a value carried by a VERIFIED claim with no `at:` — the mode alone is not "+
+		"enough, the date is the whole point", func() {
+		f := ruleClaimValueDated(ctx, []Claim{{ID: "m", Mode: Verified, Value: "29.6/hour"}})
+		Expect(f).To(HaveLen(1))
+	})
+
+	It("accepts a value on a claim that IS verified and dated", func() {
+		Expect(ruleClaimValueDated(ctx, []Claim{
+			{ID: "m", Mode: Verified, At: "2026-12-08", Value: "29.6/hour"},
+		})).To(BeEmpty())
+	})
+
+	It("ignores a claim with no value at all, whatever its mode — this rule is about "+
+		"measurements, not about every claim needing a date", func() {
+		Expect(ruleClaimValueDated(ctx, []Claim{{ID: "m", Mode: Asserted}})).To(BeEmpty())
 	})
 })
 

@@ -172,4 +172,59 @@ var _ = Describe("spliceRegion", Label("unit"), func() {
 		Expect(out).NotTo(ContainSubstring("Doc"))
 		Expect(out).NotTo(ContainSubstring("A paragraph nobody can reconstruct"))
 	})
+
+	It("reindents non-blank body lines to match the OPEN marker's own leading whitespace, "+
+		"and leaves blank lines bare", func() {
+		// A `#` comment inside a YAML manifest is commonly indented (under spec:, under a
+		// container's env block, ...). Splicing a body in at column 0 under an indented
+		// marker would read as an unexplained dedent — and for YAML specifically, yamllint's
+		// comments-indentation rule (promoted to a failure under --strict) actually flags it.
+		doc := "spec:\n  # <!-- docs:gen:nav -->\n\n  stale\n\n  # <!-- /docs:gen:nav -->\n"
+		out, err := spliceRegion("infra/thing.yaml", doc, "nav", "# fresh line one\n# fresh line two\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("  # fresh line one\n"))
+		Expect(out).To(ContainSubstring("  # fresh line two\n"))
+		// The blank framing lines stay bare: padding them would itself be a yamllint
+		// trailing-spaces violation.
+		lines := strings.Split(out, "\n")
+		for i, l := range lines {
+			if strings.TrimSpace(l) == "" {
+				Expect(l).To(BeEmpty(), "line %d should be bare, not padded with indentation", i)
+			}
+		}
+	})
+
+	It("is a no-op reindent when the marker sits at column 0 — every pre-existing marker in "+
+		"this repo does, so this must not move a single byte for any of them", func() {
+		out, err := spliceRegion("docs/README.md", markedDoc, "nav", fresh)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(ContainSubstring("<!-- docs:gen:nav -->\n\n| Doc |"))
+	})
+})
+
+var _ = Describe("isMarkerLine", Label("unit"), func() {
+	const marker = "<!-- docs:gen:nav -->"
+
+	It("accepts the bare markdown form", func() {
+		Expect(isMarkerLine(marker, marker)).To(BeTrue())
+		Expect(isMarkerLine("  "+marker, marker)).To(BeTrue(), "indentation is trimmed")
+	})
+
+	It("accepts the `#`-commented YAML form, because YAML has no bare-comment line at all — "+
+		"an unprefixed marker there is a scalar node, not a comment, and corrupts the "+
+		"document the moment real content follows it", func() {
+		Expect(isMarkerLine("# "+marker, marker)).To(BeTrue())
+		Expect(isMarkerLine("  # "+marker, marker)).To(BeTrue())
+		Expect(isMarkerLine("#"+marker, marker)).To(BeTrue(), "no space after # is still a comment")
+	})
+
+	It("rejects a line that only CONTAINS the marker as a substring", func() {
+		Expect(isMarkerLine("prefix "+marker, marker)).To(BeFalse())
+		Expect(isMarkerLine(marker+" suffix", marker)).To(BeFalse())
+	})
+
+	It("rejects a line commented with // , because that is not YAML's comment syntax and "+
+		"widening to it would make a marker match code this family was never meant to touch", func() {
+		Expect(isMarkerLine("// "+marker, marker)).To(BeFalse())
+	})
 })

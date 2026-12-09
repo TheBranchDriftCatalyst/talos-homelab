@@ -61,6 +61,14 @@ type Ctx struct {
 	// ClaimSources only because the prefilter string differs; both are the non-markdown tree.
 	BlockSources []SourceFile
 
+	// MarkerSources is the same corpus prefiltered for `docs:gen:` region markers, so a
+	// discoverable family can find its matches in YAML (and other non-markdown) carriers, not
+	// only in ctx.Docs. A YAML manifest has no bare-comment syntax — region.go's isMarkerLine
+	// is what makes a marker legible once it is `#`-prefixed there — but discovery still needs
+	// its own corpus to search, for the same reason ClaimSources exists alongside Docs rather
+	// than Docs being widened: markdown and non-markdown are collected, and prefiltered, apart.
+	MarkerSources []SourceFile
+
 	// tracked is the set of doc paths LoadDocs actually admitted, so that "does this component
 	// have a README" is answered from the SAME corpus the linter reads.
 	//
@@ -258,16 +266,17 @@ func Build(root string, cfg *Config) *Ctx {
 		tracked[d.Path] = true
 	}
 	return &Ctx{
-		Root:         root,
-		Cfg:          cfg,
-		Docs:         docs,
-		ClaimSources: LoadClaimSources(root, cfg, "claim("),
-		BlockSources: loadBlockSources(root, cfg),
-		tracked:      tracked,
-		Components:   comps,
-		BySlug:       bySlug,
-		Dates:        LastCommitDates(root),
-		Facts:        FactsFor(cfg),
+		Root:          root,
+		Cfg:           cfg,
+		Docs:          docs,
+		ClaimSources:  LoadClaimSources(root, cfg, "claim("),
+		BlockSources:  loadBlockSources(root, cfg),
+		MarkerSources: LoadClaimSources(root, cfg, "docs:gen:"),
+		tracked:       tracked,
+		Components:    comps,
+		BySlug:        bySlug,
+		Dates:         LastCommitDates(root),
+		Facts:         FactsFor(cfg),
 	}
 }
 

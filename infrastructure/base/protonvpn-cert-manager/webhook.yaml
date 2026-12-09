@@ -18,8 +18,19 @@
 # holds it SERIALIZABLY -- etcd refuses the second CREATE of the derived name -- but that
 # gate fires at reconcile time, by which point the bad YAML is committed, applied, and
 # the feedback is a condition on an object somebody has to think to look at. The claim is
-# CORRECTNESS; this webhook is DIAGNOSABILITY, and the collision it catches cost 29.6
-# forwarded-port changes/hour for ~46% of wall-clock time before anyone understood why.
+# CORRECTNESS; this webhook is DIAGNOSABILITY, and the collision it catches cost:
+#
+# <!-- docs:gen:metric-port-churn-contention -->
+
+# 29.6 changes/hour contended, 2.3/hour free (13x) — measured
+# verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway
+# changed 2026-12-09, verified 2026-12-08): treat this as history, not a
+# current reading. Re-run `72h of Loki rotation events cross-referenced
+# against gluetun po…` and restamp before relying on it.
+
+# <!-- /docs:gen:metric-port-churn-contention -->
+#
+# for ~46% of wall-clock time before anyone understood why.
 #
 # CEL CANNOT DO THESE CHECKS. x-kubernetes-validations sees only the object under
 # admission; there is no expression that can ask whether ANOTHER VPNConsumer holds this

@@ -721,6 +721,98 @@ var _ = Describe("discoverArtifacts", Label("unit"), func() {
 	})
 })
 
+// metricConfig declares the one family T2 adds: `region: metric` is a PREFIX, matching
+// `metric-<claim-id>` for any id, not one literal marker. These specs exist because the
+// mechanism must serve a SECOND metric (or a tenth occurrence of the same one) with no config
+// edit — the exact property discovery exists to guarantee, extended to a family whose members
+// are not interchangeable copies of one marker.
+func metricConfig() *Config {
+	return &Config{
+		DocsRoot: "docs",
+		Artifacts: map[string]ArtifactSpec{
+			"metric": {Renderer: "metric", Region: "metric", Discover: true},
+		},
+	}
+}
+
+var _ = Describe("discoverArtifacts prefix matching", Label("unit"), func() {
+	It("matches a SUFFIXED marker, not only the bare family name", func() {
+		cfg := metricConfig()
+		doc := docWithMarker("a/README.md", "metric-churn-contended")
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{doc}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(1))
+		Expect(arts[0].Region).To(Equal("metric-churn-contended"))
+	})
+
+	It("still matches the bare family name with no suffix — exact-literal is the one-suffix "+
+		"special case, not a dropped behaviour", func() {
+		cfg := metricConfig()
+		doc := docWithMarker("a/README.md", "metric")
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{doc}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(1))
+		Expect(arts[0].Region).To(Equal("metric"))
+	})
+
+	It("finds TWO different suffixes of the SAME family across two files, each keeping its "+
+		"own exact region — the reason a metric region is not one-family-per-measurement", func() {
+		cfg := metricConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{
+			docWithMarker("a/README.md", "metric-churn-contended"),
+			docWithMarker("b/README.md", "metric-churn-free"),
+		}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(2))
+		byRel := map[string]string{}
+		for _, a := range arts {
+			byRel[a.Rel] = a.Region
+		}
+		Expect(byRel).To(Equal(map[string]string{
+			"a/README.md": "metric-churn-contended",
+			"b/README.md": "metric-churn-free",
+		}))
+	})
+
+	It("does NOT match a family that merely shares a PREFIX of its NAME, e.g. `metric` vs "+
+		"`metrics`, because the boundary is a literal `-`, not a string prefix", func() {
+		cfg := metricConfig()
+		doc := docWithMarker("a/README.md", "metrics-other-thing")
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{doc}}
+
+		_, err := discoverArtifacts(ctx)
+
+		Expect(err).To(HaveOccurred(), "a family matching nothing is an error naming the key")
+		Expect(err.Error()).To(ContainSubstring("artifacts.metric"))
+	})
+
+	It("searches ctx.MarkerSources too, so a marker inside a YAML comment is found even "+
+		"though it never appears in ctx.Docs (the markdown-only corpus)", func() {
+		cfg := metricConfig()
+		open, close := regionMarkers("metric-port-churn-contention")
+		yamlText := "---\n# " + open + "\n# old\n# " + close + "\napiVersion: v1\n"
+		ctx := &Ctx{Cfg: cfg, Docs: nil, MarkerSources: []SourceFile{
+			{Path: "infra/thing.yaml", Text: yamlText},
+		}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(1))
+		Expect(arts[0].Rel).To(Equal("infra/thing.yaml"))
+		Expect(arts[0].Region).To(Equal("metric-port-churn-contention"))
+	})
+})
+
 var _ = Describe("AllArtifacts", Label("unit"), func() {
 	It("merges declared and discovered artifacts into one set", func() {
 		cfg := discoverConfig()
@@ -810,5 +902,34 @@ var _ = Describe("a generated artifact against a foreign vocabulary", Label("uni
 		}
 
 		Expect(ruleTicketsInBody(lintCtx)).To(BeEmpty())
+	})
+})
+
+// gate() must not apply MARKDOWN document rules to a non-markdown target. This is the defect a
+// metric region exposed empirically: a Kubernetes manifest commonly carries exactly one `---`
+// (the document separator), MakeDoc sniffs that as a frontmatter OPEN regardless of file type,
+// and with no second `---` to close it SplitFrontMatter reports "unterminated frontmatter
+// block" — a markdown finding about bytes nobody ever meant as markdown. Every `.md` target
+// keeps the exact behaviour proven above; only the carrier check is new.
+var _ = Describe("the pre-write gate and non-markdown carriers", Label("unit"), func() {
+	It("does not refuse a YAML file whose single leading `---` would read as an unterminated "+
+		"markdown frontmatter block, because frontmatter-schema has no meaning for this carrier", func() {
+		a := Artifact{Name: "metric:manifest.yaml", Rel: "manifest.yaml", Region: "metric-churn"}
+		content := "---\n# <!-- docs:gen:metric-churn -->\n# new value\n# <!-- /docs:gen:metric-churn -->\napiVersion: v1\nkind: ConfigMap\n"
+
+		err := gate(&Ctx{Cfg: &Config{}}, a, content)
+
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("still refuses a `.md` target the repo's own rules reject — the carrier check narrows "+
+		"what is SKIPPED, it does not narrow what markdown itself is still held to", func() {
+		a := Artifact{Name: "x", Rel: "x.md", Region: ""}
+		content := "---\ntitle: banned\ntype: reference\nstatus: current\ncovers: [repo]\n---\n\n# H\n"
+
+		err := gate(&Ctx{Cfg: &Config{BannedKeys: map[string]string{"title": "banned"}}}, a, content)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("title"))
 	})
 })

@@ -448,3 +448,42 @@ var _ = Describe("git-backed collection", Label("unit"), func() {
 		Expect(LastCommitDates(GinkgoT().TempDir())).To(BeEmpty())
 	})
 })
+
+// Build must wire ctx.MarkerSources from the real tree, not only ctx.Docs — a regression here
+// is INVISIBLE to every hand-constructed-Ctx spec in artifact_unit_test.go, because those build
+// MarkerSources by hand and never exercise Build() at all. It is also invisible to a real-repo
+// `docsgen generate` run whenever at least one match for the family happens to live in
+// ctx.Docs too (this repo's actual `metric` family does — eight of nine occurrences are YAML,
+// but the ninth is markdown) — the family still finds SOMETHING, so no "zero matches" error
+// fires, and the eight YAML regions just silently stop being discovered, validated or written.
+// This spec is the only place that gap is closed: a marker that exists ONLY in a YAML file,
+// discovered through a real Build() of a real tree.
+var _ = Describe("Build wires ctx.MarkerSources from the real tree", Label("unit"), func() {
+	It("finds a `docs:gen:` marker living ONLY in a tracked YAML file, through a real Build()", func() {
+		dir := GinkgoT().TempDir()
+		unitInitRepo(dir)
+		open, closeMark := regionMarkers("metric-churn")
+		unitWrite(dir, "infra/thing.yaml", "---\n# "+open+"\n# old\n# "+closeMark+"\napiVersion: v1\nkind: ConfigMap\n")
+		unitCommit(dir, "add manifest", "2026-01-01T00:00:00+00:00")
+
+		ctx := Build(dir, &Config{
+			Components: ComponentSource{Kind: "dirs", Path: "nope", Glob: "*"},
+			Artifacts: map[string]ArtifactSpec{
+				"metric": {Renderer: "metric", Region: "metric", Discover: true},
+			},
+		})
+
+		var found bool
+		for _, f := range ctx.MarkerSources {
+			if f.Path == "infra/thing.yaml" {
+				found = true
+			}
+		}
+		Expect(found).To(BeTrue(), "ctx.MarkerSources must carry the YAML file, or discovery can never see it")
+
+		arts, err := discoverArtifacts(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(1))
+		Expect(arts[0].Rel).To(Equal("infra/thing.yaml"))
+	})
+})

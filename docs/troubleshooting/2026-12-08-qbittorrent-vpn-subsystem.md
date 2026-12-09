@@ -73,10 +73,11 @@ When `vpn-gateway/gluetun` (or `securexng`) is on `se-nl-1`, two live peers shar
 
 I cross-referenced 72 h of rotation events (Loki, `{namespace="vpn-gateway"} |= "Successfully rotated and validated"`) against 72 h of log-exact port-change counts (`count_over_time({namespace="media",container="gluetun"} |= "external port changed" [5m])`), bucketed by whether any sibling pod held `se-nl-1` at each moment:
 
-```
-se-nl-1 HELD by a sibling:  32.8 h,  972 port changes  ->  29.6 / hour
-se-nl-1 FREE:               39.1 h,   89 port changes  ->   2.3 / hour
-```
+<!-- docs:gen:metric-port-churn-contention -->
+
+**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway changed 2026-12-09, verified 2026-12-08): treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it.
+
+<!-- /docs:gen:metric-port-churn-contention -->
 
 Per-window detail (representative, all times UTC):
 

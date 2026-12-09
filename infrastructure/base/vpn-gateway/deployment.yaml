@@ -14,9 +14,20 @@ spec:
   #
   # ProtonVPN identifies a peer solely by its key and kills duplicate sessions, so that
   # overlap is a real collision -- the same mechanism that churned qBittorrent's forwarded
-  # port at 29.6 changes/hour versus 2.3/hour uncontended. It is brief, which is exactly
-  # why it was never noticed: it shows up as a tunnel that takes an oddly long time to
-  # settle after a deploy, not as an error.
+  # port at:
+  #
+  # <!-- docs:gen:metric-port-churn-contention -->
+
+  # 29.6 changes/hour contended, 2.3/hour free (13x) — measured
+  # verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway
+  # changed 2026-12-09, verified 2026-12-08): treat this as history, not a
+  # current reading. Re-run `72h of Loki rotation events cross-referenced
+  # against gluetun po…` and restamp before relying on it.
+
+  # <!-- /docs:gen:metric-port-churn-contention -->
+  #
+  # It is brief, which is exactly why it was never noticed: it shows up as a tunnel that
+  # takes an oddly long time to settle after a deploy, not as an error.
   #
   # The cost is a few seconds of downtime per rollout instead of a seamless handover. For a
   # single-replica VPN sidecar there was never a real handover anyway -- both pods fight
@@ -109,9 +120,10 @@ spec:
                   # ProtonVPN identifies a WireGuard peer solely by its key and permits
                   # ONE live session per key, killing duplicates. A second pod on this key
                   # steals this one's tunnel endpoint and its NAT-PMP lease, which churns
-                  # the forwarded port: measured 29.6 changes/hour while contended vs
-                  # 2.3/hour when free. See
-                  # docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md.
+                  # the forwarded port -- see the rollout-strategy comment above
+                  # (spec.strategy) for the measured contention rate, and
+                  # docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md for how
+                  # it was measured.
                   #
                   # The old comment here said "Change to se-de-1, se-be-1, se-in-1 to
                   # rotate" -- that is exactly how the collision happened. Rotation is the

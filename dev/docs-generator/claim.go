@@ -313,7 +313,8 @@ func ClaimsFromFrontmatter(d Doc) []Claim {
 		c := Claim{
 			ID: str("id"), Says: str("says"), Mode: Modality(str("mode")),
 			At: str("at"), J: str("j"), F: str("f"), Successor: str("successor"),
-			File: d.Path, Line: 1, Carrier: "md-frontmatter",
+			Value: str("value"),
+			File:  d.Path, Line: 1, Carrier: "md-frontmatter",
 		}
 		if sc, ok := m["scope"].([]any); ok {
 			for _, s := range sc {

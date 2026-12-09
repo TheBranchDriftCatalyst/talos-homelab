@@ -56,8 +56,36 @@ func regionMarkers(name string) (open, close string) {
 // regionBounds is the line span a region owns: the marker lines themselves are NOT owned, only
 // what sits between them.
 type regionBounds struct {
-	openLine  int // index of the opening marker line
-	closeLine int // index of the closing marker line
+	openLine  int    // index of the opening marker line
+	closeLine int    // index of the closing marker line
+	indent    string // the open marker's own leading whitespace, reapplied to the body — see spliceRegion
+}
+
+// isMarkerLine reports whether line IS marker, bare (the markdown form) or wrapped in a `#`
+// line comment (the YAML form) — the two carriers a marker-owned artifact's host file is in
+// practice.
+//
+// Markdown keeps the bare form only. `<!-- ... -->` is already an HTML comment there, so nothing
+// else is needed; prefixing it with `#` would instead parse as an ATX heading whose entire text
+// is swallowed by the inline HTML comment, rendering an invisible H1 — exactly the MD025/MD041
+// shape this repo already bans `title:` over (frontmatter.go).
+//
+// YAML has no bare-comment line at all: an unprefixed line that is not inside a string value IS
+// a scalar node, and the moment real YAML content follows it the document fails to parse (this
+// was verified against a real parser before writing it this way — a bare marker inside
+// clusters/catalyst-cluster/protonvpn-cert-manager.yaml's leading comment block corrupts the
+// Kustomization). So a marker living inside a YAML comment block MUST carry the `#`, or the file
+// it is meant to document stops being valid YAML.
+//
+// This widens what COUNTS AS a marker line; it does not touch what happens once one is found —
+// the four error shapes below (missing/unbalanced/nested/inverted) are unchanged either way.
+func isMarkerLine(line, marker string) bool {
+	t := strings.TrimSpace(line)
+	if t == marker {
+		return true
+	}
+	rest, ok := strings.CutPrefix(t, "#")
+	return ok && strings.TrimSpace(rest) == marker
 }
 
 // findRegion locates the one region named `name` in content, or explains why it cannot.
@@ -72,10 +100,10 @@ func findRegion(rel, content, name string) (regionBounds, error) {
 
 	var opens, closes []int
 	for i, ln := range lines {
-		switch strings.TrimSpace(ln) {
-		case open:
+		switch {
+		case isMarkerLine(ln, open):
 			opens = append(opens, i)
-		case close:
+		case isMarkerLine(ln, close):
 			closes = append(closes, i)
 		}
 	}
@@ -112,7 +140,11 @@ func findRegion(rel, content, name string) (regionBounds, error) {
 				"the content",
 			rel, name, closes[0]+1, opens[0]+1)
 	}
-	return regionBounds{openLine: opens[0], closeLine: closes[0]}, nil
+	return regionBounds{
+		openLine:  opens[0],
+		closeLine: closes[0],
+		indent:    lines[opens[0]][:len(lines[opens[0]])-len(strings.TrimLeft(lines[opens[0]], " \t"))],
+	}, nil
 }
 
 // spliceRegion returns content with the region's body replaced by `body`.
@@ -122,6 +154,14 @@ func findRegion(rel, content, name string) (regionBounds, error) {
 // editorial prose in these files must be byte-identical across a regeneration, and the only way
 // to guarantee that is to never look at it. `body` is normalised by the caller, which is also
 // what keeps the generated table a prettier fixed point.
+//
+// Non-blank body lines are reindented to match the OPEN marker's own leading whitespace. Every
+// marker in this repo today sits at column 0, so this is a no-op everywhere it already runs —
+// but a metric region living inside a YAML comment block does not: the marker is indented to
+// match its surroundings (yamllint's `comments-indentation` rule, promoted to an error under
+// `--strict`), and a body spliced in at column 0 would read as a dedent nobody wrote. Blank
+// lines are deliberately left bare rather than padded: a line of trailing spaces is itself a
+// yamllint violation (`trailing-spaces`), so padding would trade one lint failure for another.
 func spliceRegion(rel, content, name, body string) (string, error) {
 	at, err := findRegion(rel, content, name)
 	if err != nil {
@@ -129,12 +169,21 @@ func spliceRegion(rel, content, name, body string) (string, error) {
 	}
 	lines := strings.Split(content, "\n")
 
+	bodyLines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	if at.indent != "" {
+		for i, l := range bodyLines {
+			if strings.TrimSpace(l) != "" {
+				bodyLines[i] = at.indent + l
+			}
+		}
+	}
+
 	out := make([]string, 0, len(lines)+8)
 	out = append(out, lines[:at.openLine+1]...)
 	// The blank lines are emitted here rather than baked into `body` so that the renderer stays
 	// bytes-in-bytes-out and the region's framing has exactly one definition.
 	out = append(out, "")
-	out = append(out, strings.Split(strings.TrimRight(body, "\n"), "\n")...)
+	out = append(out, bodyLines...)
 	out = append(out, "")
 	out = append(out, lines[at.closeLine:]...)
 	return strings.Join(out, "\n"), nil
