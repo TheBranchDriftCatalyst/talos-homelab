@@ -656,6 +656,29 @@ spec:
                       expiry.
                     format: date-time
                     type: string
+                  wireguardFingerprint:
+                    description: |-
+                      WireGuardFingerprint is the truncated hex SHA-256 of the X25519 PUBLIC key
+                      derived from the private key in the Secret.
+
+                      THIS IS THE FIELD THE EXCLUSIVITY CHECK SHOULD USE, and KeyFingerprint above is
+                      not, for two reasons.
+
+                      First, availability: the Ed25519 public key cannot be recovered from the stored
+                      X25519 private key, so KeyFingerprint is empty for every ADOPTED key. On this
+                      fleet all four keys were adopted, so the key board reported "0 compared, 4 NOT
+                      COMPARABLE" -- the check that matters most could not run at all. This one is
+                      derivable from any key the operator can read.
+
+                      Second, correctness: ProtonVPN's peer table is keyed on the WIREGUARD public
+                      key. Two consumers holding the same WireGuard key ARE the collision, whatever
+                      certificates were issued over them. KeyFingerprint identifies the certificate
+                      identity; this identifies the thing Proton actually deduplicates.
+
+                      PUBLIC MATERIAL. Deliberately the digest of the public half, never the private
+                      one -- the latter would work equally well for equality and would put a value
+                      derived straight from secret material into status and onto a dashboard.
+                    type: string
                 type: object
               keyClaimName:
                 description: |-
