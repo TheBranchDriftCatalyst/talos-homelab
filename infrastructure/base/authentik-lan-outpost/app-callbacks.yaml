@@ -859,6 +859,35 @@ spec:
         - name: talos00-outpost
           port: 9000
 ---
+# catalyst-vpn — the ProtonVPN key board (TALOS-2owu.3).
+#
+# Added 2026-12-09 AFTER the app 404'd its own callback. The IngressRoute was given the
+# authentik-lan middleware without this paired route, so the auth CHECK was answered by
+# talos00-outpost while the CALLBACK fell through to authentik-outpost-priv's
+# priority-1000 catch-all and the embedded outpost -- which never issued that state, so
+# it returns its own NOT FOUND page. It reads as the new app being broken; it is the two
+# halves of one login disagreeing. The file header says this in full; I copied the
+# middleware from securexng and not the pair.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: catalyst-vpn-outpost-lan
+  namespace: authentik
+  labels:
+    app.kubernetes.io/name: authentik-outpost
+    app.kubernetes.io/instance: talos00
+    app.kubernetes.io/component: callback-route
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`catalyst-vpn.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
+      kind: Rule
+      priority: 2000
+      services:
+        - name: talos00-outpost
+          port: 9000
+---
 # guacamole — TALOS-22nn batch 7 (kubevirt).
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
