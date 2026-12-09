@@ -83,7 +83,10 @@ func rendererNames() []string {
 	return names
 }
 
-// Artifacts resolves the configured artifact set.
+// Artifacts resolves the DECLARED artifact set — every `artifacts:` entry that names its own
+// path. A `discover: true` entry names a marker instead of a path, so it has nothing to resolve
+// here; discoverArtifacts finds its matches against the tree, and AllArtifacts is what combines
+// the two into the set Generate actually walks.
 //
 // AN ABSENT `artifacts:` BLOCK YIELDS AN EMPTY SET, and that is the whole point. The previous
 // version returned one hardcoded `docs/07-reference/component-inventory.md` regardless of
@@ -94,7 +97,9 @@ func rendererNames() []string {
 // Go's randomised map iteration.
 //
 // Entries this cannot resolve are SKIPPED rather than guessed at; validateArtifacts turns each
-// one into an exit-2 error naming the key, and Generate calls it first.
+// one into an exit-2 error naming the key, and Generate calls it first. A `discover: true` entry
+// is skipped the same way — its empty `path` falls through the existing guard — rather than by a
+// special case here, so this function stays exactly what it was before discovery existed.
 func Artifacts(cfg *Config) []Artifact {
 	names := make([]string, 0, len(cfg.Artifacts))
 	for n := range cfg.Artifacts {
@@ -118,6 +123,131 @@ func Artifacts(cfg *Config) []Artifact {
 		})
 	}
 	return out
+}
+
+// AllArtifacts resolves the full set Generate walks: every declared artifact (Artifacts) plus
+// one synthesised artifact per match of each discoverable family (discoverArtifacts).
+//
+// This is the one place the two are merged, so ownership conflicts BETWEEN a declared artifact
+// and a discovered one are checked exactly like conflicts between two declared ones — a family
+// whose marker lands in a file some other artifact already owns is the same silent-erasure or
+// never-converges failure validateArtifactOwnership exists to catch, discovery does not get a
+// pass on it just because its half of the collision was found rather than written.
+func AllArtifacts(ctx *Ctx) ([]Artifact, error) {
+	declared := Artifacts(ctx.Cfg)
+	discovered, err := discoverArtifacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all := make([]Artifact, 0, len(declared)+len(discovered))
+	all = append(all, declared...)
+	all = append(all, discovered...)
+	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
+	if problems := ownershipProblems(all); len(problems) > 0 {
+		sort.Strings(problems)
+		return nil, errors.New("config:\n  " + strings.Join(problems, "\n  "))
+	}
+	return all, nil
+}
+
+// discoverArtifacts finds every match of every `discover: true` family and synthesises one
+// region-owned Artifact per match.
+//
+// The corpus is ctx.Docs — the SAME `git ls-files` walk collect.go already did for every other
+// markdown-reading feature in this tool, never a second filesystem walk. The difference is not
+// cosmetic: a raw walk here finds the ~10 full repo copies under .claude/worktrees/ that `git
+// ls-files` already excludes, and would report (and try to write) every discovered marker once
+// per copy.
+//
+// Matching is substring containment on the exact opening marker line, e.g.
+// `<!-- docs:gen:inline-docs -->`. That is deliberately loose: it only decides which files are
+// CANDIDATES. Whatever state the markers are actually in — missing a closer, nested, inverted —
+// is judged later by findRegion exactly as it would be for a declared artifact, because discovery
+// adds callers to that function and must not relax what it enforces. A file with a closing
+// marker but no opener is the one state this substring test cannot see, and that is correct: with
+// no opener there is no evidence the family claims the file at all, so it is not a candidate and
+// the existing declared-artifact path (if any) is the only thing that can own it.
+//
+// Root for a match is the directory containing it — "each match's root is its own file's
+// directory", which is the whole reason `root:` is forbidden on a `discover:` entry rather than
+// read as a scope to search within.
+func discoverArtifacts(ctx *Ctx) ([]Artifact, error) {
+	names := make([]string, 0, len(ctx.Cfg.Artifacts))
+	for n := range ctx.Cfg.Artifacts {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	var out []Artifact
+	var problems []string
+	for _, name := range names {
+		spec := ctx.Cfg.Artifacts[name]
+		if !spec.Discover {
+			continue
+		}
+		region := strings.TrimSpace(spec.Region)
+		render, known := renderers[ctx.Cfg.RendererFor(name, spec)]
+		if !known || region == "" {
+			// Already reported by validateArtifacts (unknown renderer, or validateDiscover's
+			// "region missing"); do not pile a second, less specific error on top of it.
+			continue
+		}
+		open, _ := regionMarkers(region)
+
+		var matches []string
+		for _, d := range ctx.Docs {
+			if strings.Contains(d.Text, open) {
+				matches = append(matches, d.Path)
+			}
+		}
+		sort.Strings(matches)
+
+		// AN ENUMERATION MATCHING NOTHING IS AN ERROR NAMING THE KEY — the same rule
+		// validateArtifactScopes and validateNavRows enforce for `scope:` and `nav:`. A
+		// discoverable family that finds no markers must say so, not silently generate nothing
+		// and look identical to a family that was never wired up at all.
+		if len(matches) == 0 {
+			problems = append(problems, fmt.Sprintf(
+				"artifacts.%s: discoverable — no tracked document carries `%s`, so this family "+
+					"describes nothing; add the marker to a document, or remove the family",
+				name, open))
+			continue
+		}
+
+		for _, rel := range matches {
+			// A fresh variable per match (not the range variable, which Go 1.22+ already scopes
+			// per-iteration, but a new name regardless) so the closure below unambiguously binds
+			// to THIS match rather than relying on the reader to know which Go version fixed the
+			// old trap.
+			matchSpec := spec
+			matchSpec.Discover = false
+			matchSpec.Root = discoveredRoot(rel)
+			matchSpec.Path = path.Base(rel)
+			out = append(out, Artifact{
+				Name:   name + ":" + rel,
+				Rel:    rel,
+				Region: region,
+				Spec:   matchSpec,
+				Render: func(ctx *Ctx) string { return render(ctx, matchSpec) },
+			})
+		}
+	}
+	if len(problems) > 0 {
+		sort.Strings(problems)
+		return out, errors.New("config:\n  " + strings.Join(problems, "\n  "))
+	}
+	return out, nil
+}
+
+// discoveredRoot is the directory a discovered match's Root is set to: the directory containing
+// it, or "" for a match at the repository root. "" rather than "." because every renderer that
+// reads Root already treats "" as "cover everything" (blocksUnder, claimsUnder) — the one
+// reading consistent with a file that has no narrower folder to speak for.
+func discoveredRoot(rel string) string {
+	if dir := path.Dir(rel); dir != "." {
+		return dir
+	}
+	return ""
 }
 
 // scopeComponents returns the components an artifact covers, in the order it was given them.
@@ -170,6 +300,16 @@ func validateArtifacts(cfg *Config) error {
 			}
 			problems = append(problems, fmt.Sprintf(
 				"%s: no renderer is named %q; this repo can generate %v", at, renderer, rendererNames()))
+			continue
+		}
+		if spec.Discover {
+			// A discoverable family is checked entirely differently from here down: it names a
+			// marker, not a location, so every other field below — path, root, scope, nav,
+			// front, ticket_notes — either has no meaning for it or actively lies about one.
+			// validateRegion is still run for the region-NAME-format and front/ticket_notes
+			// checks, which are identical to a declared marker artifact's.
+			problems = append(problems, validateDiscover(key, spec)...)
+			problems = append(problems, validateRegion(key, spec)...)
 			continue
 		}
 		if strings.TrimSpace(spec.Path) == "" {
@@ -253,6 +393,47 @@ func validateArtifacts(cfg *Config) error {
 	return errors.New("config:\n  " + strings.Join(problems, "\n  "))
 }
 
+// validateDiscover checks a `discover: true` family declaration: a renderer and a marker to
+// search for, and NOTHING that names or narrows a single location. That absence is the entire
+// difference from a declared artifact, so each field below is rejected rather than ignored —
+// dead config is indistinguishable from config that stopped working, which is the same reasoning
+// validateRegion already applies to `front:` on a marker-owned artifact.
+func validateDiscover(key string, spec ArtifactSpec) []string {
+	var problems []string
+	if strings.TrimSpace(spec.Path) != "" {
+		problems = append(problems, fmt.Sprintf(
+			"%s.path: set on a discoverable family — its members are found by their marker, not "+
+				"named by a path; remove it", key))
+	}
+	if strings.TrimSpace(spec.Root) != "" {
+		problems = append(problems, fmt.Sprintf(
+			"%s.root: set on a discoverable family — each match's root is its own file's "+
+				"directory, not a root chosen in config; remove it", key))
+	}
+	if spec.Scope != nil {
+		problems = append(problems, fmt.Sprintf(
+			"%s.scope: set on a discoverable family — there is no single component set to "+
+				"filter across matches found in arbitrary files; remove it", key))
+	}
+	if spec.Nav != nil {
+		problems = append(problems, fmt.Sprintf(
+			"%s.nav: set on a discoverable family — the nav renderer enumerates ONE directory, "+
+				"which a family spanning however many matches it finds cannot name; remove it", key))
+	}
+	if spec.Scaffold {
+		problems = append(problems, fmt.Sprintf(
+			"%s.scaffold: set on a discoverable family — scaffolding creates a file that does "+
+				"not exist yet, but a match is found BY a marker already in the file, so there is "+
+				"never a file to create; remove it", key))
+	}
+	if strings.TrimSpace(spec.Region) == "" {
+		problems = append(problems, fmt.Sprintf(
+			"%s.region: missing — a discoverable family is found by its marker, so `region` "+
+				"names the marker to search for rather than ownership of an already-known file", key))
+	}
+	return problems
+}
+
 // validateArtifactOwnership rejects two artifacts that would fight over the same bytes.
 //
 // Two failure shapes, both silent and both destructive:
@@ -269,10 +450,20 @@ func validateArtifacts(cfg *Config) error {
 // Distinct regions in one file are legitimate and deliberately allowed: an INDEX with a
 // sections table and a root-documents table is two enumerations of two different things.
 func validateArtifactOwnership(cfg *Config) []string {
+	return ownershipProblems(Artifacts(cfg))
+}
+
+// ownershipProblems is validateArtifactOwnership's check, over an already-resolved artifact
+// list rather than a Config. Declared artifacts have one: Artifacts(cfg) resolves them with no
+// need to touch the tree. Discovered ones do not — their existence depends on what markers are
+// actually out there — so AllArtifacts calls this directly over the MERGED declared+discovered
+// set, which is what makes a discovered marker landing in a file some declared artifact already
+// owns exactly as loud a failure as two declared artifacts colliding.
+func ownershipProblems(arts []Artifact) []string {
 	type owner struct{ name, region string }
 	byRel := map[string][]owner{}
 	var rels []string
-	for _, a := range Artifacts(cfg) {
+	for _, a := range arts {
 		if _, seen := byRel[a.Rel]; !seen {
 			rels = append(rels, a.Rel)
 		}
@@ -605,8 +796,17 @@ func Generate(ctx *Ctx, check bool) ([]GenResult, error) {
 	if err := validateNavRows(ctx); err != nil {
 		return nil, err
 	}
+	// AllArtifacts, not Artifacts(ctx.Cfg): the declared set plus one artifact per match of
+	// every discoverable family, merged and ownership-checked together. Discovery runs here
+	// (rather than earlier, alongside the other validations) because it is validation AND
+	// resolution in one pass — a discoverable family with no matches is reported here with the
+	// same "config:" shape the other validators use, not a second error shape to recognise.
+	artifacts, err := AllArtifacts(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []GenResult
-	for _, a := range Artifacts(ctx.Cfg) {
+	for _, a := range artifacts {
 		abs := filepath.Join(ctx.Root, a.Rel)
 
 		// Only a genuine not-exist means "never generated". Treating every read failure as

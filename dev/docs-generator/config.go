@@ -139,6 +139,23 @@ type ArtifactSpec struct {
 	// is prose, and prose belongs in config rather than in Go. A note for an id that is not in
 	// Front["tickets"] is a config error rather than a line nobody ever sees.
 	TicketNotes map[string]string `yaml:"ticket_notes"`
+
+	// Discover switches this entry from ONE declared artifact to a FAMILY: instead of naming a
+	// path, it names a Region (the marker to search for) and docsgen finds every tracked document
+	// that carries it, synthesising one region-owned artifact per match.
+	//
+	// This exists because a hand-maintained list of generated things rots exactly like the
+	// hand-maintained list of links it replaces — docs/05-runbooks was omitted from the nav
+	// config and decayed to six dead links. A discoverable family can never be omitted that way:
+	// there is no enumeration to forget, only a marker to carry.
+	//
+	// `path`, `root`, `scope` and `nav` all name or narrow ONE location, and none of them has a
+	// meaning across a family whose members are found rather than listed — each match's root is
+	// its own file's directory, not a root chosen in config. validateDiscover rejects all four
+	// rather than silently ignoring them, because dead config is indistinguishable from config
+	// that stopped working. `region` is required for the opposite reason: it is not ownership
+	// metadata here, it is the search key.
+	Discover bool `yaml:"discover"`
 }
 
 // ArtifactScope narrows an artifact to a subset of the components docsgen enumerated.

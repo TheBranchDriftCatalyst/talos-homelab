@@ -476,6 +476,304 @@ var _ = Describe("the pre-write gate", Label("unit"), func() {
 	})
 })
 
+// --- region discovery: finding artifacts by convention instead of declaring each one ---------
+//
+// THE DEFECT THIS CLOSES. A marker-region artifact costs one config stanza per document: this
+// repo's honeypots-folder and novelty-bouncer-folder are the SAME renderer and the SAME region
+// declared twice because there was no other way to add a second folder. A hand-maintained list
+// of generated things rots exactly like the hand-maintained list of links it replaced —
+// docs/05-runbooks was omitted from the nav config and quietly decayed to six dead links. A
+// `discover: true` family removes the enumeration: it names a renderer and a marker, and docsgen
+// finds every document that carries it.
+//
+// discoverConfig declares exactly that family, named `folder-docs`, over the `folder-readme`
+// renderer's `inline-docs` marker — the same renderer and region this repo already uses, so
+// these specs are provably about the mechanism and not about a renderer invented for the test.
+func discoverConfig() *Config {
+	return &Config{
+		DocsRoot: "docs",
+		Artifacts: map[string]ArtifactSpec{
+			"folder-docs": {
+				Renderer: "folder-readme",
+				Region:   "inline-docs",
+				Discover: true,
+			},
+		},
+	}
+}
+
+// docWithMarker builds a Doc whose text carries one open/close marker pair for `region`, so a
+// spec can hand discoverArtifacts something to find without touching a filesystem.
+func docWithMarker(path, region string) Doc {
+	open, close := regionMarkers(region)
+	text := "# Doc\n\nHand-written prose.\n\n" + open + "\n\nold body\n\n" + close + "\n\nTail prose.\n"
+	return MakeDoc(path, text)
+}
+
+var _ = Describe("validateDiscover", Label("unit"), func() {
+	It("accepts a bare declaration — a renderer and a region, nothing else", func() {
+		Expect(validateArtifacts(discoverConfig())).To(Succeed())
+	})
+
+	It("rejects `path`, because a family's members are found by their marker, not named", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Path = "somewhere.md"
+		cfg.Artifacts["folder-docs"] = spec
+
+		err := validateArtifacts(cfg)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("artifacts.folder-docs.path"))
+	})
+
+	It("rejects `root`, because each match's root is its own file's directory, not a root "+
+		"chosen in config", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Root = "infrastructure/base"
+		cfg.Artifacts["folder-docs"] = spec
+
+		Expect(validateArtifacts(cfg).Error()).To(ContainSubstring("artifacts.folder-docs.root"))
+	})
+
+	It("rejects `scope`, because there is no single component set to filter across matches "+
+		"found in arbitrary files", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Scope = &ArtifactScope{PathPrefix: "infrastructure"}
+		cfg.Artifacts["folder-docs"] = spec
+
+		Expect(validateArtifacts(cfg).Error()).To(ContainSubstring("artifacts.folder-docs.scope"))
+	})
+
+	It("rejects `nav`, because the nav renderer enumerates ONE directory and a family cannot "+
+		"name however many matches it will find", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Nav = &NavSource{Entries: "siblings", DescriptionKey: "bluf"}
+		cfg.Artifacts["folder-docs"] = spec
+
+		Expect(validateArtifacts(cfg).Error()).To(ContainSubstring("artifacts.folder-docs.nav"))
+	})
+
+	It("rejects `scaffold`, because a match is found BY a marker already in the file, so there "+
+		"is never a file to create", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Scaffold = true
+		cfg.Artifacts["folder-docs"] = spec
+
+		Expect(validateArtifacts(cfg).Error()).To(ContainSubstring("artifacts.folder-docs.scaffold"))
+	})
+
+	It("rejects a missing `region`, because region IS the search key here, not ownership "+
+		"metadata on a known file", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Region = ""
+		cfg.Artifacts["folder-docs"] = spec
+
+		Expect(validateArtifacts(cfg).Error()).To(ContainSubstring("artifacts.folder-docs.region"))
+	})
+
+	It("still enforces the region NAME format through validateRegion — the same check a "+
+		"declared marker artifact gets, not a second definition of it", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Region = "Not Valid!"
+		cfg.Artifacts["folder-docs"] = spec
+
+		Expect(validateArtifacts(cfg).Error()).To(ContainSubstring("is not a region name"))
+	})
+
+	It("reports every problem on a badly-formed family in one pass", func() {
+		cfg := discoverConfig()
+		spec := cfg.Artifacts["folder-docs"]
+		spec.Path = "x.md"
+		spec.Root = "y"
+		cfg.Artifacts["folder-docs"] = spec
+
+		msg := validateArtifacts(cfg).Error()
+
+		Expect(msg).To(ContainSubstring("artifacts.folder-docs.path"))
+		Expect(msg).To(ContainSubstring("artifacts.folder-docs.root"))
+	})
+})
+
+var _ = Describe("discoverArtifacts", Label("unit"), func() {
+	It("finds a document carrying the family's marker with NO config stanza naming its path", func() {
+		cfg := discoverConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{
+			docWithMarker("infrastructure/base/security/widget/README.md", "inline-docs"),
+		}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(1))
+		Expect(arts[0].Rel).To(Equal("infrastructure/base/security/widget/README.md"))
+		Expect(arts[0].Region).To(Equal("inline-docs"))
+	})
+
+	It("names a match by the family name and the file it was found in, so an error can point "+
+		"at something editable", func() {
+		cfg := discoverConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{docWithMarker("a/README.md", "inline-docs")}}
+
+		arts, _ := discoverArtifacts(ctx)
+
+		Expect(arts[0].Name).To(Equal("folder-docs:a/README.md"))
+	})
+
+	It("sets each match's root to the directory it was found in, so the renderer describes "+
+		"THAT folder and not whatever root a declared artifact might have had", func() {
+		cfg := discoverConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{
+			docWithMarker("infrastructure/base/security/widget/README.md", "inline-docs"),
+		}}
+
+		arts, _ := discoverArtifacts(ctx)
+
+		Expect(arts[0].Spec.Root).To(Equal("infrastructure/base/security/widget"))
+		Expect(arts[0].Spec.Path).To(Equal("README.md"))
+		Expect(arts[0].Spec.Discover).To(BeFalse(),
+			"a synthesised artifact is a concrete one; Discover must not leak into resolveContent")
+	})
+
+	It("roots a repository-root match at \"\", not \".\", because every renderer reading Root "+
+		"already treats \"\" as \"cover everything\" and \".\" would match nothing", func() {
+		cfg := discoverConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{docWithMarker("README.md", "inline-docs")}}
+
+		arts, _ := discoverArtifacts(ctx)
+
+		Expect(arts[0].Spec.Root).To(Equal(""))
+		Expect(arts[0].Spec.Path).To(Equal("README.md"))
+	})
+
+	It("finds every match, not just the first", func() {
+		cfg := discoverConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{
+			docWithMarker("a/README.md", "inline-docs"),
+			docWithMarker("b/README.md", "inline-docs"),
+		}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(2))
+		var rels []string
+		for _, a := range arts {
+			rels = append(rels, a.Rel)
+		}
+		Expect(rels).To(ConsistOf("a/README.md", "b/README.md"))
+	})
+
+	It("does not discover a document carrying only the CLOSING marker — no opener is no "+
+		"evidence the family claims the file at all", func() {
+		cfg := discoverConfig()
+		_, closeMarker := regionMarkers("inline-docs")
+		onlyClose := MakeDoc("a/README.md", "# Doc\n\n"+closeMarker+"\n")
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{onlyClose}}
+
+		_, err := discoverArtifacts(ctx)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("artifacts.folder-docs"),
+			"with no candidate at all this must report the SAME \"finds nothing\" error, not "+
+				"silently skip the family")
+	})
+
+	It("is an ERROR NAMING THE KEY when a family finds no matches, matching the rule `scope:` "+
+		"and `nav:` enumerations already follow — a discoverable family that finds nothing must "+
+		"say so, not pass quietly", func() {
+		cfg := discoverConfig()
+		ctx := &Ctx{Cfg: cfg, Docs: nil}
+
+		_, err := discoverArtifacts(ctx)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("artifacts.folder-docs"))
+		Expect(err.Error()).To(ContainSubstring("<!-- docs:gen:inline-docs -->"))
+	})
+
+	It("does not conflate a DIFFERENT family's marker with its own", func() {
+		cfg := discoverConfig()
+		other := cfg.Artifacts["folder-docs"]
+		other.Region = "other-marker"
+		cfg.Artifacts["other-docs"] = other
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{
+			docWithMarker("a/README.md", "inline-docs"),
+			docWithMarker("b/README.md", "other-marker"),
+		}}
+
+		arts, err := discoverArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(2))
+		byName := map[string]Artifact{}
+		for _, a := range arts {
+			byName[a.Name] = a
+		}
+		Expect(byName["folder-docs:a/README.md"].Region).To(Equal("inline-docs"))
+		Expect(byName["other-docs:b/README.md"].Region).To(Equal("other-marker"))
+	})
+})
+
+var _ = Describe("AllArtifacts", Label("unit"), func() {
+	It("merges declared and discovered artifacts into one set", func() {
+		cfg := discoverConfig()
+		cfg.Artifacts["component-inventory"] = ArtifactSpec{Path: "07-reference/component-inventory.md"}
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{docWithMarker("a/README.md", "inline-docs")}}
+
+		arts, err := AllArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		var names []string
+		for _, a := range arts {
+			names = append(names, a.Name)
+		}
+		Expect(names).To(ConsistOf("component-inventory", "folder-docs:a/README.md"))
+	})
+
+	It("rejects a discovered marker landing in a file a DECLARED artifact already owns under "+
+		"the same region — the identical collision validateArtifactOwnership refuses between two "+
+		"declared artifacts, now reachable from discovery too", func() {
+		cfg := discoverConfig()
+		cfg.Artifacts["widget-folder"] = ArtifactSpec{
+			Renderer: "folder-readme",
+			Root:     "a",
+			Path:     "README.md",
+			Region:   "inline-docs",
+		}
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{docWithMarker("a/README.md", "inline-docs")}}
+
+		_, err := AllArtifacts(ctx)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("already owned by"))
+	})
+
+	It("allows two DIFFERENT regions discovered in the same file, because that is two genuine "+
+		"enumerations of two different things, exactly as validateArtifactOwnership already "+
+		"allows for two declared artifacts", func() {
+		cfg := discoverConfig()
+		second := cfg.Artifacts["folder-docs"]
+		second.Region = "other-marker"
+		cfg.Artifacts["other-docs"] = second
+		open1, closeA := regionMarkers("inline-docs")
+		open2, closeB := regionMarkers("other-marker")
+		text := "# Doc\n\n" + open1 + "\n\nx\n\n" + closeA + "\n\n" + open2 + "\n\ny\n\n" + closeB + "\n"
+		ctx := &Ctx{Cfg: cfg, Docs: []Doc{MakeDoc("a/README.md", text)}}
+
+		arts, err := AllArtifacts(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(arts).To(HaveLen(2))
+	})
+})
+
 // The end-to-end claim, stated once as a property rather than as a list of keys: whatever the
 // host repo's vocabulary is, the bytes docsgen writes satisfy it. This is the spec that would
 // have caught the original defect on day one, and it is deliberately written over the SAMPLE

@@ -1060,6 +1060,176 @@ func TestGenerateRefusesAnUnreadableArtifact(t *testing.T) {
 	}
 }
 
+// --- region discovery -------------------------------------------------------------------------
+//
+// `discover: true` replaces one hand-written stanza per marker-owned document with a single
+// family declaration, found by scanning the tracked-document corpus for the family's marker.
+// These specs prove Generate treats a discovered match exactly like a declared one:
+// write-if-changed holds, a zero-match family is an error naming the key, and a broken marker
+// state still produces region.go's existing distinct hard error rather than a relaxed one.
+
+// discoverCfg is tempConfig() plus one discoverable family over the SAME renderer and region
+// this repo's own config.yaml already uses for honeypots-folder/novelty-bouncer-folder — proof
+// this is the mechanism those two hand-written stanzas could have been, not a renderer invented
+// for the test.
+func discoverCfg() *Config {
+	cfg := tempConfig()
+	cfg.Artifacts["folder-docs"] = ArtifactSpec{
+		Renderer: "folder-readme",
+		Region:   "inline-docs",
+		Discover: true,
+	}
+	return cfg
+}
+
+// writeMarkedFile writes `text` to root/rel on disk and returns the matching Doc, so ctx.Docs
+// and the filesystem agree the way a real Build() would have made them agree.
+func writeMarkedFile(t *testing.T, root, rel, text string) Doc {
+	t.Helper()
+	abs := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(abs, []byte(text), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	return MakeDoc(rel, text)
+}
+
+// TestGenerateDiscoversAMarkerWithNoConfigStanza is the acceptance criterion stated as a test: a
+// file carrying a discoverable marker is found and spliced with NO config stanza naming its
+// path, a second `generate` reports it unchanged and writes nothing, and `check` on that clean
+// state passes.
+func TestGenerateDiscoversAMarkerWithNoConfigStanza(t *testing.T) {
+	cfg := discoverCfg()
+	root := t.TempDir()
+	const rel = "widget/README.md"
+	const openMarker = "<!-- docs:gen:inline-docs -->"
+	const closeMarker = "<!-- /docs:gen:inline-docs -->"
+	text := "# Widget\n\nHand prose stays.\n\n" + openMarker + "\n\nstale placeholder\n\n" +
+		closeMarker + "\n\nTail prose.\n"
+	doc := writeMarkedFile(t, root, rel, text)
+	ctx := &Ctx{Root: root, Cfg: cfg, Docs: []Doc{doc}, BySlug: map[string]Component{}}
+
+	results, err := Generate(ctx, false)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if got := statusOf(t, results, rel); got != StatusWritten {
+		t.Errorf("status = %q, want %q", got, StatusWritten)
+	}
+	b, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	out := string(b)
+	if !strings.Contains(out, "Hand prose stays.") || !strings.Contains(out, "Tail prose.") {
+		t.Errorf("prose outside the region did not survive: %q", out)
+	}
+	if strings.Contains(out, "stale placeholder") {
+		t.Error("the region body was not replaced")
+	}
+
+	// Second run: unchanged, writes nothing — verified the same way every declared-artifact
+	// status spec above verifies it, with a backdated mtime that can only survive untouched.
+	backdated := time.Now().Add(-72 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(filepath.Join(root, rel), backdated, backdated); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	results2, err := Generate(ctx, false)
+	if err != nil {
+		t.Fatalf("second Generate: %v", err)
+	}
+	if got := statusOf(t, results2, rel); got != StatusUnchanged {
+		t.Errorf("second run status = %q, want %q", got, StatusUnchanged)
+	}
+	fi, err := os.Stat(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if !fi.ModTime().Equal(backdated) {
+		t.Error("the second run rewrote the file despite being unchanged")
+	}
+
+	// `check` on the now-clean state exits clean too.
+	results3, err := Generate(ctx, true)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if got := statusOf(t, results3, rel); got != StatusUnchanged {
+		t.Errorf("check status = %q, want %q", got, StatusUnchanged)
+	}
+}
+
+// TestGenerateDiscoveryZeroMatchesIsAnErrorNamingTheKey is the acceptance criterion "an
+// enumeration that matches nothing is an ERROR naming the key", for a discoverable family.
+func TestGenerateDiscoveryZeroMatchesIsAnErrorNamingTheKey(t *testing.T) {
+	cfg := discoverCfg()
+	ctx := &Ctx{Root: t.TempDir(), Cfg: cfg, Docs: nil, BySlug: map[string]Component{}}
+
+	_, err := Generate(ctx, false)
+
+	if err == nil {
+		t.Fatal("no error; a discoverable family with no matches passed quietly")
+	}
+	if !strings.Contains(err.Error(), "artifacts.folder-docs") {
+		t.Errorf("error does not name the key: %v", err)
+	}
+}
+
+// TestGenerateDiscoveryBrokenMarkerStillProducesRegionsDistinctError is the acceptance criterion
+// "a file with a broken marker state still produces the existing distinct hard error, naming the
+// file" — proof that discovery adds a CALLER to findRegion rather than a second, looser path.
+func TestGenerateDiscoveryBrokenMarkerStillProducesRegionsDistinctError(t *testing.T) {
+	cfg := discoverCfg()
+	root := t.TempDir()
+	const rel = "widget/README.md"
+	const openMarker = "<!-- docs:gen:inline-docs -->"
+	// The opener is present — so this file IS a discovery candidate — and the closer is
+	// missing: exactly the "unbalanced, 1 opening and 0 closing" case region_unit_test.go
+	// already proves for a DECLARED artifact.
+	text := "# Widget\n\n" + openMarker + "\n\nbody\n"
+	doc := writeMarkedFile(t, root, rel, text)
+	ctx := &Ctx{Root: root, Cfg: cfg, Docs: []Doc{doc}, BySlug: map[string]Component{}}
+
+	_, err := Generate(ctx, false)
+
+	if err == nil {
+		t.Fatal("no error; a broken marker state was silently accepted")
+	}
+	if !strings.Contains(err.Error(), rel) {
+		t.Errorf("error does not name the file %q: %v", rel, err)
+	}
+	if !strings.Contains(err.Error(), "unbalanced") ||
+		!strings.Contains(err.Error(), "1 opening and 0 closing") {
+		t.Errorf("error is not region.go's distinct unbalanced-marker message: %v", err)
+	}
+}
+
+// TestGenerateDiscoveryIsAdditive is the acceptance criterion "existing declared artifacts keep
+// working unchanged — discovery is additive": a declared whole-file artifact and a discovered
+// region-owned one both resolve out of the same config and the same Generate call.
+func TestGenerateDiscoveryIsAdditive(t *testing.T) {
+	cfg := discoverCfg()
+	root := t.TempDir()
+	const rel = "widget/README.md"
+	text := "# Widget\n\n<!-- docs:gen:inline-docs -->\n\nbody\n\n<!-- /docs:gen:inline-docs -->\n"
+	doc := writeMarkedFile(t, root, rel, text)
+	ctx := &Ctx{Root: root, Cfg: cfg, Docs: []Doc{doc}, BySlug: map[string]Component{}}
+
+	results, err := Generate(ctx, false)
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	declaredRel := firstArtifactRel(t) // component-inventory, declared by tempConfig()
+	if got := statusOf(t, results, declaredRel); got != StatusCreated {
+		t.Errorf("declared artifact status = %q, want %q", got, StatusCreated)
+	}
+	if got := statusOf(t, results, rel); got != StatusWritten {
+		t.Errorf("discovered artifact status = %q, want %q", got, StatusWritten)
+	}
+}
+
 // --- determinism ----------------------------------------------------------------------------
 
 var (
