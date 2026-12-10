@@ -17,9 +17,9 @@
 version: "3"
 
 vars:
-  # OPERATOR/OPERATOR_BIN, not SRC/BIN. dev/Taskfile.docs.yaml defines BOTH of those names for
-  # the docsgen module, and with the two files included from the same root Taskfile the names
-  # COLLIDE ACROSS THEM — in both directions, and silently:
+  # OPERATOR/OPERATOR_BIN, not SRC/BIN. dev/Taskfile.docs.yaml used to define BOTH of those
+  # bare names for the docsgen module, and with the two files included from the same root
+  # Taskfile the names COLLIDED ACROSS THEM — in both directions, and silently:
   #   * `task nav:test:envtest` expanded to `cd dev/docs-generator && go test ./... -count=1`.
   #     It ran the docsgen suite and reported it as the operator's envtest run.
   #   * `task docs:lint` expanded to `infrastructure/.../catalyst-nav-operator lint`, i.e. the
@@ -27,7 +27,12 @@ vars:
   # Single-line `cmd:` entries resolved the local SRC correctly while multi-line ones did not,
   # so half the breakage was invisible unless you read the echoed command. Renamed rather than
   # papered over: a var name unique across every included Taskfile is the only form that cannot
-  # be shadowed. Do not reintroduce a bare SRC or BIN here.
+  # be shadowed.
+  #
+  # dev/docs-generator/ was deleted in TALOS docx-phase-a (the tool now lives in sibling repo
+  # catalyst-agentic-docx) and dev/Taskfile.docs.yaml's vars are now DOCSGEN_SRC/DOCSGEN_BIN/
+  # DOCSGEN_CONFIG — already collision-proof — but the lesson still applies to any future
+  # Taskfile added here. Do not reintroduce a bare SRC or BIN in this file.
   OPERATOR: infrastructure/base/catalyst-nav/operator
   OPERATOR_BIN: infrastructure/base/catalyst-nav/operator/bin/catalyst-nav-operator
   CORPUS: infrastructure/base/catalyst-nav/operator/testdata/cluster-ingressroutes.json

@@ -57,12 +57,14 @@
               tilt
               lefthook # git hooks
 
-              # The Go TOOLCHAIN, not just Go-built binaries. dev/docs-generator/
-              # is a Go module (`docsgen`), and `task docs:build` compiles it into
-              # dev/docs-generator/bin, which the shellHook below puts on PATH.
-              # `go` tracks the current nixpkgs default rather than a pinned
-              # go_1_xx, so the toolchain moves with the flake lock instead of
-              # rotting behind it.
+              # The Go TOOLCHAIN, not just Go-built binaries. `docsgen` is a Go module
+              # that lives in the sibling repo catalyst-agentic-docx (TALOS
+              # docx-phase-a moved it out of dev/docs-generator/, proven byte-identical
+              # first). `task docs:build` compiles it FROM that sibling checkout
+              # (DOCSGEN_SRC, default ../catalyst-agentic-docx) INTO dev/bin/docsgen in
+              # THIS repo, which the shellHook below puts on PATH. `go` tracks the
+              # current nixpkgs default rather than a pinned go_1_xx, so the toolchain
+              # moves with the flake lock instead of rotting behind it.
               go
 
               # Issue tracking. CLAUDE.md mandates bd over TodoWrite, so the
@@ -108,14 +110,19 @@
 
               # Repo-local Go tools built by `task docs:build`. Putting the build
               # output on PATH is what lets `docsgen lint` be typed anywhere in the
-              # repo without a path prefix or a `go run` incantation.
+              # repo without a path prefix or a `go run` incantation. The binary
+              # itself is compiled from the sibling catalyst-agentic-docx checkout
+              # (see dev/Taskfile.docs.yaml's DOCSGEN_SRC) but lands here, in THIS
+              # repo's dev/bin/, so this PATH export stays correct regardless of
+              # where DOCSGEN_SRC points.
               #
-              # GOWORK=off is deliberate: a parent go.work in the surrounding
-              # workspace otherwise pulls sibling modules into the build and breaks
-              # it. This module is self-contained and must stay that way, since the
-              # whole point is that dev/docs-generator/ can be copied elsewhere.
+              # GOWORK=off is deliberate: a parent go.work above either checkout
+              # otherwise pulls sibling modules into the build and breaks it.
+              # catalyst-agentic-docx is self-contained and must stay that way,
+              # since the whole point of lifting it out of dev/docs-generator/ was
+              # portability across repos.
               export GOWORK=off
-              export PATH="$PWD/dev/docs-generator/bin:$PATH"
+              export PATH="$PWD/dev/bin:$PATH"
 
               # mise exports a global GOROOT (its own Go install) from the user's
               # profile. Inherited here it makes the flake's `go` drive a DIFFERENT

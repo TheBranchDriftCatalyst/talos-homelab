@@ -256,8 +256,10 @@ dev/helm-values-lint/
 
 Python rather than a second Go module: the flake's `pythonEnv` already provides
 `pyyaml`, so there is no build step and `check` runs straight from a clean
-checkout. `dev/docs-generator/` remains the precedent for a self-contained tool
-directory under `dev/` with its own task namespace.
+checkout. `dev/docs-generator/` was the precedent for a self-contained tool
+directory under `dev/` with its own task namespace, before it outgrew this
+repo and was lifted into its own sibling project (catalyst-agentic-docx) in
+TALOS docx-phase-a. This directory is now the one example still living here.
 
 ---
 

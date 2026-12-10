@@ -1,8 +1,12 @@
-# docsgen configuration — the ONLY file that should need editing when porting this tool.
+# docsgen configuration for THIS repo — the file you edit, never the Go.
 #
-# Everything here is repo-specific. The Go beside it knows nothing about Talos, Flux or beads by
-# name; it knows there is *a* way to enumerate components and *a* ticket shape, and reads both
-# from here. Copy dev/docs-generator/ into another repo, rewrite this file, and it works.
+# The Go used to live beside this file at dev/docs-generator/; as of TALOS docx-phase-a it was
+# lifted into its own sibling repo, catalyst-agentic-docx, proven to regenerate this repo's
+# artifacts byte-identically before the in-repo copy was deleted. The tool knows nothing about
+# Talos, Flux or beads by name; it knows there is *a* way to enumerate components and *a* ticket
+# shape, and reads both from here. dev/Taskfile.docs.yaml passes this directory's path via
+# `-config` on every invocation — the binary's own default ("alongside its source") would
+# otherwise resolve to catalyst-agentic-docx's OWN config.yaml, not this one.
 
 # ---------------------------------------------------------------------------------------------
 # What to scan
@@ -16,10 +20,10 @@ exclude:
   # findings that nobody will ever action, which is how a linter gets switched off.
   - docs/_archive/**
   - .claude/**
-  # The integration samples are FIXTURES: they ship deliberate dead links, banned frontmatter
-  # keys and malformed manifests because that is what the specs assert on. Linting them would
-  # attribute those planted defects to this repo and bury the real findings underneath them.
-  - dev/docs-generator/integration/testdata/**
+  # NOTE: the docsgen integration-fixture exclusion that used to live here (dev/docs-generator/
+  # integration/testdata/**) was deleted along with the rest of dev/docs-generator/ in TALOS
+  # docx-phase-a — those fixtures now live in catalyst-agentic-docx and are outside anything this
+  # repo's `git ls-files` walker ever sees, so the exclusion had nothing left to exclude.
 
 ticket_pattern: '\bTALOS-[0-9a-z]{2,6}(?:\.\d+)*\b'
 
@@ -197,7 +201,8 @@ artifacts:
   # matches `metric-<claim-id>` for any claim id, so one family declaration here covers every
   # metric this repo ever writes down, not just the one that motivated it. See
   # docs/02-architecture/vpn-consumer-patterns.md's `claims:` frontmatter for the claim this
-  # currently resolves, and dev/docs-generator/artifact_metric.go for the renderer.
+  # currently resolves, and catalyst-agentic-docx's cmd/docsgen/artifact_metric.go (the tool's
+  # own sibling repo, not this one) for the renderer.
   metric:
     discover: true
     region: metric

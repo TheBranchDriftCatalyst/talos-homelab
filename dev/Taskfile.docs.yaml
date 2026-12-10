@@ -1,22 +1,54 @@
-# Documentation linting and (later) generation.
+# Documentation linting and generation.
 #
-# The tool is a Go module at dev/docs-generator/ producing a `docsgen` binary. `task docs:build`
-# compiles it into dev/docs-generator/bin, which flake.nix's shellHook puts on PATH — so inside
-# the dev shell you can type `docsgen lint` directly from anywhere in the repo, and these tasks
-# are just the discoverable front door.
+# AS OF TALOS docx-phase-a, the tool itself no longer lives in this repo. It was lifted out
+# into a sibling repo, catalyst-agentic-docx (module github.com/TheBranchDriftCatalyst/
+# catalyst-agentic-docx), proven byte-identical against this repo's artifacts (30/30
+# unchanged, 0 drift) before the in-repo copy at dev/docs-generator/ was deleted. What
+# remains here is this repo's CONFIGURATION for that tool (dev/docsgen-config/config.yaml)
+# and the Taskfile front door that builds and drives it.
 #
-# The tool is deliberately self-contained and portable: dev/docs-generator/ can be copied into
-# another repo and works after editing config.yaml alone. That is why the build sets GOWORK=off
-# (a parent go.work in the surrounding workspace otherwise drags sibling modules in) and why
-# nothing in the Go knows this repo by name.
+# DOCSGEN_SRC points at the tool's source checkout. It defaults to ../catalyst-agentic-docx —
+# a sibling of this repo, which is where it actually lives on this machine — and can be
+# overridden with the DOCSGEN_SRC environment variable for any other checkout location. The
+# sibling repo has NO git remote yet, so this is deliberately a local path, never a `go get`
+# or module-proxy fetch that would fail offline or against an unpublished module.
+#
+# A fresh clone of talos-homelab WITHOUT that sibling checked out gets a named, actionable
+# error from `task docs:build` ("docsgen source not found at <path>/cmd/docsgen ...") rather
+# than a silent skip or an opaque `cd: no such file or directory`.
+#
+# `task docs:build` compiles cmd/docsgen FROM DOCSGEN_SRC into dev/bin/docsgen IN THIS repo,
+# which flake.nix's shellHook puts on PATH — so inside the dev shell you can type
+# `docsgen lint` directly from anywhere in the repo, and these tasks are just the
+# discoverable front door. GOWORK=off is still required: a parent go.work anywhere above
+# either checkout otherwise drags sibling modules into the build.
+#
+# -root AND -config ARE ALWAYS PASSED EXPLICITLY, never left to docsgen's own defaults.
+# Without -config, docsgen looks for config.yaml "alongside its own source" — which, now that
+# the source lives in catalyst-agentic-docx, would silently load THAT repo's config.yaml
+# instead of this repo's dev/docsgen-config/config.yaml. That exact mistake cost three
+# measurements during the split; every invocation below is explicit about both flags so it
+# cannot recur.
 #
 # `lint` and the report tasks never touch the repository. `generate` writes the whole-file
 # artifacts; `check` verifies them and writes nothing, which is the form a CI gate needs.
+#
+# TESTS: the unit + integration (ginkgo) suite moved with the tool and now lives entirely in
+# catalyst-agentic-docx — including its own testdata fixtures. There used to be
+# docs:test / docs:test:unit / docs:test:integration / docs:test:integration:keep / docs:test:go
+# targets here that `cd`'d into the vendored copy and ran its tests; they were deleted rather
+# than repointed at DOCSGEN_SRC, because running ANOTHER repo's test suite from THIS repo's
+# Taskfile is the wrong shape — this Taskfile does not own that code, cannot see its CI, and a
+# green/red result here would say nothing about the config in dev/docsgen-config/, only about
+# the tool itself. Run the tool's own tests from catalyst-agentic-docx directly (its README
+# documents `GOWORK=off go test ./...`).
 version: "3"
 
 vars:
-  SRC: dev/docs-generator
-  BIN: dev/docs-generator/bin/docsgen
+  DOCSGEN_SRC:
+    sh: echo "${DOCSGEN_SRC:-../catalyst-agentic-docx}"
+  DOCSGEN_BIN: dev/bin/docsgen
+  DOCSGEN_CONFIG: dev/docsgen-config
 
 tasks:
   default:
@@ -25,114 +57,75 @@ tasks:
       - task: lint
 
   build:
-    desc: "Compile the docsgen binary into dev/docs-generator/bin"
+    desc: "Compile the docsgen binary (from DOCSGEN_SRC) into dev/bin/docsgen"
     sources:
-      - "{{.SRC}}/*.go"
-      - "{{.SRC}}/go.mod"
-      - "{{.SRC}}/go.sum"
+      - "{{.DOCSGEN_SRC}}/cmd/docsgen/*.go"
+      - "{{.DOCSGEN_SRC}}/go.mod"
+      - "{{.DOCSGEN_SRC}}/go.sum"
     generates:
-      - "{{.BIN}}"
+      - "{{.DOCSGEN_BIN}}"
     cmds:
-      - cmd: cd {{.SRC}} && GOWORK=off go build -o bin/docsgen .
-      - cmd: echo "built {{.BIN}}"
+      - cmd: |
+          set -euo pipefail
+          if [ ! -d "{{.DOCSGEN_SRC}}/cmd/docsgen" ]; then
+            echo "docsgen source not found at {{.DOCSGEN_SRC}}/cmd/docsgen" >&2
+            echo "Set DOCSGEN_SRC to a catalyst-agentic-docx checkout (default: ../catalyst-agentic-docx, a sibling of this repo)." >&2
+            exit 1
+          fi
+          out="$PWD/{{.DOCSGEN_BIN}}"
+          mkdir -p "$(dirname "$out")"
+          ( cd "{{.DOCSGEN_SRC}}" && GOWORK=off go build -o "$out" ./cmd/docsgen )
+      - cmd: echo "built {{.DOCSGEN_BIN}} (from {{.DOCSGEN_SRC}})"
 
   generate:
     desc: "Write the generated documentation artifacts"
     deps: [build]
     cmds:
-      - "{{.BIN}} generate"
+      - '{{.DOCSGEN_BIN}} generate -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   check:
     desc: "Fail if a generated artifact is out of date (writes nothing)"
     deps: [build]
     cmds:
-      - "{{.BIN}} check"
+      - '{{.DOCSGEN_BIN}} check -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   lint:
     desc: "Run every enabled documentation rule"
     deps: [build]
     cmds:
-      - "{{.BIN}} lint"
+      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   links:
     desc: "Broken internal links only"
     deps: [build]
     cmds:
-      - "{{.BIN}} links"
+      - '{{.DOCSGEN_BIN}} links -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   components:
     desc: "Component inventory — slug, README presence, nested-kustomization count"
     deps: [build]
     cmds:
-      - "{{.BIN}} components"
+      - '{{.DOCSGEN_BIN}} components -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   frontmatter:
     desc: "Docs with no frontmatter — the migration worklist"
     deps: [build]
     cmds:
-      - "{{.BIN}} frontmatter"
+      - '{{.DOCSGEN_BIN}} frontmatter -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   stale:
     desc: "Docs whose covered code has moved ahead of them"
     deps: [build]
     cmds:
-      - "{{.BIN}} stale"
+      - '{{.DOCSGEN_BIN}} stale -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   rule:
     desc: "Run a single rule, e.g. task docs:rule -- component-shape"
     deps: [build]
     cmds:
-      - "{{.BIN}} lint -rule {{.CLI_ARGS}}"
-
-  # Two test layers with a real boundary.
-  #
-  # unit  — in-package (package main), reaches unexported functions. Fast, no I/O.
-  # integ — black-box: builds the real binary and drives it against a SYNTHESIZED fixture
-  #         repo, so it asserts known answers instead of "whatever this cluster has today".
-  #         A suite keyed to the live component set fails the next time someone adds a
-  #         Kustomization, which trains everyone to ignore it.
-  #
-  # The ginkgo CLI comes from the module itself rather than from nixpkgs, so CLI and library
-  # versions match by construction — a skew between them is a documented ginkgo footgun.
-  test:
-    desc: "Run both docsgen test layers"
-    cmds:
-      - task: test:unit
-      - task: test:integration
-
-  test:unit:
-    desc: "Unit layer — pure functions, in-package"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go run github.com/onsi/ginkgo/v2/ginkgo --label-filter=unit ./...
-
-  test:integration:
-    desc: "Integration layer — builds the binary, drives it against a fixture repo"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go run github.com/onsi/ginkgo/v2/ginkgo --label-filter=integration ./...
-
-  # Review mode. Same specs, same assertions — the only difference is that the materialised
-  # fixture, every command's argv/exit/stdout/stderr, and any golden diffs are left on disk
-  # instead of being deleted with the temp dir. A suite whose output nobody can read is a suite
-  # nobody trusts enough to act on when it goes red.
-  #
-  # Output lands in dev/docs-generator/integration/.artifacts/<sample>/ — a STABLE path, so it
-  # can be bookmarked and diffed against the previous run. It is wiped at the start of each run
-  # (stale files silently contaminating the next run is worse than not preserving at all) and
-  # gitignored, because a generated tree in git is the exact drift this effort exists to remove.
-  test:integration:keep:
-    desc: "Integration layer, preserving artifacts on disk for review"
-    env:
-      DOCSGEN_PRESERVE_ARTIFACTS: "1"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go run github.com/onsi/ginkgo/v2/ginkgo --label-filter=integration ./...
-      - cmd: echo "artifacts preserved in {{.SRC}}/integration/.artifacts/"
-
-  test:go:
-    desc: "Both layers via plain `go test` (no ginkgo CLI needed)"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go test ./...
+      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}" -rule {{.CLI_ARGS}}'
 
   clean:
     desc: "Remove the built binary"
     cmds:
-      - rm -rf {{.SRC}}/bin
+      - rm -rf dev/bin
