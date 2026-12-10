@@ -74,12 +74,26 @@ is declared under `configs/patches/` and composed into each node's config by tal
 > the rows point at files that exist. What each setting is _for_ was always the useful part —
 > the old per-patch filenames were not.
 
-| Live patch in `configs/patches/`           | What the setting is for                                                                 |
-| ------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `all-kubelet-baseline.yaml`                | `extraMounts` for `/etc/iscsi` + `/var/lib/iscsi` (Democratic-CSI / TrueNAS iSCSI)      |
-| `all-kubelet-baseline.yaml`                | `extraMount` for `/var/lib/rancher` — without it every local-path volume fails to mount |
-| `maxpods-200.yaml`, `talos03-maxpods.yaml` | `maxPods` 110 → 200 (TALOS-d5b5). A `/24` cannot host more addresses than it has        |
-| `controlplane-baseline.yaml`               | Bind kube-scheduler / controller-manager metrics to `0.0.0.0` so Alloy can scrape them  |
+| Live patch in `configs/patches/` | What the setting is for                                                                 |
+| --------------------------------- | --------------------------------------------------------------------------------------- |
+| `all-kubelet-baseline.yaml`        | `extraMounts` for `/etc/iscsi` + `/var/lib/iscsi` (Democratic-CSI / TrueNAS iSCSI)      |
+| `all-kubelet-baseline.yaml`        | `extraMount` for `/var/lib/rancher` — without it every local-path volume fails to mount |
+| `controlplane-baseline.yaml`       | Bind kube-scheduler / controller-manager metrics to `0.0.0.0` so Alloy can scrape them  |
+
+`maxPods` (TALOS-d5b5) is per-node, not fleet-wide — a `/24` cannot host more addresses than it
+has — and a single row collapsing it to "110 → 200" already lost the node set lower AND the node
+set higher. Generated from each patch's own header comment, so a fourth exception cannot go
+missing from this table the way the third one did:
+
+<!-- docs:gen:filemap-maxpods -->
+
+| file                                                                 | purpose                                                                                |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`maxpods-200.yaml`](../../configs/patches/maxpods-200.yaml)         | maxPods 200, up from the kubelet default of 110. Applied to every node EXCEPT talos03. |
+| [`talos03-maxpods.yaml`](../../configs/patches/talos03-maxpods.yaml) | talos03 ONLY. Overrides the fleet-wide maxPods: 200 down to 60.                        |
+| [`talos06-maxpods.yaml`](../../configs/patches/talos06-maxpods.yaml) | talos06 ONLY. Raises the fleet-wide maxPods: 200 up to 250.                            |
+
+<!-- /docs:gen:filemap-maxpods -->
 
 These are applied as part of each node's generated machine config — there is no separate
 apply step. Do not apply them by hand with `talosctl patch mc`; that creates drift the next

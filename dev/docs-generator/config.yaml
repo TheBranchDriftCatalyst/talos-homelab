@@ -169,6 +169,28 @@ docs_root: docs
 
 artifacts:
 
+  # FILEMAP PROJECTION. File -> purpose, read from a glob and each matched file's own leading
+  # comment. docs/05-runbooks/README.md's machine-config-patches table hand-asserted
+  # `maxpods-200.yaml, talos03-maxpods.yaml | maxPods 110 -> 200`, which was wrong twice over:
+  # talos03-maxpods.yaml actually sets 60, and a third file, talos06-maxpods.yaml (setting 250),
+  # was omitted entirely. All three numbers are already written down, once each, in the
+  # patch that sets them.
+  runbooks-maxpods-filemap:
+    renderer: filemap
+    path: 05-runbooks/README.md
+    region: filemap-maxpods
+    filemap:
+      glob: configs/patches/*maxpods*.yaml
+
+  # Same family, same glob, a second document — cluster-bootstrap.md's Step 2 table had already
+  # independently gotten 200/60 right but omitted talos06 (250) the same way.
+  cluster-bootstrap-maxpods-filemap:
+    renderer: filemap
+    path: 05-runbooks/cluster-bootstrap.md
+    region: filemap-maxpods
+    filemap:
+      glob: configs/patches/*maxpods*.yaml
+
   # METRIC PROJECTION. A measured number is a claim (claim.go's `value:` field) — this family
   # finds every place one is quoted and renders THAT claim's value there, so the number is typed
   # once and copied nowhere. `region: metric` is a PREFIX, not a literal marker: discovery
@@ -267,6 +289,69 @@ artifacts:
       bluf: The Flux Kustomizations whose manifests live under infrastructure/base/security, with whether each has a colocated README and how many nested kustomizations it wraps.
     ticket_notes:
       TALOS-f0sd.5: artifact scoping, which is what makes a per-section inventory possible
+
+  # STATE PROJECTION. A current-state table read from MANIFESTS ONLY, never the live cluster —
+  # see artifact_state.go's standing ruling. docs/02-architecture/vpn-consumer-patterns.md's
+  # "Current state" table hand-typed four VPNConsumer rows including a `pattern` label (Confined
+  # Egress / Shared Exit) nothing in the schema actually states. `pattern` below is instead a
+  # STRUCTURAL comparison: a sidecar's `spec.tunnel.workloadRef` names its own workload, the
+  # shared gateway's names a different one. The hand table's fourth column, `selection` (adopted
+  # vs. operator-placed), is deliberately NOT reproduced here — it is runtime history the
+  # operator remembers and git cannot see; see the prose note beside this artifact's region.
+  vpn-consumers-state:
+    renderer: state
+    path: 02-architecture/vpn-consumer-patterns.md
+    region: state-vpn-consumers
+    state:
+      glob: infrastructure/base/protonvpn-cert-manager/consumers/*.yaml
+      kind: VPNConsumer
+      columns:
+        - header: workload
+          paths: [metadata.namespace, spec.tunnel.workloadRef.name]
+          code: true
+        - header: pattern
+          paths: [metadata.name, spec.tunnel.workloadRef.name]
+          equal: Confined Egress (sidecar)
+          not_equal: Shared Exit (proxy)
+        - header: key
+          paths: [spec.credentialSecret.name, spec.credentialSecret.key]
+          code: true
+
+  # VERSIONS PROJECTION. Pins read straight from the manifest that sets them — never a `value:`
+  # a human has to keep in sync, see artifact_versions.go. README.md's "## Version Info" list
+  # hand-typed `Talos: v1.13.2` / `Kubernetes: v1.34.10` against a live pin of v1.13.9 / v1.36.4
+  # in configs/talconfig.yaml — both wrong, the exact way a doc restating a manifest eventually
+  # is. docs/01-getting-started/quickstart.md already refuses to restate these ("a doc cannot be
+  # the source of truth for a pin"); this is that same refusal, automated, for the one place that
+  # still typed the numbers.
+  readme-version-info:
+    renderer: versions
+    root: "."
+    path: README.md
+    region: versions-info
+    versions:
+      pins:
+        - label: Talos
+          file: configs/talconfig.yaml
+          path: talosVersion
+        - label: Kubernetes
+          file: configs/talconfig.yaml
+          path: kubernetesVersion
+        - label: Cilium
+          file: infrastructure/base/cilium/helmrelease.yaml
+          kind: HelmRelease
+          path: spec.chart.spec.version
+
+  # URLS PROJECTION. An access table read from Traefik `match: Host(...)` plus
+  # `gethomepage.dev/*` annotations — see artifact_urls.go. docs/02-architecture/traefik.md's
+  # "Common Service URLs" list both drifts and OMITS: a fully-annotated service like
+  # protonvpn-cert-manager/panel.yaml's "VPN Key Board" never appears in it at all. No config
+  # block beyond `renderer:`/`path:`/`region:` — there is nothing repo-specific to parameterise;
+  # Host() and the gethomepage annotation keys are the real nav operator's own contract.
+  traefik-service-urls:
+    renderer: urls
+    path: 02-architecture/traefik.md
+    region: service-urls
 
   # ---------------------------------------------------------------------------------------------
   # Navigation tables — MARKER-REGION artifacts

@@ -223,12 +223,27 @@ The operator manages **both** patterns; it replaces neither.
 
 ## Current state
 
-| workload | pattern | key | selection |
-|---|---|---|---|
-| `media/qbittorrent` | Confined Egress | `protonvpn-v3/qbittorrent` | adopted |
-| `vpn-gateway/securexng` | Confined Egress | `protonvpn-v3/securexng` | adopted |
-| `vpn-gateway/secure-chrome` | Confined Egress | `protonvpn-v3/secure-chrome` | operator-placed |
-| `vpn-gateway/gluetun` | Shared Exit | `protonvpn-v3/gateway` | operator-placed |
+Projected from the VPNConsumer manifests in `infrastructure/base/protonvpn-cert-manager/consumers/`
+— MANIFESTS ONLY. `pattern` is a structural fact, not a label this table invents: a sidecar's
+`spec.tunnel.workloadRef` names its OWN workload, while the shared-exit gateway's names a
+DIFFERENT, dedicated gluetun Deployment it does not own.
+
+<!-- docs:gen:state-vpn-consumers -->
+
+| workload                    | pattern                   | key                          |
+| --------------------------- | ------------------------- | ---------------------------- |
+| `vpn-gateway/gluetun`       | Shared Exit (proxy)       | `protonvpn-v3/gateway`       |
+| `media/qbittorrent`         | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent`   |
+| `vpn-gateway/secure-chrome` | Confined Egress (sidecar) | `protonvpn-v3/secure-chrome` |
+| `vpn-gateway/securexng`     | Confined Egress (sidecar) | `protonvpn-v3/securexng`     |
+
+<!-- /docs:gen:state-vpn-consumers -->
+
+**`selection` (adopted vs. operator-placed) is deliberately NOT a column here.** It is a fact
+the OPERATOR knows from runtime history — whether it placed the tunnel or found one already
+running — and git cannot see that: `kubectl get vpnconsumer -A -o wide` (or the key board at
+`catalyst-vpn.talos00`) is the only honest source for it. Baking a remembered value into this
+table would make it driftable in exactly the way projecting from manifests is meant to prevent.
 
 All four hold distinct keys, all four are off the legacy `protonvpn-credentials` pool, and
 nothing references that pool any more. Its ExternalSecrets still sync hourly and its

@@ -137,8 +137,11 @@ brew install go-task/tap/go-task kubectx k9s helm
   and appear to contradict each other. nodeTaints wins. If a control plane is unexpectedly
   tainted, check `machine.nodeTaints` FIRST, not the cluster flag. See TALOS-obvn and the header of
   `configs/patches/talos00-controlplane-taint.yaml`.
-- **maxPods**: raised from the Talos default 110 to 200 per node (kubelet patch, see
-  `configs/patches/maxpods-200.yaml`, composed by `configs/talconfig.yaml`). The old
+- **maxPods**: raised from the Talos default 110, but NOT to one number fleet-wide — three
+  patches set three different values (200 baseline, 60 on the memory-constrained talos03, 250 on
+  talos06 where pinned workloads accumulate). See
+  [the generated table in docs/05-runbooks/README.md](docs/05-runbooks/README.md#machine-config-patches)
+  for which patch sets which, straight from each patch's own header. The old
   `scripts/bootstrap-talos-patches.sh` that applied this with `talosctl patch mc` has been
   deleted; talhelper owns it now.
 
@@ -571,11 +574,18 @@ For Kubernetes documentation: https://kubernetes.io/docs/
 
 ## Version Info
 
-Verified against the live cluster:
+Pins read from the manifests that set them — `configs/talconfig.yaml` and the Cilium
+HelmRelease, never the live cluster (git cannot see that; see
+[quickstart.md](docs/01-getting-started/quickstart.md#whats-deployed)):
 
-- Talos: v1.13.2
-- Kubernetes: v1.34.10 (kubelet + control plane)
-- Cilium: v1.20.0
+<!-- docs:gen:versions-info -->
+
+- **Talos**: v1.13.9
+- **Kubernetes**: v1.36.4
+- **Cilium**: 1.20.0
+
+<!-- /docs:gen:versions-info -->
+
 - Kubernetes Dashboard: v2.7.0 (pinned by `extraManifests`)
 
 ## Related Issues
