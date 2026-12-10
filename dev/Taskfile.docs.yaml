@@ -69,7 +69,8 @@ tasks:
           set -euo pipefail
           if [ ! -d "{{.DOCSGEN_SRC}}/cmd/docsgen" ]; then
             echo "docsgen source not found at {{.DOCSGEN_SRC}}/cmd/docsgen" >&2
-            echo "Set DOCSGEN_SRC to a catalyst-agentic-docx checkout (default: ../catalyst-agentic-docx, a sibling of this repo)." >&2
+            echo "Set DOCSGEN_SRC to a catalyst-agentic-docx checkout (default:" >&2
+            echo "../catalyst-agentic-docx, a sibling of this repo)." >&2
             exit 1
           fi
           out="$PWD/{{.DOCSGEN_BIN}}"
@@ -77,51 +78,69 @@ tasks:
           ( cd "{{.DOCSGEN_SRC}}" && GOWORK=off go build -o "$out" ./cmd/docsgen )
       - cmd: echo "built {{.DOCSGEN_BIN}} (from {{.DOCSGEN_SRC}})"
 
+  # Internal: every task below that passes -config depends on this. Same shape and
+  # loudness as build's DOCSGEN_SRC check — name the missing path, give the remedy, exit
+  # 1 — because a missing config.yaml is NOT an empty config to docsgen: it falls back to
+  # "no artifacts configured" and every lint/check/generate call then reports a hollow
+  # PASS (0 artifacts, 0 drift) instead of failing. A drift gate that passes by not
+  # looking at anything is worse than one that fails loudly.
+  _require-config:
+    internal: true
+    cmds:
+      - cmd: |
+          set -euo pipefail
+          if [ ! -f "{{.DOCSGEN_CONFIG}}/config.yaml" ]; then
+            echo "docsgen config not found at {{.DOCSGEN_CONFIG}}/config.yaml" >&2
+            echo "This repo's config.yaml is missing, renamed, or moved. Restore it at" >&2
+            echo "that path, or set DOCSGEN_CONFIG to wherever it now lives." >&2
+            exit 1
+          fi
+
   generate:
     desc: "Write the generated documentation artifacts"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} generate -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   check:
     desc: "Fail if a generated artifact is out of date (writes nothing)"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} check -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   lint:
     desc: "Run every enabled documentation rule"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   links:
     desc: "Broken internal links only"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} links -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   components:
     desc: "Component inventory — slug, README presence, nested-kustomization count"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} components -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   frontmatter:
     desc: "Docs with no frontmatter — the migration worklist"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} frontmatter -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   stale:
     desc: "Docs whose covered code has moved ahead of them"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} stale -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
 
   rule:
     desc: "Run a single rule, e.g. task docs:rule -- component-shape"
-    deps: [build]
+    deps: [build, _require-config]
     cmds:
       - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}" -rule {{.CLI_ARGS}}'
 
