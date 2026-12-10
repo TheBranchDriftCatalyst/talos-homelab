@@ -48,7 +48,28 @@ vars:
   DOCSGEN_SRC:
     sh: echo "${DOCSGEN_SRC:-../catalyst-agentic-docx}"
   DOCSGEN_BIN: dev/bin/docsgen
-  DOCSGEN_CONFIG: dev/docsgen-config
+  # Sourced from the environment exactly like DOCSGEN_SRC above, for the same reason: a
+  # CLI var (`task docs:check DOCSGEN_CONFIG=...`) already overrides this outright, but
+  # without this `sh:` an env-var override silently did nothing — the error message told
+  # people to "set DOCSGEN_CONFIG" and that advice was a lie for anyone who tried it as
+  # an env var instead of a CLI var.
+  DOCSGEN_CONFIG:
+    sh: echo "${DOCSGEN_CONFIG:-dev/docsgen-config}"
+  # Absolutized ONCE, here, and used by every guard and every -config invocation below —
+  # they must resolve the identical string or they can disagree. DOCSGEN_CONFIG may
+  # arrive relative (the default, or a relative override) or already absolute (an
+  # absolute override); blindly prefixing "$PWD/" in each call site — the previous bug —
+  # mangled an already-absolute value into "$PWD/<that absolute path>", which docsgen
+  # could not find, so it fell back to its own built-in defaults (0 artifacts) and still
+  # exited 0. Normalizing here means the guard that checks the file and the flag that
+  # gets passed to the binary can never point at two different places.
+  DOCSGEN_CONFIG_ABS:
+    sh: |
+      cfg="{{.DOCSGEN_CONFIG}}"
+      case "$cfg" in
+        /*) echo "$cfg" ;;
+        *) echo "$PWD/$cfg" ;;
+      esac
 
 tasks:
   default:
@@ -89,10 +110,11 @@ tasks:
     cmds:
       - cmd: |
           set -euo pipefail
-          if [ ! -f "{{.DOCSGEN_CONFIG}}/config.yaml" ]; then
-            echo "docsgen config not found at {{.DOCSGEN_CONFIG}}/config.yaml" >&2
-            echo "This repo's config.yaml is missing, renamed, or moved. Restore it at" >&2
-            echo "that path, or set DOCSGEN_CONFIG to wherever it now lives." >&2
+          if [ ! -f "{{.DOCSGEN_CONFIG_ABS}}/config.yaml" ]; then
+            echo "docsgen config not found at {{.DOCSGEN_CONFIG_ABS}}/config.yaml" >&2
+            echo "This repo's config.yaml is missing, renamed, or moved. Restore it" >&2
+            echo "at that path, or set DOCSGEN_CONFIG (env var or CLI var, either" >&2
+            echo "relative or absolute) to wherever it now lives." >&2
             exit 1
           fi
 
@@ -100,49 +122,49 @@ tasks:
     desc: "Write the generated documentation artifacts"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} generate -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} generate -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   check:
     desc: "Fail if a generated artifact is out of date (writes nothing)"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} check -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} check -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   lint:
     desc: "Run every enabled documentation rule"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   links:
     desc: "Broken internal links only"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} links -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} links -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   components:
     desc: "Component inventory — slug, README presence, nested-kustomization count"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} components -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} components -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   frontmatter:
     desc: "Docs with no frontmatter — the migration worklist"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} frontmatter -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} frontmatter -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   stale:
     desc: "Docs whose covered code has moved ahead of them"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} stale -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}"'
+      - '{{.DOCSGEN_BIN}} stale -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
 
   rule:
     desc: "Run a single rule, e.g. task docs:rule -- component-shape"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "$PWD/{{.DOCSGEN_CONFIG}}" -rule {{.CLI_ARGS}}'
+      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}" -rule {{.CLI_ARGS}}'
 
   clean:
     desc: "Remove the built binary"
