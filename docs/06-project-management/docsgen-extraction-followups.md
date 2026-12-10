@@ -47,7 +47,15 @@ item is in beads, not here; this is the recovery copy.
 
 ### TALOS-dpt9 — the vendor is deliberate, not an oversight
 
-Vendoring cost **5,338 files / 165,573 lines** to remove 944. Accepted as a staging step.
+Vendoring cost **5,338 files / 1,586,345 lines** to remove 944. Accepted as a staging step.
+
+> The line figure was first recorded here as 165,573, which was wrong by ~9.6x.
+> `git ls-files vendor | xargs wc -l | tail -1` looked authoritative and was not:
+> xargs split the 5,338 paths into THREE batches, each printing its own `total`,
+> and `tail -1` took only the last batch. git's own
+> `diff --shortstat` says 1,586,358 insertions. Same root cause as the other
+> measurement slips during this work - taking the first or last match instead of
+> the aggregate.
 
 `internal/panel/docs.go` compiles against the docs model for the live `/docs` page, so the
 833 lines could not just be deleted. The model was moved out of `catalyst-agentic-docx`'s
