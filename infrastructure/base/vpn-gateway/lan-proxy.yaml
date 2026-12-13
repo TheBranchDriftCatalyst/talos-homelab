@@ -13,37 +13,24 @@ spec:
     name: homelab-ca-issuer
     kind: ClusterIssuer
 ---
-apiVersion: generators.external-secrets.io/v1alpha1
-kind: Password
-metadata:
-  name: lan-proxy
-spec:
-  length: 40
-  digits: 10
-  symbols: 0
-  allowRepeat: true
----
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata:
   name: lan-proxy
 spec:
-  refreshInterval: "0"
+  refreshInterval: 5m
+  secretStoreRef:
+    name: onepassword
+    kind: ClusterSecretStore
   target:
     name: lan-proxy-login
     creationPolicy: Owner
     deletionPolicy: Retain
-    template:
-      engineVersion: v2
-      data:
-        username: vpn
-        password: "{{ .password }}"
-  dataFrom:
-    - sourceRef:
-        generatorRef:
-          apiVersion: generators.external-secrets.io/v1alpha1
-          kind: Password
-          name: lan-proxy
+  data:
+    - secretKey: username
+      remoteRef: {key: vpn-gateway-https, property: username}
+    - secretKey: password
+      remoteRef: {key: vpn-gateway-https, property: password}
 ---
 apiVersion: v1
 kind: ConfigMap
