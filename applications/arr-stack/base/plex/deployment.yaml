@@ -25,9 +25,11 @@ spec:
     spec:
       hostNetwork: true # Required for Plex discovery
 
-      # GPU device access (Intel QSV on talos02-gpu)
       securityContext:
-        fsGroup: 44  # video group for /dev/dri access
+        fsGroup: 44  # group-owns PVC-mounted files; NOT what grants /dev/dri access
+        # (fsGroup doesn't apply to hostPath, and there is no hostPath here anymore --
+        # GPU access comes from supplementalGroups in overlays/gpu/plex-gpu-patch.yaml
+        # plus the gpu.intel.com/i915 device-plugin request)
       initContainers:
         # Migrate SQLite databases from NFS to local storage
         - name: migrate-db
@@ -90,9 +92,12 @@ spec:
               containerPort: 32400
               protocol: TCP
           volumeMounts:
-            # GPU device for hardware transcoding (Intel QSV)
-            - name: dri
-              mountPath: /dev/dri
+            # No /dev/dri hostPath mount -- gpu.intel.com/i915 (overlays/gpu/
+            # plex-gpu-patch.yaml) injects the device nodes directly, and hostPath
+            # was the only reason the tdarr/media namespace couldn't run under PSA
+            # baseline. Verified empirically (TALOS-nj1r fix round 2, 2026-12-13):
+            # Plex's own "Plex Transcoder" binary hardware-encoded h264_vaapi with
+            # zero hostPath volumes defined.
             - name: config
               mountPath: /config
             # Synology media libraries (read/write for Plex to update metadata)
@@ -133,11 +138,7 @@ spec:
               cpu: 50m
               memory: 256Mi
       volumes:
-        # GPU device for Intel QSV transcoding
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: Directory
+        # No dri hostPath volume -- removed, see volumeMounts comment above.
         - name: config
           persistentVolumeClaim:
             claimName: plex-config

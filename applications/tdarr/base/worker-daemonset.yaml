@@ -89,15 +89,16 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+          # No /dev/dri or /sys/class/drm hostPath mounts here -- gpu.intel.com/i915
+          # (requested on the main container below) makes kubelet inject the exact
+          # device nodes directly, and /sys/class/drm is already visible through the
+          # container's standard (no-volume) /sys mount. Verified empirically
+          # (TALOS-nj1r fix round 2, 2026-12-13): this script's own vendor/device
+          # read from /sys/class/drm/card0/device/{vendor,device} succeeded with zero
+          # hostPath volumes defined on the pod.
           volumeMounts:
             - name: node-info
               mountPath: /node-info
-            - name: dri
-              mountPath: /dev/dri
-              readOnly: true
-            - name: drm-sys
-              mountPath: /sys/class/drm
-              readOnly: true
 
       containers:
         - name: tdarr-node
@@ -163,9 +164,8 @@ spec:
             # Local transcode cache (node's disk)
             - name: transcode-cache
               mountPath: /temp
-            # GPU devices
-            - name: dri
-              mountPath: /dev/dri
+            # No /dev/dri hostPath mount -- gpu.intel.com/i915 below injects the
+            # device nodes directly (card0/renderD128, correctly group-owned).
             # Media access
             - name: synology-movies
               mountPath: /media/synology/movies
@@ -197,15 +197,10 @@ spec:
         - name: transcode-cache
           emptyDir:
             sizeLimit: 300Gi
-        # GPU devices
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: DirectoryOrCreate
-        - name: drm-sys
-          hostPath:
-            path: /sys/class/drm
-            type: DirectoryOrCreate
+        # No GPU hostPath volumes (dri / drm-sys) -- removed, they were redundant
+        # with gpu.intel.com/i915 and the container's default /sys mount, and
+        # hostPath is what made this namespace unable to run under PSA baseline
+        # (TALOS-nj1r fix round 2, 2026-12-13).
         # Media PVCs
         - name: synology-movies
           persistentVolumeClaim:

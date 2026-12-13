@@ -7,16 +7,19 @@ metadata:
     app.kubernetes.io/managed-by: flux
     app.kubernetes.io/name: tdarr
     app.kubernetes.io/part-of: tdarr
-    # tdarr-worker needs hostPath for /dev/dri (Intel QSV/Arc transcoding) and
-    # /sys/class/drm -- baseline forbids hostPath outright, independent of
-    # privileged:true/false on the pod, so this namespace cannot run tdarr at
-    # all under baseline (TALOS-nj1r audit fix round 1, 2026-12-13).
+    # Stays baseline -- do NOT raise this to privileged to accommodate a workload's
+    # hostPath. tdarr-worker's /dev/dri and /sys/class/drm hostPath volumes were
+    # redundant: the gpu.intel.com/i915 device-plugin request alone injects the
+    # exact device nodes (card0/renderD128, correctly group-owned) into the
+    # container, and /sys/class/drm is already visible via the standard (no-volume)
+    # /sys mount every container gets. Proof: media-private's scene-engine-face-worker/
+    # stash*/stash-tagger pods request the same resource with zero hostPath and work;
+    # reproduced the same for tdarr-worker, plex, and jellyfin with a real hardware
+    # h264_vaapi encode on talos02-gpu, no hostPath mounted (TALOS-nj1r fix round 2,
+    # 2026-12-13). Dropping the hostPath (not raising this label) is what fixed the
+    # PSA violation -- see worker-daemonset.yaml / plex / jellyfin deployments.
     #
-    # This namespace used to ALSO be declared in applications/tdarr/base/namespace.yaml
-    # with enforce: privileged, racing this file (enforce: baseline) on every
-    # 10m Flux reconcile of both the `namespaces` and `tdarr` Kustomizations --
-    # last writer won, so the live label flapped between the two. That
-    # duplicate has been deleted; this is now the only definition.
-    pod-security.kubernetes.io/enforce: privileged
-    pod-security.kubernetes.io/audit: privileged
-    pod-security.kubernetes.io/warn: privileged
+    # History: this used to race applications/tdarr/base/namespace.yaml, which
+    # declared enforce: privileged for the same namespace -- that duplicate is
+    # deleted (TALOS-nj1r fix round 1); this file is the only definition now.
+    pod-security.kubernetes.io/enforce: baseline

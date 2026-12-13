@@ -25,7 +25,11 @@ spec:
                       - 'true'
       containers:
         - name: plex
-          # Request GPU resource from Intel device plugin
+          # Request GPU resource from Intel device plugin. This ALONE is what
+          # injects /dev/dri's device nodes into the container -- no hostPath
+          # needed (removed, see base/plex/deployment.yaml; TALOS-nj1r fix round 2,
+          # 2026-12-13). supplementalGroups above is what makes the injected nodes
+          # actually openable (they're group-owned 44/video on talos02-gpu).
           resources:
             limits:
               gpu.intel.com/i915: '1'
@@ -37,11 +41,3 @@ spec:
           securityContext:
             privileged: false
             allowPrivilegeEscalation: false
-          volumeMounts:
-            - name: dri
-              mountPath: /dev/dri
-      volumes:
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: Directory
