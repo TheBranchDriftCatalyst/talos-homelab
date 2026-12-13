@@ -5,4 +5,18 @@ metadata:
   name: tdarr
   labels:
     app.kubernetes.io/managed-by: flux
-    pod-security.kubernetes.io/enforce: baseline
+    app.kubernetes.io/name: tdarr
+    app.kubernetes.io/part-of: tdarr
+    # tdarr-worker needs hostPath for /dev/dri (Intel QSV/Arc transcoding) and
+    # /sys/class/drm -- baseline forbids hostPath outright, independent of
+    # privileged:true/false on the pod, so this namespace cannot run tdarr at
+    # all under baseline (TALOS-nj1r audit fix round 1, 2026-12-13).
+    #
+    # This namespace used to ALSO be declared in applications/tdarr/base/namespace.yaml
+    # with enforce: privileged, racing this file (enforce: baseline) on every
+    # 10m Flux reconcile of both the `namespaces` and `tdarr` Kustomizations --
+    # last writer won, so the live label flapped between the two. That
+    # duplicate has been deleted; this is now the only definition.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
