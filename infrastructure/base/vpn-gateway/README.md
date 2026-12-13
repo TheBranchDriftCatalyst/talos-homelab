@@ -4,6 +4,18 @@
 
 [Edit the PlantUML diagram](../../../docs/02-architecture/vpn-egress.puml)
 
+## Gateway telemetry
+
+The [VPN panel](https://catalyst-vpn.talos00/#gateway) shows the two LAN
+listeners and both egress paths. The operator samples aggregate counters
+on TCP 9095 every 15 seconds. This port is restricted by NetworkPolicy
+to the operator and stays off the LAN. The chart keeps 15 minutes in memory.
+Listener restarts reset totals. Panel restarts reset chart history.
+
+A ready pod can still have a routing problem. Compare the shared public IP
+with the manual checks below. The panel uses ipify over the Gluetun HTTP
+proxy to check the shared exit every five minutes while healthy.
+
 ## Home LAN proxy
 
 Use **HTTPS proxy** mode with `https://vpn-gateway.talos00:443` on a device

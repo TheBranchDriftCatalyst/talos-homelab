@@ -1,6 +1,7 @@
 """Exercise SOCKS framing with a simulated upstream."""
 
 import asyncio
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -34,7 +35,19 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
             self.dial = dial
         return b"".join(call.args[0] for call in writer.write.call_args_list)
 
+    async def test_status_is_aggregate_only(self):
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"GET /stats HTTP/1.1\r\nHost: test\r\n\r\n")
+        writer = Mock()
+        writer.drain = AsyncMock()
+        await socks.stats(reader, writer)
+        body = writer.write.call_args.args[0].split(b"\r\n\r\n", 1)[1]
+        data = json.loads(body)
+        self.assertEqual(set(data), {"active", "total", "failed", "octets"})
+        self.assertTrue(all(type(n) is int and n >= 0 for n in data.values()))
+
     async def test_connect(self):
+        before = socks.COUNTERS.copy()
         login = b"\x05\x01\x02\x01\x01u\x01p"
         ok = b"\x05\x02\x01\x00"
         dest = b"\x03\x0bexample.org\x01\xbb"
@@ -65,3 +78,6 @@ class Protocol(unittest.IsolatedAsyncioTestCase):
         self.parent.write.assert_called_once_with(
             b"CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n"
         )
+        self.assertEqual(socks.COUNTERS["total"], before["total"] + 1)
+        self.assertEqual(socks.COUNTERS["failed"], before["failed"] + 1)
+        self.assertEqual(socks.COUNTERS["active"], 0)
