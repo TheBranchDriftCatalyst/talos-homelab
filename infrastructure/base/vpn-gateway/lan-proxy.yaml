@@ -54,7 +54,17 @@ data:
       bind :8443 ssl crt /tls/tls.crt ssl-min-ver TLSv1.2 alpn http/1.1
       # Check every request, including requests on an existing connection.
       acl authenticated req.hdr(Proxy-Authorization) -m str "Basic ${LOGIN}"
-      http-request return status 407 content-type text/plain string Unauthorized hdr Proxy-Authenticate 'Basic realm="Catalyst VPN"' unless authenticated
+      use_backend shared if authenticated
+      use_backend invalid if { req.hdr(Proxy-Authorization) -m found }
+      default_backend challenge
+
+    backend invalid
+      http-request return status 407 content-type text/plain string Unauthorized hdr Proxy-Authenticate 'Basic realm="Catalyst VPN"'
+
+    backend challenge
+      http-request return status 407 content-type text/plain string Unauthorized hdr Proxy-Authenticate 'Basic realm="Catalyst VPN"'
+
+    backend shared
       http-request del-header Proxy-Authorization
       http-request del-header Proxy-Connection
       http-request del-header Forwarded
@@ -68,10 +78,13 @@ data:
       http-request deny if internal
       http-request deny if tunnel !https_target
       http-request deny if !tunnel !http_target
-      default_backend shared
-
-    backend shared
       server gateway "${GLUETUN_SERVICE_HOST}:8080"
+
+    listen counters
+      bind :9095
+      stats enable
+      stats uri /stats
+      stats hide-version
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -179,6 +192,12 @@ spec:
       app.kubernetes.io/name: lan-proxy
   policyTypes: [Ingress]
   ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: protonvpn-cert-manager
+      ports:
+        - {protocol: TCP, port: 9095}
     - from:
         - namespaceSelector:
             matchLabels:

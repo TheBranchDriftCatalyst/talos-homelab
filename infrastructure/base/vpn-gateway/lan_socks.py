@@ -3,6 +3,7 @@
 import asyncio
 import hmac
 import ipaddress
+import json
 import os
 from pathlib import Path
 import re
@@ -22,6 +23,28 @@ DENIED = {
     b"cluster",
 }
 ACTIVE = set()
+COUNTERS = dict(active=0, total=0, failed=0, octets=0)
+
+
+async def stats(reader, writer):
+    try:
+        if await asyncio.wait_for(reader.readline(), 3) == b"GET /stats HTTP/1.1\r\n":
+            await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 3)
+            body = json.dumps(COUNTERS).encode()
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n"
+                + body
+            )
+            await writer.drain()
+    except (
+        OSError,
+        ValueError,
+        asyncio.IncompleteReadError,
+        asyncio.LimitOverrunError,
+    ):
+        pass
+    finally:
+        writer.close()
 
 
 def valid_login(user, password):
@@ -46,6 +69,7 @@ async def authenticate(reader, writer):
     if await reader.readexactly(1) != b"\x01" or not valid_login(
         await field(reader), await field(reader)
     ):
+        COUNTERS["failed"] += 1
         writer.write(b"\x01\x01")
         return False
     writer.write(b"\x01\x00")
@@ -70,6 +94,7 @@ def reply(writer, status):
 
 async def relay(reader, writer):
     while data := await asyncio.wait_for(reader.read(32768), 3600):
+        COUNTERS["octets"] += len(data)
         writer.write(data)
         await writer.drain()
 
@@ -111,6 +136,8 @@ async def handle(reader, writer):
             asyncio.create_task(relay(reader, upstream)),
             asyncio.create_task(relay(remote, writer)),
         ]
+        COUNTERS["active"] += 1
+        COUNTERS["total"] += 1
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
         pass
@@ -119,6 +146,8 @@ async def handle(reader, writer):
         writer.close()
         if upstream:
             upstream.close()
+        if tasks:
+            COUNTERS["active"] -= 1
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -126,7 +155,8 @@ async def handle(reader, writer):
 
 async def main():
     server = await asyncio.start_server(handle, "0.0.0.0", 1080)
-    async with server:
+    counters = await asyncio.start_server(stats, "0.0.0.0", 9095, limit=4096)
+    async with server, counters:
         await server.serve_forever()
 
 

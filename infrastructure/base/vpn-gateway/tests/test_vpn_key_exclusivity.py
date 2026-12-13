@@ -361,6 +361,8 @@ def test_lan_proxy_is_an_authenticated_client_of_the_shared_gateway(workloads):
     assert not key_refs_in(docs["Deployment"])
     cfg = docs["ConfigMap"]["data"]["haproxy.cfg"]
     assert "bind :8443 ssl" in cfg
-    assert "status 407" in cfg and "unless authenticated" in cfg
-    assert cfg.index("unless authenticated") < cfg.index("del-header Proxy-Authorization")
+    assert cfg.count("status 407") == 2
+    assert "default_backend challenge" in cfg and "default_backend shared" not in cfg
+    assert cfg.count("use_backend shared") == 1
+    assert cfg.index("use_backend shared if authenticated") < cfg.index("del-header Proxy-Authorization")
     assert "${GLUETUN_SERVICE_HOST}:8080" in cfg
