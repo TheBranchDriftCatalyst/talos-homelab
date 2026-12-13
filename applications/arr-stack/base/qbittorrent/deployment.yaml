@@ -56,8 +56,36 @@ spec:
       # Clean up stale IPv6 routing rules before gluetun starts
       # This prevents "ip rule 101: from all to all table 51820: file exists" errors
       initContainers:
+        # Snapshot once. The operator matches this receipt to the pod's rotation pool.
+        - name: gluetun-catalog
+          image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              cp -f /catalog/servers.json.gz /gluetun/input.gz
+              gzip -dc /gluetun/input.gz > /gluetun/servers.json
+              test -s /gluetun/servers.json
+              sha256sum /gluetun/input.gz | cut -d ' ' -f1 > /dev/termination-log
+              test -s /dev/termination-log
+              rm -f /gluetun/input.gz
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 4Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: catalog-input
+              mountPath: /catalog
+              readOnly: true
+            - name: gluetun-servers
+              mountPath: /gluetun
         - name: cleanup-routes
-          image: busybox:1.36
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           securityContext:
             capabilities:
               add:
@@ -90,7 +118,7 @@ spec:
         # (now removed) unauth /api route — so the API was reachable unauth from the
         # internet. Only 127.0.0.1/8,::1/128 remains, for the in-pod port-sync sidecar.
         - name: seed-webui-auth
-          image: python:3.11-alpine
+          image: python:3.15.3-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732
           # Run as the qbittorrent user (PUID/PGID 1000, arr-common-env) so
           # the conf keeps abc ownership and NFS root-squash can never bite.
           securityContext:
@@ -218,7 +246,7 @@ spec:
       containers:
         # Gluetun VPN sidecar - routes all qBittorrent traffic through VPN
         - name: gluetun
-          image: qmcgaw/gluetun:v3.41.3  # pinned 2026-05-09 — :latest had breaking DNS validation change
+          image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
           securityContext:
             capabilities:
               add: [NET_ADMIN]
@@ -227,26 +255,6 @@ spec:
               value: "protonvpn"
             - name: VPN_TYPE
               value: "wireguard"
-            # Key choice drives the country. secret `protonvpn-credentials` is
-            # extracted wholesale from 1Password item `protonvpn-wireguard`
-            # (see externalsecret.yaml), which holds exactly four keys.
-            #
-            # PORT-FORWARD-CAPABLE SERVERS PER KEY, as of 2026-09-17
-            # (source: /gluetun/servers.json, .protonvpn.servers where
-            #  .vpn=="wireguard" and .port_forward==true — regenerate with:
-            #  kubectl exec -n media deploy/qbittorrent -c gluetun --
-            #    cat /gluetun/servers.json)
-            #
-            #   se-nl-1  Netherlands  7 of 28  NL#316,412,512,612,712,843,943
-            #   se-de-1  Germany      8 of 23  DE#23,187,221,435,468,521,731,768
-            #   se-be-1  Belgium      3 of  6  BE#30,61,71
-            #   se-in-1  India        2 of  6  IN#13,26
-            #
-            # Every country has PF servers, so switching keys is viable — but
-            # SERVER_NAMES below MUST be changed to match, or the filter
-            # (country AND names AND port_forward_only) matches nothing and the
-            # VPN never comes up. That mismatch is exactly what the vpn-rotator
-            # was doing to this pod; rotation is disabled above because of it.
             - name: WIREGUARD_PRIVATE_KEY
               valueFrom:
                 secretKeyRef:
@@ -276,77 +284,13 @@ spec:
             # snapping to a country the operator's model excludes.
             - name: SERVER_COUNTRIES
               value: "Switzerland,Romania,Netherlands,Spain,Poland,Czech Republic,Iceland"
-            # Makes the operator's DELEGATION real. internal/catalog documents
-            # port-forward capability as "delegated to gluetun's port_forward_only"
-            # because the capability is absent from Proton's Features bitmask -- but this
-            # env was never actually set on any workload, so the delegation was a comment
-            # and the SERVER_NAMES pin was doing the work.
+            # The operator maps Proton P2P capability to Gluetun’s port_forward
+            # flag and checks the pod’s startup catalog before each placement.
             - name: PORT_FORWARD_ONLY
               value: "on"
-            # THE FORWARDED PORT CHURNS AND NO PROTONVPN SERVER FIXES IT.
-            # Measured 2026-12-07/08, and the Germany experiment is why this
-            # comment exists rather than another server list.
-            #
-            # Symptom: qBittorrent flaps between firewalled and not. NL churned
-            # the forwarded port 1,062 times in 72h (~15/hour). The cause is NOT
-            # a reconnect -- there is NO wireguard reconnection between changes,
-            # the tunnel is stable -- and NOT the non-PF-server problem the
-            # paragraph below fixed in 2026-08-28. ProtonVPN answers NAT-PMP
-            # from a ROTATING GATEWAY POOL whose members share no lease state,
-            # so each renewal lands on a different gateway which, having no
-            # record of the previous lease, issues a brand-new port.
-            #
-            # WE TESTED GERMANY AND IT WAS WORSE, 3x:
-            #
-            #     Netherlands   15.0 changes/hour    4 distinct gateways
-            #     Germany       49.4 changes/hour   17 distinct gateways
-            #
-            # So this is ProtonVPN architecture, not one bad server, and no
-            # choice of country or server within ProtonVPN escapes it. The
-            # remaining ProtonVPN keys are worse bets still: Belgium has 3 PF
-            # servers and India 2, against NL's 7.
-            #
-            # NETHERLANDS IS KEPT AS THE LEAST-BAD OPTION. The real fix is a
-            # provider whose port forwarding is static (AirVPN: reserve a port
-            # in their panel and it is permanently yours) or session-stable
-            # (PIA). gluetun supports both natively -- airvpn 1,530 servers,
-            # PIA 447 with 301 PF-flagged. Tracked for the owner's decision.
-            #
-            # DO NOT "fix" this by trying another ProtonVPN country. That
-            # experiment has been run and is recorded above.
-            #
-            # ---- the ORIGINAL 2026-08-28 reason for pinning, still load-bearing ----
-            # Pin to the ONLY servers ProtonVPN flags port-forward-capable. Random
-            # selection across all of a country's servers kept landing on non-PF ones,
-            # where NAT-PMP fails ("adding port mapping: connection timeout") and gluetun
-            # churns the forwarded port every few minutes — which forced qBittorrent to
-            # re-announce to trackers constantly and stalled inbound connections.
-            # Restricting to the PF-capable pool removes THAT failure mode; gluetun still
-            # rotates among the 8 if one is unhealthy. Refresh this list if ProtonVPN's
-            # server set changes (source: /gluetun/servers.json, .protonvpn.servers where
-            # .port_forward==true, matching country). Verified current 2026-12-07.
-            #
-            # ---- THE PIN IS GONE, AND PORT_FORWARD_ONLY REPLACES IT (2026-12-09) ----
-            # Read the paragraph above: the 2026-08-28 reason for pinning was "the ONLY
-            # servers ProtonVPN flags port-forward-capable", sourced by hand from
-            # servers.json where .port_forward==true. That is precisely what
-            # PORT_FORWARD_ONLY does natively, except gluetun re-derives it on every
-            # update instead of it going stale in a comment.
-            #
-            # IT HAD BECOME A TIME BOMB. The pin only ever stayed consistent because the
-            # vpn-rotator cleared `names` whenever it changed the country. That rotator is
-            # deleted. Nothing clears names now -- so the first heal or 720h rotation that
-            # moves this consumer to CH/RO/ES/PL/CZ/IS produces "country AND names",
-            # which matches nothing, and the 37-restart loop the old comment warns about.
-            #
-            # IT ALSO BLINDED THE INBOUND PROBE. The exit address is only determinable
-            # when the filter pins exactly ONE name; with seven, gluetun's control API
-            # cannot say which it chose, so InboundReachable sat Unknown with
-            # ExitAddressUnknown -- the one probe that catches "firewalled while
-            # downloading fine" could not run on the only consumer that needs it.
-            #
-            # Verified before removing: all seven of this consumer's countries are in
-            # gluetun's vocabulary AND all seven have port-forward-capable servers.
+            # NAT-PMP leases can still change during reconnects. The port-sync
+            # helper follows the forwarded port. Static server pins would conflict
+            # with the operator's country and name selection on rotation.
             - name: HTTPPROXY
               value: "off"
             - name: SHADOWSOCKS
@@ -425,6 +369,8 @@ spec:
             timeoutSeconds: 10
             failureThreshold: 3
           volumeMounts:
+            - name: gluetun-servers
+              mountPath: /gluetun
             - name: gluetun-data
               mountPath: /tmp/gluetun
           resources:
@@ -506,7 +452,7 @@ spec:
         # Port sync + metrics sidecar
         # Syncs VPN forwarded port to qBittorrent and exports Prometheus metrics
         - name: port-sync
-          image: python:3.11-alpine
+          image: python:3.15.3-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732
           command: ["python3", "-c"]
           args:
             - |
@@ -716,6 +662,14 @@ spec:
               cpu: "10m"
 
       volumes:
+        - name: catalog-input
+          configMap:
+            name: protonvpn-gluetun
+            items:
+              - key: servers.json.gz
+                path: servers.json.gz
+        - name: gluetun-servers
+          emptyDir: {}
         # Live config now on local-path NVMe (was NFS — see pvc.yaml). Pinned to the node the
         # local-path volume provisions on.
         - name: config

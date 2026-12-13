@@ -41,8 +41,36 @@ spec:
       # Fixes "adding IPv4/IPv6 rule: file exists" error on pod restarts
       # See: https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/kubernetes.md
       initContainers:
+        # Snapshot once. The operator matches this receipt to the pod's rotation pool.
+        - name: gluetun-catalog
+          image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              cp -f /catalog/servers.json.gz /gluetun/input.gz
+              gzip -dc /gluetun/input.gz > /gluetun/servers.json
+              test -s /gluetun/servers.json
+              sha256sum /gluetun/input.gz | cut -d ' ' -f1 > /dev/termination-log
+              test -s /dev/termination-log
+              rm -f /gluetun/input.gz
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 4Mi
+            limits:
+              memory: 32Mi
+          volumeMounts:
+            - name: catalog-input
+              mountPath: /catalog
+              readOnly: true
+            - name: gluetun-servers
+              mountPath: /gluetun
         - name: cleanup-routes
-          image: busybox:1.36
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           securityContext:
             capabilities:
               add:
@@ -60,7 +88,10 @@ spec:
               echo "Cleanup complete"
       containers:
         - name: gluetun
-          image: qmcgaw/gluetun:v3.41.3  # pinned 2026-05-09 — :latest had breaking DNS validation change
+          volumeMounts:
+            - name: gluetun-servers
+              mountPath: /gluetun
+          image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
           securityContext:
             capabilities:
               add:
@@ -210,7 +241,7 @@ spec:
               memory: "16Mi"
               cpu: "10m"
         - name: gluetun-exporter
-          image: busybox:1.36
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           command: ["/bin/sh", "/scripts/exporter.sh"]
           ports:
             - name: metrics
@@ -229,6 +260,14 @@ spec:
               memory: "8Mi"
               cpu: "5m"
       volumes:
+        - name: catalog-input
+          configMap:
+            name: protonvpn-gluetun
+            items:
+              - key: servers.json.gz
+                path: servers.json.gz
+        - name: gluetun-servers
+          emptyDir: {}
         - name: exporter-script
           configMap:
             name: gluetun-exporter-script
