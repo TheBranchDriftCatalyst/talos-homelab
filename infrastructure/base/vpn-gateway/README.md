@@ -1,6 +1,6 @@
 # VPN Gateway
 
-Pod-based VPN gateway using gluetun with ProtonVPN WireGuard. Provides anonymous egress for **in-cluster** pods via multiple proxy protocols.
+Pod-based VPN gateway using gluetun with ProtonVPN WireGuard. Provides VPN egress for **in-cluster** pods via multiple proxy protocols.
 
 > **SECURITY (TALOS-a8vo P0-1):** the proxy is **no longer exposed to the LAN**. The `socks`/`httpproxy`
 > Traefik entrypoints and their `HostSNI(*)` IngressRouteTCPs were removed — they were an open,
@@ -11,13 +11,23 @@ Pod-based VPN gateway using gluetun with ProtonVPN WireGuard. Provides anonymous
 > pivot east-west. The `192.168.1.54:8080` / `:1080` external-access instructions below are
 > **obsolete**; to reach the proxy from a workstation, `kubectl port-forward` to the Service.
 
-## TODO
+## Shared application exit
 
-Change this dir structure a bit:
+Secure Chrome and SecureXNG use the same internal HTTP proxy. The gateway
+owns the VPNConsumer, key, tunnel and 24-hour rotation. Both apps share the
+exit IP and a rotation can interrupt both. qBittorrent has its own tunnel
+and port forwarding in media.
 
-vpn-gateway/
-├── README.md
-├── apps/
+Each client reads GLUETUN_SERVICE_HOST during initialization and connects
+to the gluetun ClusterIP on 8080. Restart both clients if that Service is
+recreated with a new IP. Chrome loads a mandatory policy and SearXNG uses
+outgoing.proxies. The proxy resolves target hostnames. The client egress
+policy permits only the gateway backend TCP port 8888. Keep that policy
+installed before adding any clients. Never expose the proxy through a LAN
+or public route.
+
+A future nested chain can run behind this Service once its proxy and
+isolation checks pass. The live backend currently uses one Proton hop.
 
 ## Architecture
 

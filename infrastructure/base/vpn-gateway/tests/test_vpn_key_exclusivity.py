@@ -278,7 +278,7 @@ def test_the_fleet_is_still_big_enough_to_be_worth_checking(consumers):
     """
     slots = {slot_of(c) for c in consumers}
     assert len(slots) == len(consumers), "a consumer is sharing a slot"
-    assert len(slots) >= 4, f"only {len(slots)} distinct slots built -- suite near-vacuous"
+    assert len(slots) >= 2, f"only {len(slots)} distinct slots built -- suite near-vacuous"
 
 
 @pytest.mark.live
@@ -286,17 +286,8 @@ def test_live_no_two_gluetun_pods_share_a_key():
     """
     The invariant itself, against the running cluster.
 
-    NO LONGER xfail AS OF 2026-12-08. It was expected-to-fail while four consumers
-    shared two keys. All four now hold a distinct, API-minted key on protonvpn-v3:
-
-        media/qbittorrent          protonvpn-v3:qbittorrent
-        vpn-gateway/gateway        protonvpn-v3:gateway
-        vpn-gateway/securexng      protonvpn-v3:securexng
-        vpn-gateway/secure-chrome  protonvpn-v3:secure-chrome
-
-    (That list previously named se-be-1 / se-in-1 / se-de-1 from the legacy
-    protonvpn-credentials pool. It was accurate when written and went stale when the
-    operator took over all four; corrected 2026-12-09 against the live pods.)
+    qBittorrent and the shared gateway have independent identities.
+    The browser and search pods only consume the gateway HTTP proxy.
 
     This is a REAL guard rather than a documented gap, and it is the assertion that
     would have caught the original bug at review time. If it goes red, a key is shared
@@ -330,3 +321,25 @@ def test_live_no_two_gluetun_pods_share_a_key():
 
     shared = {k: v for k, v in by_key.items() if len(v) > 1}
     assert not shared, f"WireGuard keys held by more than one live pod: {shared}"
+
+
+def test_shared_proxy_boundary(workloads, consumers):
+    by_name = {d["metadata"]["name"]: d for d in workloads if d.get("kind") == "Deployment"}
+    policy = next(d["spec"] for d in workloads if d.get("kind") == "NetworkPolicy"
+                  and d["metadata"]["name"] == "proxy-clients")
+    assert policy["policyTypes"] == ["Egress"]
+    assert policy["egress"] == [{
+        "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "gluetun"}}}],
+        "ports": [{"port": 8888, "protocol": "TCP"}],
+    }]
+    labels = policy["podSelector"]["matchLabels"]
+    assert labels == {"vpn-gateway.io/egress": "proxy"}
+    assert {"gateway", "qbittorrent"} <= {c["metadata"]["name"] for c in consumers}
+    for name, setting in [("secure-chrome", "ProxySettings"), ("securexng", "all://")]:
+        pod = by_name[name]["spec"]["template"]
+        assert labels.items() <= pod["metadata"]["labels"].items()
+        assert not key_refs_in(by_name[name])
+        assert all(c["metadata"]["name"] != name for c in consumers)
+        assert pod["spec"]["enableServiceLinks"]
+        script = next(i["args"][0] for i in pod["spec"]["initContainers"] if i["name"] == "proxy-config")
+        assert "GLUETUN_SERVICE_HOST:?" in script and ":8080" in script and setting in script

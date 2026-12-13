@@ -5,8 +5,7 @@
 # pointing at that address. See docs/02-architecture/vpn-consumer-patterns.md.
 #
 # Three invariants differ from a sidecar, and two of them shape this spec:
-#  - NO KILLSWITCH. A client whose proxy setting is wrong or ignored egresses over the
-#    ordinary cluster network with no error. Nothing here can fix that; it is the trade.
+#  - EGRESS POLICY. The two proxy clients can reach only the gluetun proxy port.
 #  - NO INBOUND. A forwarded port would arrive in THIS pod's namespace and cannot be
 #    routed to a client, so requiring one would shrink the pool to buy nothing.
 #  - BLAST RADIUS IS EVERY CLIENT. A rotation interrupts everything proxying through this
@@ -47,12 +46,6 @@ spec:
   tunnel:
     podSelector:
       matchLabels:
-      # app.kubernetes.io/name, NOT app. Verified against the live pods: the three
-      # vpn-gateway gluetun pods carry only app.kubernetes.io/name, and qbittorrent
-      # happens to carry both. Selecting on `app` matched nothing for three of four and
-      # the operator reported 'no running pod with an IP matches tunnel.podSelector'.
-      # (Note a CiliumNetworkPolicy endpointSelector is the opposite case -- there the
-      # dotted label matches nothing -- so the two must not be copied between each other.)
         app.kubernetes.io/name: gluetun
     controlPort: 8000
     # This Deployment was RollingUpdate until 2026-12-08, so every rollout surged a second
