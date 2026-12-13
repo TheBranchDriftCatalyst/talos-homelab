@@ -14,8 +14,17 @@ metadata:
 # no longer holds: KubeView is now (a) SSO-gated behind Authentik forward-auth and (b)
 # NetworkPolicy-locked so ONLY Traefik can reach it (both via its CatalystWebSecureIngress,
 # TALOS-l2sm.10). kubeview v2.2.0 additionally BLOCKS HTTP serving until its Secrets informer
-# cache-syncs, so denying secrets = permanent 502. Operator decision (2026-09-10): grant the
-# broad READ-ONLY access it needs, made safe by SSO + netpol + read-only verbs. Some services
+# cache-syncs: a reflector.go "Failed to watch ... secrets is forbidden" loop with the HTTP
+# server never binding :8000 (confirmed by an isolated scratch-namespace reproduction,
+# TALOS-jrxz, 2026-12-13 — a ClusterRole with zero secrets verbs reproduces this exactly).
+# Operator decision (2026-09-10, revisited 2026-12-13 for TALOS-jrxz): grant READ-ONLY
+# `list`+`watch` (NOT `get`) on secrets — list+watch is all the informer's reflector ever
+# calls (confirmed by the same reproduction: list+watch-only logs zero Forbidden errors and
+# /health serves normally), so `get` was pure unused surface and is dropped. NOTE for the next
+# auditor: `list` on a core/v1 Secret still returns full objects (incl. .data) — Kubernetes
+# has no metadata-only RBAC restriction for this type — so dropping only `get` is NOT a
+# meaningful reduction of "a stolen SA token can dump every secret in the cluster"; that residual
+# risk is unchanged and still compensated by SSO + NetworkPolicy, same as before. Some services
 # genuinely need cluster-wide read; the rule is that it is an explicit, documented, access-
 # controlled exception like this one — never the silent default.
 rules:
@@ -31,8 +40,13 @@ rules:
       - persistentvolumes
       - replicationcontrollers
       - events
-      - secrets  # cluster-wide READ ONLY — see the header note (SSO + netpol compensate)
     verbs: ['get', 'list', 'watch']
+  - apiGroups: ['']
+    resources: ['secrets']
+    # NO 'get': the informer reflector only ever calls list+watch (verified empirically,
+    # see header note). get is unused dead permission, removed per TALOS-jrxz. list+watch
+    # still returns full secret contents cluster-wide — see header note on residual risk.
+    verbs: ['list', 'watch']
   - apiGroups: ['apps']
     resources: ['deployments', 'replicasets', 'statefulsets', 'daemonsets']
     verbs: ['get', 'list', 'watch']
@@ -41,7 +55,7 @@ rules:
     verbs: ['get', 'list', 'watch']
   # kubeview 2.2.0 (from the :latest bump) also watches these for its topology graph;
   # denying them blocks informer cache-sync and the HTTP server never binds :8000 (502).
-  # Both are safe read-only topology data. Secrets stay EXCLUDED (SEV-1 TALOS-xgrl.1).
+  # Both are safe read-only topology data.
   - apiGroups: ['autoscaling']
     resources: ['horizontalpodautoscalers']
     verbs: ['get', 'list', 'watch']
