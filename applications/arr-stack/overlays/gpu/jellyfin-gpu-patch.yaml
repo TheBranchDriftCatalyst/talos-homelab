@@ -25,18 +25,22 @@ spec:
                       - 'true'
       containers:
         - name: jellyfin
-          # Request GPU resource from Intel device plugin
+          # Request GPU resource from Intel device plugin. This ALONE is what
+          # injects /dev/dri's device nodes into the container -- no hostPath
+          # needed (removed; TALOS-nj1r fix round 2, 2026-12-13). supplementalGroups
+          # above is what makes the injected nodes actually openable (they're
+          # group-owned 44/video on talos02-gpu).
           resources:
             limits:
               gpu.intel.com/i915: '1'
-          # securityContext for GPU access - privileged required for full /dev/dri access
+          # NOT privileged. supplementalGroups (video/render, above) + this device
+          # request is the whole unprivileged recipe. Verified empirically against the
+          # real jellyfin-ffmpeg binary + its own bundled iHD driver on talos02-gpu
+          # (TALOS-nj1r, 2026-12-13): unprivileged h264_vaapi hardware encode produced
+          # a byte-identical result to the same command run against the live
+          # privileged production pod. capabilities left at the default set (not
+          # dropped to ALL) -- see base/plex/deployment.yaml for why. Re-verified with
+          # zero hostPath volumes at all for fix round 2 (same h264_vaapi result).
           securityContext:
-            privileged: true
-          volumeMounts:
-            - name: dri
-              mountPath: /dev/dri
-      volumes:
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: Directory
+            privileged: false
+            allowPrivilegeEscalation: false
