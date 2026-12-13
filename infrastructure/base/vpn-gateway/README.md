@@ -1,15 +1,47 @@
-# VPN Gateway
+# VPN gateway
 
-Pod-based VPN gateway using gluetun with ProtonVPN WireGuard. Provides VPN egress for **in-cluster** pods via multiple proxy protocols.
+![Two live VPN egress paths](../../../docs/02-architecture/vpn-egress.png)
 
-> **SECURITY (TALOS-a8vo P0-1):** the proxy is **no longer exposed to the LAN**. The `socks`/`httpproxy`
-> Traefik entrypoints and their `HostSNI(*)` IngressRouteTCPs were removed — they were an open,
-> unauthenticated LAN→cluster pivot (a LAN client could reach in-cluster backends like
-> `authentik-postgres:5432`, argocd, authentik, bypassing forward-auth). The proxy is now
-> **in-cluster only** via the ClusterIP Service (`gluetun.vpn-gateway.svc:1080/:8080`), and the
-> killswitch (`FIREWALL_OUTBOUND_SUBNETS`) drops the pod/service CIDRs so a proxy client cannot
-> pivot east-west. The `192.168.1.54:8080` / `:1080` external-access instructions below are
-> **obsolete**; to reach the proxy from a workstation, `kubectl port-forward` to the Service.
+[Edit the PlantUML diagram](../../../docs/02-architecture/vpn-egress.puml)
+
+## Home LAN proxy
+
+Use **HTTPS proxy** mode with `https://vpn-gateway.talos00:443` on a device
+that trusts the homelab CA. Enter username `vpn` when prompted. A plain HTTP
+proxy setting, SOCKS client or browser address bar will not establish this
+TLS proxy connection. The TLS session to the proxy wraps HTTP CONNECT.
+For HTTPS sites the browser separately verifies the destination certificate.
+
+Copy the generated password on the admin Mac without printing it.
+
+```sh
+kubectl -n vpn-gateway get secret lan-proxy-login -o jsonpath='{.data.password}' | base64 -d | pbcopy
+```
+
+Use a password manager for client enrollment. Keep credentials out of Git,
+shell history and URLs. For a manual check, export the public CA certificate
+from the cluster and let curl prompt for the password.
+
+```sh
+mkdir -p ~/.config/catalyst-vpn
+kubectl -n vpn-gateway get secret lan-proxy-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > ~/.config/catalyst-vpn/homelab-ca.crt
+curl --proxy-cacert ~/.config/catalyst-vpn/homelab-ca.crt --proxy https://vpn-gateway.talos00:443 --proxy-user vpn https://api.ipify.org
+```
+
+Traefik matches the exact TLS server name and permits sources on
+`192.168.1.0/24`. HAProxy terminates TLS, challenges every request and strips
+the proxy credential before forwarding to Gluetun. Web destinations must use
+DNS names and either HTTP port 80 or CONNECT port 443. The hostname filter
+does not validate the final DNS answer. Keep the gateway firewall and
+client egress policy intact. There is no LAN access to the raw Gluetun
+HTTP, SOCKS or control listeners through this route.
+
+The shared login is generated once by External Secrets. To revoke it, delete
+the generated Secret and verify that the controller creates a replacement.
+Restart the LAN frontend to end existing sessions. The pod also detects
+projected certificate and password changes via its liveness check.
+A LAN device with a manually configured proxy may use direct connections for
+other protocols. The two cluster clients below have an additional egress policy.
 
 ## Shared application exit
 
@@ -53,224 +85,25 @@ flowchart TB
 ```
 
 - `SHADOWSOCKS` is `off`; only the HTTP proxy and the sidecar SOCKS5 proxy are live.
-- `SERVER_COUNTRIES: Netherlands` in `deployment.yaml` is only the starting exit. The
-  `rotation/` CronJob re-points gluetun every 35 minutes across eight ProtonVPN countries
-  (Belgium, Germany, India, Netherlands, Switzerland, Iceland, Sweden, Norway), so neither
-  the country nor the exit IP is fixed.
-- The proxies are reachable only through the ClusterIP Service — see the security note above.
-
-## Connection Methods
-
-### 1. HTTP Proxy (Port 8080)
-
-Standard HTTP/HTTPS proxy. Most compatible option.
-
-**From within cluster:**
-
-```bash
-export http_proxy=http://gluetun.vpn-gateway.svc.cluster.local:8080
-export https_proxy=http://gluetun.vpn-gateway.svc.cluster.local:8080
-curl ifconfig.me  # Returns VPN exit IP
-```
-
-**From external network (via Traefik):**
-
-```bash
-export http_proxy=http://192.168.1.54:8080
-export https_proxy=http://192.168.1.54:8080
-curl ifconfig.me
-```
-
-**Configure applications:**
-
-```yaml
-env:
-  - name: HTTP_PROXY
-    value: 'http://gluetun.vpn-gateway.svc.cluster.local:8080'
-  - name: HTTPS_PROXY
-    value: 'http://gluetun.vpn-gateway.svc.cluster.local:8080'
-```
-
-### 2. SOCKS5 Proxy (Port 1080)
-
-Native SOCKS5 protocol. Better for applications that support it.
-
-**From within cluster:**
-
-```bash
-curl --socks5 gluetun.vpn-gateway.svc.cluster.local:1080 ifconfig.me
-```
-
-**From external network (via Traefik):**
-
-```bash
-curl --socks5 192.168.1.54:1080 ifconfig.me
-```
-
-**Firefox/Browser configuration:**
-
-- Settings → Network Settings → Manual proxy configuration
-- SOCKS Host: `192.168.1.54`, Port: `1080`
-- SOCKS v5: checked
-- Proxy DNS when using SOCKS v5: checked
-
-### 3. Shadowsocks (Port 8388)
-
-Encrypted SOCKS proxy. Use when you need encryption between client and proxy.
-
-**Password:** Configured in gluetun deployment (default: auto-generated)
-
-**Get password:**
-
-```bash
-kubectl logs -n vpn-gateway deploy/gluetun -c gluetun | grep -i shadowsocks
-```
-
-**Client configuration:**
-
-- Server: `192.168.1.54`
-- Port: `8388`
-- Encryption: `chacha20-ietf-poly1305`
-- Password: (from logs above)
-
-### 4. Sidecar Pattern (Recommended for Pods)
-
-Deploy gluetun as a sidecar container. All pod traffic routes through VPN automatically.
-
-See `securexng.yaml` for a complete example.
-
-**Key configuration:**
-
-```yaml
-spec:
-  containers:
-    - name: gluetun
-      image: qmcgaw/gluetun:latest
-      securityContext:
-        capabilities:
-          add: [NET_ADMIN]
-      env:
-        - name: VPN_SERVICE_PROVIDER
-          value: 'protonvpn'
-        - name: VPN_TYPE
-          value: 'wireguard'
-        - name: WIREGUARD_PRIVATE_KEY
-          valueFrom:
-            secretKeyRef:
-              name: protonvpn-credentials
-              key: nl-free-176 # Or other server
-        - name: FIREWALL_INPUT_PORTS
-          value: '8080' # Ports your app needs
-
-    - name: your-app
-      image: your-app:latest
-      # No network config needed - uses gluetun's network
-```
-
-## VPN Servers
-
-Multiple ProtonVPN servers configured for different use cases:
-
-| Key           | Location    | Use Case                   |
-| ------------- | ----------- | -------------------------- |
-| `nl-free-176` | Netherlands | Default gateway (primary)  |
-| `se-de-1`     | Germany     | SecureXNG (different exit) |
-
-## Services
-
-| Service     | Internal URL               | External URL        | Protocol    |
-| ----------- | -------------------------- | ------------------- | ----------- |
-| HTTP Proxy  | `gluetun.vpn-gateway:8080` | `192.168.1.54:8080` | HTTP        |
-| SOCKS5      | `gluetun.vpn-gateway:1080` | `192.168.1.54:1080` | SOCKS5      |
-| Shadowsocks | `gluetun.vpn-gateway:8388` | `192.168.1.54:8388` | Shadowsocks |
-| Health      | `gluetun.vpn-gateway:9999` | -                   | HTTP        |
-| Control API | `gluetun.vpn-gateway:8000` | -                   | HTTP        |
-
-## SecureXNG
-
-VPN-protected SearXNG instance with mTLS client authentication.
-
-**Architecture:** Uses gluetun sidecar for transparent VPN routing. All SearXNG traffic exits through the VPN automatically.
-
-**Exit IP:** Germany (different from main gateway for geographic diversity)
-
-**Access:** `https://securexng.talos00` (requires client certificate)
-
-**Client certificates location:** `configs/securexng-mtls/`
-
-**Using with curl:**
-
-```bash
-curl --cert configs/securexng-mtls/client.crt \
-     --key configs/securexng-mtls/client.key \
-     https://securexng.talos00/
-```
-
-**Browser setup:**
-
-1. Create PKCS12 bundle: `openssl pkcs12 -export -in client.crt -inkey client.key -out client.p12`
-2. Import `client.p12` into browser certificate store
-3. Navigate to `https://securexng.talos00`
-4. Select the imported certificate when prompted
-
-**Known Limitation:** Search engine timeouts may occur due to VPN latency. SearXNG's default 3s timeout can be increased in the settings.yml configuration.
-
-## Control API
-
-Gluetun exposes a control API for runtime management.
-
-**Get VPN status:**
-
-```bash
-kubectl exec -n vpn-gateway deploy/gluetun -c gluetun -- wget -qO- http://localhost:8000/v1/vpn/status
-```
-
-**Get public IP:**
-
-```bash
-kubectl exec -n vpn-gateway deploy/gluetun -c gluetun -- wget -qO- http://localhost:8000/v1/publicip/ip
-```
-
-## Monitoring
-
-A Grafana dashboard is available at `grafana.talos00` → "VPN Gateway" showing:
-
-- VPN tunnel bandwidth (tun0 interface)
-- Pod network traffic
-- Container resource usage
-- Network errors
+- The operator selects a server from the configured gateway country pool.
+- The search and browser clients have no private WireGuard keys.
+- The internal HTTP and SOCKS listeners are cluster services. Trusted
+  in-cluster consumers bypass LAN authentication.
 
 ## Troubleshooting
 
-**Check VPN connection:**
+Check [Catalyst VPN](https://catalyst-vpn.talos00/) for the two managed
+tunnels. For an authentication failure check the LAN source subnet, certificate
+trust and Secret generation. A 407 challenge is expected without credentials.
+A 403 indicates a destination outside the web policy. The proxy itself has
+no independent VPN tunnel.
 
-```bash
-kubectl exec -n vpn-gateway deploy/gluetun -c gluetun -- wget -qO- https://ifconfig.me
+```sh
+kubectl -n vpn-gateway get deploy,networkpolicy,certificate,externalsecret
+kubectl get vpnconsumer -A
+kubectl -n vpn-gateway exec deploy/gluetun -c gluetun -- wget -qO- http://localhost:8000/v1/vpn/status
 ```
 
-**View gluetun logs:**
-
-```bash
-kubectl logs -n vpn-gateway deploy/gluetun -c gluetun
-```
-
-**Check proxy accessibility from test pod:**
-
-```bash
-kubectl run test --rm -it --restart=Never --image=curlimages/curl -- \
-  curl -x http://gluetun.vpn-gateway.svc.cluster.local:8080 ifconfig.me
-```
-
-**Verify Traefik entrypoints:**
-
-```bash
-kubectl get ingressroutetcp -n vpn-gateway
-```
-
-## Security Notes
-
-- HTTP Proxy and SOCKS5 are unencrypted between client and proxy (VPN encrypts beyond proxy)
-- Use Shadowsocks when client-to-proxy encryption is needed
-- SecureXNG uses mTLS - only clients with valid certificates can connect
-- Private keys in `configs/securexng-mtls/` are gitignored - keep safe!
-- VPN credentials stored in 1Password, synced via ExternalSecrets
+Keep `proxy-clients.yaml` in place during migrations. If the proxy is
+unavailable, restore the gateway and verify its exit before serving traffic.
+Do not loosen the egress policy to work around a proxy outage.

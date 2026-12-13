@@ -343,3 +343,24 @@ def test_shared_proxy_boundary(workloads, consumers):
         assert pod["spec"]["enableServiceLinks"]
         script = next(i["args"][0] for i in pod["spec"]["initContainers"] if i["name"] == "proxy-config")
         assert "GLUETUN_SERVICE_HOST:?" in script and ":8080" in script and setting in script
+
+
+def test_lan_proxy_is_an_authenticated_client_of_the_shared_gateway(workloads):
+    docs = {d["kind"]: d for d in workloads if d.get("metadata", {}).get("name") == "lan-proxy"}
+    ingress = docs["IngressRouteTCP"]["spec"]
+    assert ingress["entryPoints"] == ["websecure"]
+    assert ingress["tls"]["passthrough"] is True
+    assert ingress["routes"] == [{
+        "match": "HostSNI(`vpn-gateway.talos00`)",
+        "middlewares": [{"name": "lan-proxy"}],
+        "services": [{"name": "lan-proxy", "port": 8443}],
+    }]
+    assert docs["MiddlewareTCP"]["spec"]["ipAllowList"]["sourceRange"] == ["192.168.1.0/24"]
+    template = docs["Deployment"]["spec"]["template"]
+    assert template["metadata"]["labels"]["vpn-gateway.io/egress"] == "proxy"
+    assert not key_refs_in(docs["Deployment"])
+    cfg = docs["ConfigMap"]["data"]["haproxy.cfg"]
+    assert "bind :8443 ssl" in cfg
+    assert "status 407" in cfg and "unless authenticated" in cfg
+    assert cfg.index("unless authenticated") < cfg.index("del-header Proxy-Authorization")
+    assert "${GLUETUN_SERVICE_HOST}:8080" in cfg

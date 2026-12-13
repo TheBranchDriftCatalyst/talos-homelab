@@ -14,9 +14,8 @@ bluf: >-
   instance holds its own WireGuard key, because ProtonVPN kills duplicate sessions on a
   shared key.
 pinned: >-
-  The pattern split does NOT follow the namespace split. Three of four gluetun instances are
-  Confined Egress, and two of those live in the vpn-gateway namespace alongside the one
-  Shared Exit pod. The naming has implied otherwise and cost debugging time.
+  qBittorrent uses one private tunnel. Secure Chrome, SecureXNG and
+  authenticated home LAN web clients use a second, shared tunnel.
 ---
 
 # VPN consumer patterns
@@ -30,8 +29,7 @@ pinned: >-
 - Pick **Confined Egress** when a leak is unacceptable or the app needs inbound
   (NAT-PMP). Pick **Shared Exit** when several clients just need a different exit IP and
   can opt in to a proxy.
-- The `vpn-gateway` namespace contains **both** patterns. The namespace is not the
-  pattern.
+- [Live topology and LAN setup](../../infrastructure/base/vpn-gateway/README.md)
 
 ---
 
@@ -104,8 +102,7 @@ the namespace, so the app can receive connections. This is the only pattern that
 **Costs:** one gluetun container per workload, therefore one key per workload. A gluetun
 restart interrupts that workload only.
 
-**Current users:** `media/qbittorrent` (needs inbound), `vpn-gateway/secure-chrome`,
-`vpn-gateway/securexng`.
+The dedicated tunnel serves `media/qbittorrent` for inbound port forwarding.
 
 ### Required settings
 
@@ -126,23 +123,12 @@ restart interrupts that workload only.
 gluetun runs in **its own pod** and exposes a proxy. Clients elsewhere in the cluster opt
 in by pointing at that address.
 
-```
-┌─ Pod: vpn-gateway/gluetun ──────────┐
-│  ┌─────────┐   ┌───────────────┐    │       ┌───────────────┐
-│  │ gluetun │◄──┤ socks5-proxy  │◄───┼───────┤ any client    │
-│  │         │   │   :1080       │    │ opt-in│ that chooses  │
-│  └────┬────┘   └───────────────┘    │       │ to use it     │
-│       │        http-proxy :8080     │       └───────────────┘
-└───────┼─────────────────────────────┘
-        ▼ WireGuard                      a client that forgets to set
-    ProtonVPN exit                       the proxy egresses NORMALLY,
-                                         over the cluster network.
-```
+![Live VPN egress paths](vpn-egress.png)
 
-**No killswitch.** A client that is misconfigured, or whose proxy setting some library
-ignores, egresses over the ordinary cluster network with no error. The guarantee is "the
-client is configured correctly", which is strictly weaker than Pattern A's "there is no
-other route".
+Secure Chrome and SecureXNG use the gateway HTTP proxy. Their egress policy
+allows only the gateway backend on TCP 8888. Other clients need their own
+policy if direct access must be blocked. Home LAN clients use the separate
+authenticated HTTPS listener at `vpn-gateway.talos00:443`.
 
 **No inbound.** Forwarded-port traffic arrives inside the gateway pod's namespace;
 routing it onward to a different pod would need DNAT machinery that does not exist here.
@@ -158,7 +144,7 @@ routing it onward to a different pod would need DNAT machinery that does not exi
 
 | | Confined Egress | Shared Exit |
 |---|---|---|
-| Leak guarantee | kernel-enforced, cannot be misconfigured | client must opt in correctly |
+| Leak guarantee | kernel-enforced, cannot be misconfigured | per-client egress policy required |
 | Inbound / NAT-PMP | yes | no |
 | Keys needed | one per workload | one per gateway |
 | Blast radius of a restart | that workload | every client |
@@ -203,14 +189,12 @@ The operator manages **both** patterns; it replaces neither.
 
 | workload | pattern | key | selection |
 |---|---|---|---|
-| `media/qbittorrent` | Confined Egress | `protonvpn-v3/qbittorrent` | adopted |
-| `vpn-gateway/securexng` | Confined Egress | `protonvpn-v3/securexng` | adopted |
-| `vpn-gateway/secure-chrome` | Confined Egress | `protonvpn-v3/secure-chrome` | operator-placed |
+| `media/qbittorrent` | Confined Egress | `protonvpn-v3/qbittorrent` | operator-placed |
 | `vpn-gateway/gluetun` | Shared Exit | `protonvpn-v3/gateway` | operator-placed |
+| SecureXNG, Secure Chrome and LAN proxy | Proxy clients | none | gateway |
 
-All four hold distinct keys, all four are off the legacy `protonvpn-credentials` pool, and
-nothing references that pool any more. Its ExternalSecrets still sync hourly and its
-retirement is TALOS-2owu.7.
+Each VPN pod holds its own key. The retired consumer Secrets use retention
+on deletion. Old entries are outside the live selection pool.
 
 **"Adopted" is a third state, and it is not a failure.** The operator manages the key but
 did *not* place the tunnel, so it does not know which server gluetun chose and
@@ -251,11 +235,9 @@ that never ran, with better typography.
 
 Cells have four states, and the distinction that earns its keep is **UNKNOWN** (we did
 not measure this — hatched, always carries a reason) versus **N/A** (does not apply —
-blank, no colour). Three of the four consumers are egress-only and hold no forwarded port
-by design; amber there would tell three working consumers they need attention.
+blank, no colour). The shared gateway needs no forwarded port.
 
-The page never writes. These CRs are Flux-managed, so a spec write is drift Flux reverts,
-and a UI-set `rotation.trigger` would re-fire on every reconcile.
+Authenticated administrators can change schedule status. Flux owns the spec.
 
 ## Traps
 
