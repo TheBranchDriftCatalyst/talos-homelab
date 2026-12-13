@@ -101,3 +101,16 @@ spec:
             description: >-
               Check the pod startup catalog receipt, eligible countries and provider freshness.
               Replace the pod if the current publication restores coverage.
+
+        - alert: ProtonVPNRotationPoolDrift
+          expr: |
+            (protonvpn_panel_catalog_overlap_ratio < 0.9)
+              and (protonvpn_panel_catalog_overlap_ratio > 0)
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "Gluetun catalog coverage below 90% for {{ $labels.consumer }}"
+            description: >-
+              The startup file covers {{ $value | humanizePercentage }} of eligible Proton names.
+              Compare startup and publication ages in Catalog health. Replace the pod
+              when a newer publication includes the missing exits.
