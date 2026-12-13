@@ -50,9 +50,29 @@ spec:
           image: lscr.io/linuxserver/plex:latest
           imagePullPolicy: Always
 
-          # Privileged for GPU device access
+          # NOT privileged: GPU device access comes from the gpu.intel.com/i915
+          # device-plugin request (overlays/gpu/plex-gpu-patch.yaml) plus the pod-level
+          # supplementalGroups: [44, 104] that same overlay adds (video/render groups
+          # that own /dev/dri/renderD128 on talos02-gpu: `crw-rw---- root video`).
+          # fsGroup above does NOT cover this -- fsGroup ownership changes are skipped
+          # for hostPath volumes -- supplementalGroups is what actually grants it.
+          #
+          # Verified empirically against the REAL running image (TALOS-nj1r,
+          # 2026-12-13): ran linuxserver/plex's own bundled "Plex Transcoder" binary
+          # with its real downloaded iHD VAAPI driver, unprivileged, with this exact
+          # securityContext (privileged: false, default capabilities, PUID/PGID=1000,
+          # supplementalGroups [44,104]) -- h264_vaapi hardware-encoded test frames
+          # through /dev/dri/renderD128 on talos02-gpu, byte-identical result to the
+          # same command run against the live privileged production pod. No extra
+          # capability (SYS_ADMIN etc.) was needed. capabilities: drop ALL was NOT
+          # tested -- linuxserver's s6-overlay init does its own chown/chgrp dance on
+          # /config via PUID/PGID (needs CAP_CHOWN/CAP_FOWNER as root during startup,
+          # confirmed in the startup log: "adding /dev/dri/card0 to group video"), so
+          # dropping all capabilities is left for a follow-up ticket to verify properly
+          # rather than risking this one on an unverified capability set.
           securityContext:
-            privileged: true
+            privileged: false
+            allowPrivilegeEscalation: false
 
           env:
             - name: PUID

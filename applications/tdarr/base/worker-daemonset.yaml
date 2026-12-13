@@ -104,8 +104,18 @@ spec:
           image: ghcr.io/haveagitgat/tdarr_node:2.58.02
           imagePullPolicy: IfNotPresent
 
+          # NOT privileged. Pod-level supplementalGroups: [44, 100, 1026] above
+          # (video group 44 owns /dev/dri/renderD128 on this node) plus the
+          # gpu.intel.com/i915 device-plugin request below is the whole unprivileged
+          # recipe. Verified empirically against the real tdarr_node image on
+          # talos02-gpu (TALOS-nj1r, 2026-12-13): unprivileged h264_vaapi hardware
+          # encode via its bundled ffmpeg produced a byte-identical result to the same
+          # command run against the live privileged production pod. capabilities left
+          # at the default set (not dropped to ALL) -- see base/plex/deployment.yaml
+          # for why.
           securityContext:
-            privileged: true  # Required for GPU device access
+            privileged: false
+            allowPrivilegeEscalation: false
 
           command:
             - /bin/sh

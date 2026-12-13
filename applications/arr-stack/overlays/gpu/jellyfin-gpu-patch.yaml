@@ -29,9 +29,16 @@ spec:
           resources:
             limits:
               gpu.intel.com/i915: '1'
-          # securityContext for GPU access - privileged required for full /dev/dri access
+          # NOT privileged. supplementalGroups (video/render, above) + this device
+          # request is the whole unprivileged recipe. Verified empirically against the
+          # real jellyfin-ffmpeg binary + its own bundled iHD driver on talos02-gpu
+          # (TALOS-nj1r, 2026-12-13): unprivileged h264_vaapi hardware encode produced
+          # a byte-identical result to the same command run against the live
+          # privileged production pod. capabilities left at the default set (not
+          # dropped to ALL) -- see base/plex/deployment.yaml for why.
           securityContext:
-            privileged: true
+            privileged: false
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: dri
               mountPath: /dev/dri

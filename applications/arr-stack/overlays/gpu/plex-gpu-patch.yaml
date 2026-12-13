@@ -29,9 +29,14 @@ spec:
           resources:
             limits:
               gpu.intel.com/i915: '1'
-          # securityContext for GPU access - privileged required for full /dev/dri access
+          # NOT privileged. supplementalGroups (video/render, above) + this device
+          # request is the whole unprivileged recipe -- verified empirically against
+          # the real Plex binary on talos02-gpu (TALOS-nj1r, 2026-12-13): see
+          # base/plex/deployment.yaml for the full verification note, including why
+          # capabilities are left at the default set rather than dropped to ALL.
           securityContext:
-            privileged: true
+            privileged: false
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: dri
               mountPath: /dev/dri
