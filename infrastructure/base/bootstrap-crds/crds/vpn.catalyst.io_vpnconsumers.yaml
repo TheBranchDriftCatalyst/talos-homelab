@@ -508,6 +508,14 @@ spec:
                       displays a raw Go slice is useless in `kubectl get` -- so the rendering happens
                       here, once, where it can be tested.
                     type: string
+                  exitCity:
+                    description: ExitCity is the catalog city when supplied by the
+                      provider.
+                    type: string
+                  exitCountry:
+                    description: ExitCountry is the selected server’s catalog country
+                      code, independent of the allow-list.
+                    type: string
                   exitIP:
                     description: |-
                       ExitIP is the chosen logical's exit address -- the probe target. Public
@@ -750,6 +758,42 @@ spec:
                       talks to. Recorded because "the probe failed" is unactionable without it.
                     type: string
                 type: object
+              rotationHistory:
+                description: RotationHistory holds the most recent selection attempts,
+                  oldest first.
+                items:
+                  description: |-
+                    RotationAttempt records a server selection attempt, including initial placement
+                    and healing. Validated means tunnel validation passed after applying the selection.
+                  properties:
+                    at:
+                      description: At is the start time of the selection attempt.
+                      format: date-time
+                      type: string
+                    country:
+                      description: Country is the target country from the catalog.
+                      type: string
+                    reason:
+                      description: Reason records the decision that triggered this
+                        attempt.
+                      type: string
+                    server:
+                      description: Server names the targeted logical server, even
+                        if the attempt failed.
+                      type: string
+                    validated:
+                      description: Validated reports whether applying the selection
+                        and validating the tunnel both succeeded.
+                      type: boolean
+                  required:
+                  - at
+                  - reason
+                  - server
+                  - validated
+                  type: object
+                maxItems: 64
+                type: array
+                x-kubernetes-list-type: atomic
               staleKeyClaims:
                 description: |-
                   StaleKeyClaims names claims this consumer still HOLDS for slots it has moved away
