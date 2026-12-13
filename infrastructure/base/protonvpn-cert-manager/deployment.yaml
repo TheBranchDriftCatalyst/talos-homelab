@@ -62,13 +62,20 @@ spec:
           type: RuntimeDefault
       containers:
         - name: operator
-          # Main 6a5bdf2 adds the exit map and rotation history. The VPNConsumer
-          # status fields ship through the bootstrap-crds Flux dependency.
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-6a5bdf2@sha256:3aabfa10a974317d688bb7c8f455fcac70ca6080594354c3ad4b7a029f557d1e
+          # Runtime schedules persist in VPNConsumer status. Flux owns the interval.
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-fdc07dd@sha256:63f7902590006d0152ce0dcea714f8c9e078b28fbe4cc17bb7154ea7799aabfb
           # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
           # is the config-file loop, which stays as the rollback path.
           args: [operator]
           env:
+            - name: PANEL_MIMIR_URL
+              value: http://mimir-gateway.monitoring.svc/prometheus
+            - name: PANEL_MIMIR_CLUSTER
+              value: talos-homelab
+            - name: PANEL_ORIGIN
+              value: https://catalyst-vpn.talos00
+            - name: PANEL_AUTH_URL
+              value: http://talos00-outpost.authentik.svc.cluster.local:9000/outpost.goauthentik.io/auth/traefik
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:
