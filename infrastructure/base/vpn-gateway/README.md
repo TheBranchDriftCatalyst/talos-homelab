@@ -12,11 +12,20 @@ proxy setting, SOCKS client or browser address bar will not establish this
 TLS proxy connection. The TLS session to the proxy wraps HTTP CONNECT.
 For HTTPS sites the browser separately verifies the destination certificate.
 
-Copy the generated password on the admin Mac without printing it.
+Use the **catalyst-eso** vault in 1Password. Both logins use username
+`vpn` and have independent passwords.
 
-```sh
-kubectl -n vpn-gateway get secret lan-proxy-login -o jsonpath='{.data.password}' | base64 -d | pbcopy
-```
+| Proxy | 1Password Login | Endpoint |
+| --- | --- | --- |
+| HTTPS | `vpn-gateway-https` | `https://vpn-gateway.talos00:443` |
+| SOCKS5 | `vpn-gateway-socks5` | `socks5h://vpn-gateway.talos00:1080` |
+
+For SOCKS5 enable proxy DNS in your client. Standard SOCKS5 transmits its
+login in cleartext. Use it only on the trusted home LAN and never reuse the
+HTTPS password. The adapter binds via hostPort on talos00 (192.168.1.54).
+NetworkPolicy and the adapter restrict clients to 192.168.1.0/24.
+Only TCP CONNECT to ports 80 and 443 is supported. The adapter passes
+the destination to Gluetun over HTTP CONNECT. UDP and BIND are disabled.
 
 Use a password manager for client enrollment. Keep credentials out of Git,
 shell history and URLs. For a manual check, export the public CA certificate
@@ -26,6 +35,7 @@ from the cluster and let curl prompt for the password.
 mkdir -p ~/.config/catalyst-vpn
 kubectl -n vpn-gateway get secret lan-proxy-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > ~/.config/catalyst-vpn/homelab-ca.crt
 curl --proxy-cacert ~/.config/catalyst-vpn/homelab-ca.crt --proxy https://vpn-gateway.talos00:443 --proxy-user vpn https://api.ipify.org
+curl --proxy socks5h://vpn-gateway.talos00:1080 --proxy-user vpn https://api.ipify.org
 ```
 
 Traefik matches the exact TLS server name and permits sources on
@@ -36,10 +46,12 @@ does not validate the final DNS answer. Keep the gateway firewall and
 client egress policy intact. There is no LAN access to the raw Gluetun
 HTTP, SOCKS or control listeners through this route.
 
-The shared login is generated once by External Secrets. To revoke it, delete
-the generated Secret and verify that the controller creates a replacement.
-Restart the LAN frontend to end existing sessions. The pod also detects
-projected certificate and password changes via its liveness check.
+To rotate a password, edit the corresponding Login in 1Password. External
+Secrets polls every five minutes. Allow time for Kubernetes to refresh the
+mounted files. SOCKS5 reads the files on each new handshake. HAProxy detects
+changes via its liveness probe and restarts. To revoke established sessions
+immediately after sync, restart the corresponding deployment.
+
 A LAN device with a manually configured proxy may use direct connections for
 other protocols. The two cluster clients below have an additional egress policy.
 

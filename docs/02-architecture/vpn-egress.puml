@@ -33,6 +33,7 @@ skinparam cloud {
 component "Home LAN clients\n192.168.1.0/24" as lan
 component "Traefik\nHTTPS proxy on TCP 443" as edge
 package "vpn-gateway" {
+ component "SOCKS5 · TCP 1080\nLAN only · separate login" as socks
  component "HAProxy\nTLS + proxy login" as auth
  component "Secure Chrome\nManaged browser policy" as chrome
  component "SecureXNG\nSearch engine proxy" as search
@@ -45,6 +46,8 @@ package "media  /  qBittorrent pod" {
 }
 cloud "Internet" as net
 lan --> edge : vpn-gateway.talos00
+lan --> socks : vpn-gateway.talos00
+socks -[#50CDB4]-> svc : CONNECT 80 / 443
 edge --> auth : LAN allowlist · TLS passthrough
 auth -[#50CDB4]-> svc : Auth stripped
 chrome -[#50CDB4]-> svc : HTTP / CONNECT
