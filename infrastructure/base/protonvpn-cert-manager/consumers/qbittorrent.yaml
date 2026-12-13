@@ -38,54 +38,9 @@ spec:
     netShieldLevel: 0
 
   server:
-    # Counts are port-forward-capable servers, read from gluetun's servers.json on the
-    # live pod (1600 servers; 125 countries have at least one). Germany and Belgium were
-    # dropped deliberately: Germany has an established Abmahnung industry around torrent
-    # monitoring, a poor fit for the one BitTorrent consumer, and Belgium was 14-Eyes with
-    # only 6 PF servers — exposure without heal room. Netherlands is kept knowingly
-    # despite 9-Eyes because it is the only exit with a measured baseline.
-    # ISO CODES, NOT NAMES, AND THIS IS NOT A STYLE CHOICE. Proton's logicals API
-    # reports ExitCountry as a code ("NL"); the catalogue matcher compares
-    # case-insensitively and DELIBERATELY refuses to own a name->code table, because a
-    # static one goes stale and failing it is catastrophically quiet. Writing
-    # "Netherlands" here empties the pool and reads as "Proton has no Dutch servers".
-    # Failure signature: poolSize 0 with a large poolTotal.
-    #
-    # NOTE the asymmetry with gluetun, which uses full NAMES in SERVER_COUNTRIES and in
-    # its servers.json. Same concept, two vocabularies, one per side of the operator.
-    countries:
-      - CH  # Switzerland     · 18 PF — Proton's own jurisdiction, outside 14-Eyes
-      - RO  # Romania         · 14 PF — struck down EU data retention, outside 14-Eyes
-      - NL  # Netherlands     · 14 PF — the measured 2.3/h baseline
-      - ES  # Spain           · 12 PF
-      - PL  # Poland          · 12 PF — outside 14-Eyes
-      - CZ  # Czech Republic  ·  6 PF — outside 14-Eyes
-      - IS  # Iceland         ·  4 PF — strong privacy statute
-    # ~80 PF-capable servers, so a failed-server cooldown cannot strand the heal.
-    # ORDER HAS NO EFFECT — confirmed: this is an unordered allow-set, not a ranking.
-    # Sorted by PF count below purely for human reading.
-    #
-    # P2P is a SERVER capability, not a certificate feature — it cannot be minted, only
-    # selected. gluetun's servers.json has no p2p field at all, so this constraint is
-    # expressible only because the operator reads Proton's logicals bitmask.
-    #
-    # ON, AND IT FILTERS FOR REAL AS OF 2026-12-08. The P2P bit is 1<<2, read from
-    # ProtonVPN's OWN python-proton-vpn-api-core ServerFeatureEnum and independently
-    # corroborated by gluetun's decoder citing the same enum. Two agreeing sources is what
-    # moved this from "ship it inert" to "ship it enforcing" — a filter asserted on one
-    # source would confidently exclude good servers and admit bad ones.
-    #
-    # It can never be delegated to gluetun: there is no p2p field anywhere in gluetun's
-    # servers.json, so the operator reading Proton's catalogue is the ONLY place this
-    # constraint can be expressed at all.
-    #
-    # An empty intersection is RotationBlocked naming requireP2P — the pool narrows, the
-    # mechanism is never disabled.
+    # Match the direct WireGuard catalog and Gluetun's boot countries.
+    countries: [CH, IS, RO]  # Switzerland, Iceland, Romania
     requireP2P: true
-    # Random, NOT LowestLoad. LowestLoad needs the /vpn/v1/logicals catalogue, which is
-    # not wired yet, so setting it would BLOCK rotation entirely — including the heal.
-    # A strategy that silently disables the thing it is meant to inform is worse than a
-    # dumber one that works. Revisit once the catalogue lands.
     strategy: Random
 
   rotation:
