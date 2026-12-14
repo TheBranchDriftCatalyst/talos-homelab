@@ -48,6 +48,11 @@ spec:
         prometheus.io/port: "9091"
         prometheus.io/path: "/metrics"
     spec:
+      # Resolve public hostnames directly before expanding cluster search suffixes.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
       # Clean up stale routing rules before gluetun starts
       # Fixes "adding IPv4/IPv6 rule: file exists" error on pod restarts
       # See: https://github.com/qdm12/gluetun-wiki/blob/main/setup/advanced/kubernetes.md
@@ -58,6 +63,10 @@ spec:
           command: ["/bin/sh", "-ec"]
           args:
             - |
+              # The pod's resolv.conf survives a container restart. Keep its
+              # original cluster resolver before Gluetun installs its own.
+              cp -f /etc/resolv.conf /gluetun/pod-resolv.conf
+              test -s /gluetun/pod-resolv.conf
               cp -f /catalog/servers.json.gz /gluetun/input.gz
               gzip -dc /gluetun/input.gz > /gluetun/servers.json
               test -s /gluetun/servers.json
@@ -113,6 +122,14 @@ spec:
               echo "Cleanup complete"
       containers:
         - name: gluetun
+          # Gluetun discovers local upstreams at startup. A previous run can
+          # leave 127.0.0.1 in resolv.conf and create a DNS forwarding loop.
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              test -s /gluetun/pod-resolv.conf
+              cat /gluetun/pod-resolv.conf > /etc/resolv.conf
+              exec /gluetun-entrypoint
           volumeMounts:
             - name: gluetun-servers
               mountPath: /gluetun

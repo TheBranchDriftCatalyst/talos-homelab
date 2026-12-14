@@ -76,3 +76,42 @@ def test_startup_requires_current_pod_and_exact_server(
     assert result("") != 0
     (tmp_path / "pod").write_text("new")
     assert result("new") == 0
+
+
+def test_gateway_restores_cluster_dns_on_gluetun_restart(tmp_path):
+    pod = resource("infrastructure/base/vpn-gateway", "Deployment", "gluetun")["spec"][
+        "template"
+    ]["spec"]
+    init = next(c for c in pod["initContainers"] if c["name"] == "gluetun-catalog")
+    vpn = next(c for c in pod["containers"] if c["name"] == "gluetun")
+    assert {"name": "ndots", "value": "1"} in pod["dnsConfig"]["options"]
+    for c in (init, vpn):
+        assert c["command"] == ["/bin/sh", "-ec"]
+        assert any(
+            m["mountPath"] == "/gluetun" and m["name"] == "gluetun-servers"
+            for m in c["volumeMounts"]
+        )
+    # Exercise the rendered shell against a fake pod filesystem. Kubernetes
+    # reuses resolv.conf and emptyDir on a container-only restart.
+    assert vpn["args"][0].strip().endswith("exec /gluetun-entrypoint")
+    snapshot = init["args"][0].split("cp -f /catalog/")[0]
+    start = vpn["args"][0].replace("exec /gluetun-entrypoint", "cat /etc/resolv.conf")
+    resolv = tmp_path / "resolv.conf"
+    cluster = "nameserver 10.0.0.10\nsearch svc.cluster.local\noptions ndots:1\n"
+
+    def run(script):
+        script = script.replace("/etc/resolv.conf", "./resolv.conf").replace(
+            "/gluetun/pod-resolv.conf", "./pod-resolv.conf"
+        )
+        assert "/etc/" not in script and "/gluetun/" not in script
+        return subprocess.run(
+            ["sh", "-ec", script], cwd=tmp_path, capture_output=True, text=True
+        )
+
+    resolv.write_text(cluster)
+    assert run(start).returncode != 0
+    assert run(snapshot).returncode == 0
+    for _ in range(2):
+        result = run(start)
+        assert result.returncode == 0 and result.stdout == cluster
+        resolv.write_text("nameserver 127.0.0.1\n")
