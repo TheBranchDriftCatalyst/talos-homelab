@@ -47,7 +47,31 @@ spec:
         # request conns reused up to 60s then closed so idle backends don't pin the pool
         # (2026-09-12 exhaustion incident); paired with max_connections=200 (appdb.yaml).
         # Not 0 (avoid reconnect churn on login bursts); not persistent (that filled the pool).
+        #
+        # CONN_MAX_AGE IS NOT SUFFICIENT ON ITS OWN, learned 2026-12-14. Django only
+        # evaluates it at the END of a request, so a gunicorn worker sitting idle never
+        # runs the close path and its connection persists indefinitely. Measured: 91 idle
+        # connections with the oldest backend over a DAY old, with this set to 60. The
+        # ceiling is therefore set by the WORKER COUNT, not by this value -- see web.workers.
         conn_max_age: 60
+      web:
+        # EXPLICIT, because the default is auto-sized from CPU COUNT and this container has
+        # no CPU limit -- so each pod sizes its pool from the NODE it happens to land on.
+        # Proven by correlation 2026-12-14: the replica on talos06 (16 cpu) held 53
+        # connections, the one on talos01 (12 cpu) held 40. 53/40 = 1.325 against
+        # 16/12 = 1.333. Two replicas on 16-cpu nodes would be ~106 connections before
+        # anything else connects, against max_connections 200 shared with the worker,
+        # the outposts and CNPG's own backends -- which is how the pool was exhausted at
+        # 22:46-22:49 on FLAT traffic (17-32 req/min, so not a load spike).
+        #
+        # ARITHMETIC: workers x threads = connections per pod. 4 x 4 = 16 per replica,
+        # 32 for the pair, plus ~5 LISTEN connections the worker holds by design. That is
+        # a bounded ~37 against 200 instead of a number that changes when a pod reschedules.
+        #
+        # 4 workers x 4 threads is 16 concurrent requests per replica, 32 across the pair,
+        # against measured traffic of 17-32 requests per MINUTE. Headroom is not the
+        # constraint here; determinism is.
+        workers: 4
       redis:
         # Points at the Dragonfly cache `authentik-cache` (dragonfly.yaml,
         # TALOS-5aop). This chart value becomes AUTHENTIK_REDIS__HOST in the
