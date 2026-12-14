@@ -1,0 +1,56 @@
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj.19).
+#
+# WHY: chart 3.10.0 (Kyverno v1.20) no longer EXECUTES legacy kyverno.io policies. This
+# repo is pinned to 3.9.2 until all 17 are ported; see the epic.
+#
+# apiVersion is v1beta1 because that is the CRD's STORAGE version (v1 and v1alpha1 are
+# served but not stored). Writing a served-but-not-stored version works and then reads
+# back converted, which makes a diff against the manifest look like drift forever.
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: ingressroute-no-combined-entrypoints
+  annotations:
+    policies.kyverno.io/title: Deny web+websecure on one IngressRoute
+    policies.kyverno.io/category: Ingress hardening
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A single Traefik IngressRoute must not list both `web` and `websecure` entryPoints:
+      the tls-default mutate injects tls:{} which then breaks the plaintext :80 path
+      silently. Split into a websecure router + a separate web (redirect-https) router.
+spec:
+  # Ignore, matching the legacy policy. A fail-closed validate here would mean a Kyverno
+  # outage blocks every IngressRoute write cluster-wide, and this rule is a style guard,
+  # not a security boundary.
+  failurePolicy: Ignore
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["ingressroutes"]
+        # CREATE AND UPDATE ONLY -- NEVER DELETE, and this is the whole point of the
+        # ticket that ported this policy.
+        #
+        # Without operations: scoping, Kyverno validates DELETE too; on a DELETE
+        # request.object is null, so the deny condition is meaningless and the webhook
+        # denies the object's own removal. That LOCKED a grandfathered violating route
+        # (amber-legacy-private) against both ArgoCD prune and kubectl delete, and was
+        # fixed in dd257f54. A guardrail must never be able to block deletion of the
+        # thing it flags, or grandfathered violators become un-removable.
+        operations: ["CREATE", "UPDATE"]
+  validations:
+    # CEL validations must evaluate TRUE to ADMIT, so this is the negation of the legacy
+    # deny condition. `has()` guards the optional field: an IngressRoute with no
+    # entryPoints inherits Traefik's defaults and is not this policy's business.
+    - expression: >-
+        !(has(object.spec.entryPoints)
+          && 'web' in object.spec.entryPoints
+          && 'websecure' in object.spec.entryPoints)
+      message: >-
+        This IngressRoute lists BOTH `web` and `websecure` entryPoints. That triggers
+        tls:{} injection which breaks the plaintext :80 route silently. Use two
+        IngressRoutes instead: one on `websecure` (TLS) and a separate one on `web` with
+        the redirect-https middleware. (TALOS-lxz5.6.2 / finding 014)
