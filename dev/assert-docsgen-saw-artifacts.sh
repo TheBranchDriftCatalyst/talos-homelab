@@ -37,7 +37,16 @@ fi
 # Every artifact docsgen touches is named on its own line, prefixed by what happened to
 # it. Counting those lines is the positive assertion: "the run named at least one
 # artifact", which a defaults-fallback run can never satisfy.
-named=$(printf '%s\n' "$out" | grep -cE '^(unchanged|written|drift)[[:space:]]' || true)
+#
+# ALL FIVE STATUSES, and getting this wrong INVERTS the guard. generate.go emits
+# unchanged / written / created / drift / missing. The first version of this script
+# counted only unchanged, written and drift -- so a legitimate run whose artifacts were
+# all NEW reported "created" for every one of them, matched nothing, and was rejected as
+# "ZERO artifacts" immediately after writing them successfully. A guard against hollow
+# passes that fails a real run is worse than the hole it closes, because the first thing
+# anyone does with a guard that cries wolf is delete it. Keep this list in step with
+# generate.go.
+named=$(printf '%s\n' "$out" | grep -cE '^(unchanged|written|created|drift|missing)[[:space:]]' || true)
 if [ "${named:-0}" -eq 0 ]; then
   echo "docsgen named ZERO artifacts -- refusing to call this a pass." >&2
   echo "Expected at least one 'unchanged'/'written'/'drift' line. Config: ${config_dir}/config.yaml" >&2

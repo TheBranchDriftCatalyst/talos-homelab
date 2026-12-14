@@ -84,9 +84,23 @@ vars:
   # could not find, so it fell back to its own built-in defaults (0 artifacts) and still
   # exited 0. Normalizing here means the guard that checks the file and the flag that
   # gets passed to the binary can never point at two different places.
+  #
+  # SINGLE-QUOTED, and that is the whole point of this line. The template value is pasted
+  # in as literal shell SOURCE before any guard runs, so inside double quotes a value of
+  # `$(whoami)` would be COMMAND-SUBSTITUTED here during normalization -- executing, and
+  # then handing the guard downstream the substituted RESULT instead of the path someone
+  # actually passed, so the metacharacter check would inspect something that no longer
+  # contained any metacharacters. Single quotes suppress every expansion, so normalization
+  # and validation both see the literal string.
+  #
+  # The one sequence single quotes cannot contain is a single quote, which would close the
+  # literal early. Rather than pretend otherwise, the guard in _require-config rejects `'`
+  # along with the other metacharacters, so such a value fails loudly instead of being
+  # silently reinterpreted. A config path containing a quote is not a real use case; a
+  # config path that silently becomes a different path is a real hazard.
   DOCSGEN_CONFIG_ABS:
     sh: |
-      cfg="{{.DOCSGEN_CONFIG}}"
+      cfg='{{.DOCSGEN_CONFIG}}'
       case "$cfg" in
         /*) echo "$cfg" ;;
         *) echo "$PWD/$cfg" ;;
@@ -129,7 +143,7 @@ tasks:
       - cmd: |
           set -euo pipefail
           case "$DOCSGEN_SRC" in
-            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*$'\n'*)
+            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*"'"*|*$'\n'*)
               echo "DOCSGEN_SRC contains shell metacharacters, refusing: $DOCSGEN_SRC" >&2
               exit 1 ;;
           esac
@@ -158,7 +172,7 @@ tasks:
       - cmd: |
           set -euo pipefail
           case "$DOCSGEN_CONFIG_ABS" in
-            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*$'\n'*)
+            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*"'"*|*$'\n'*)
               echo "DOCSGEN_CONFIG contains shell metacharacters, refusing: $DOCSGEN_CONFIG_ABS" >&2
               exit 1 ;;
           esac
