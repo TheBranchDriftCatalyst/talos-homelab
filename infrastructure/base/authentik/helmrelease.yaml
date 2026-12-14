@@ -44,49 +44,47 @@ spec:
         host: authentik-postgres-rw
         name: authentik
         user: authentik
-        # request conns reused up to 60s then closed so idle backends don't pin the pool
-        # (2026-09-12 exhaustion incident); paired with max_connections=200 (appdb.yaml).
-        # Not 0 (avoid reconnect churn on login bursts); not persistent (that filled the pool).
+        # 0 = close after each request. This is authentik's OWN DEFAULT and it is not a
+        # tuning choice -- anything above 0 LEAKS CONNECTIONS on this deployment.
         #
-        # CONN_MAX_AGE IS NOT SUFFICIENT ON ITS OWN, learned 2026-12-14. Django only
-        # evaluates it at the END of a request, so a gunicorn worker sitting idle never
-        # runs the close path and its connection persists indefinitely. Measured: 91 idle
-        # connections with the oldest backend over a DAY old, with this set to 60. The
-        # ceiling is therefore set by the WORKER COUNT, not by this value -- see web.workers.
-        conn_max_age: 60
+        # WHY, and it inverts the reasoning that used to live here. authentik runs Django
+        # under ASGI (gunicorn + DjangoUvicornWorker -- confirmed live, the worker class in
+        # the pod is UvicornWorker). Django ticket #33497 documents that persistent
+        # connections do not work under ASGI: each request runs its sync ORM code in a FRESH
+        # THREAD CONTEXT, so it opens a NEW connection, and the previous one is left to
+        # linger. The max-age check only ever runs at end-of-request against the new
+        # connection, so it never reaps the orphans. Django's own resolution is to disable
+        # persistent connections under ASGI.
+        #
+        # THIS VALUE WAS THE CAUSE OF THE INCIDENT IT WAS ADDED TO FIX. It was set to 60
+        # after the 2026-09-12 connection exhaustion, reasoning "not 0, avoid reconnect
+        # churn on login bursts". Under ASGI that trade does not exist: 60 buys no reuse,
+        # it buys ~1 leaked connection per request. Measured 2026-12-14 with it live:
+        # ~17 new connections per 5 minutes per pod against a request rate of ~3.4/min,
+        # 89 connections held by 14 live threads, and the pool fully exhausted at 22:46
+        # on FLAT traffic -- which took SSO down. At 17-32 req/min the reconnect cost the
+        # old comment worried about is irrelevant.
+        #
+        # Do not "optimise" this back to a positive number without first confirming
+        # authentik has moved off ASGI, or that Django #33497 is resolved.
+        conn_max_age: 0
       web:
-        # EXPLICIT, because the default is auto-sized from CPU COUNT and this container has
-        # no CPU limit -- so each pod sizes its pool from the NODE it happens to land on.
-        # Proven by correlation 2026-12-14: the replica on talos06 (16 cpu) held 53
-        # connections, the one on talos01 (12 cpu) held 40. 53/40 = 1.325 against
-        # 16/12 = 1.333. Two replicas on 16-cpu nodes would be ~106 connections before
-        # anything else connects, against max_connections 200 shared with the worker,
-        # the outposts and CNPG's own backends -- which is how the pool was exhausted at
-        # 22:46-22:49 on FLAT traffic (17-32 req/min, so not a load spike).
+        # EXPLICIT rather than auto-sized, and that is ALL this does -- it is NOT the
+        # connection fix. The default sizes the gunicorn pool from CPU COUNT, and this
+        # container sets no CPU limit, so each pod's concurrency was decided by whichever
+        # node it happened to land on. Pinning it makes a pod behave the same wherever it
+        # schedules.
         #
-        # WHAT THIS DOES AND DOES NOT FIX -- corrected 2026-12-14 after measuring, because
-        # the first version of this comment claimed an arithmetic that is WRONG.
+        # THE NODE-CPU CORRELATION WAS COINCIDENTAL, recorded because it was convincing and
+        # wrong. 53 connections on a 16-cpu node against 40 on a 12-cpu one is almost
+        # exactly the CPU ratio, which looked causal. It was not: connections leak PER
+        # REQUEST under ASGI (see conn_max_age above), so a larger worker pool simply served
+        # more concurrent requests and leaked proportionally faster. Setting this to 4
+        # changed the connection count not at all -- measured 68 -> 103 -> 117 -> ~128 with
+        # it provably in effect. Two correlated numbers, no causation.
         #
-        # It does NOT bound the Postgres connection count. The claim was "workers x threads
-        # = connections per pod, so 4 x 4 = 16 per replica, ~37 total". Measured after
-        # rollout with workers:4 provably in effect (ak dump_config reports web.workers: 4):
-        # the count climbed 68 -> 103 -> 117 and sat near 114, i.e. unchanged. Connections
-        # are not held per worker.
-        #
-        # THE ACTUAL DRIVER is the Django cache and channels layers, which on this version
-        # run ON POSTGRES, not on the configured Dragonfly: 85 of the idle backends last ran
-        #   SELECT cache_key, value, expires FROM django_postgres_cache_cacheentry
-        # with the rest on django_channels_postgres and LISTEN channels_messages. So the
-        # ceiling tracks CACHE AND CHANNEL traffic, and no gunicorn setting bounds it.
-        # Tracked separately; do not treat this value as the remedy.
-        #
-        # IT IS KEPT ANYWAY, on its own merits: the default auto-sizes from CPU count with
-        # no CPU limit set, so each pod's concurrency was decided by whichever node it
-        # landed on (talos06/16cpu vs talos01/12cpu gave 53 vs 40 connections before this
-        # change -- a real correlation, just not of the thing that matters). 4 workers x 4
-        # threads is 16 concurrent requests per replica against traffic measured in requests
-        # per MINUTE, so this costs nothing and makes the pod's behaviour the same wherever
-        # it schedules.
+        # 4 workers x 4 threads is 16 concurrent requests per replica against traffic
+        # measured in requests per MINUTE, so this costs nothing.
         workers: 4
       redis:
         # Points at the Dragonfly cache `authentik-cache` (dragonfly.yaml,
