@@ -187,8 +187,9 @@ spec:
                 properties:
                   enabled:
                     default: false
-                    description: Enabled turns on active probing. The mechanism is
-                      derived; see the type comment.
+                    description: |-
+                      Enabled turns on active probing. Inbound probes require a fresh forwarding
+                      observation from the tunnel pod on port 9091 at /v1/forwarded-endpoint.
                     type: boolean
                 type: object
               providerRef:
@@ -518,8 +519,8 @@ spec:
                     type: string
                   exitIP:
                     description: |-
-                      ExitIP is the chosen logical's exit address -- the probe target. Public
-                      information: any peer the consumer talks to already sees it.
+                      ExitIP is the catalog address for the selected logical. It can differ
+                      from the forwarded address recorded in status.probe.target.
                     type: string
                   failedAt:
                     format: date-time
@@ -582,13 +583,7 @@ spec:
                       different exit" detectable without storing the spec twice.
                     type: string
                   serverName:
-                    description: |-
-                      ServerName is the logical the OPERATOR selected.
-
-                      NOT "what gluetun reported": gluetun's control API reports the selection FILTER
-                      and never the choice, so this is only knowable because the operator makes the
-                      choice itself from the catalogue. That is also precisely what unblocks the inbound
-                      probe, which needs an exit address.
+                    description: ServerName is the logical selected by the operator.
                     type: string
                 type: object
               conditions:
