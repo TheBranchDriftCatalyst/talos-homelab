@@ -75,7 +75,7 @@ I cross-referenced 72 h of rotation events (Loki, `{namespace="vpn-gateway"} |= 
 
 <!-- docs:gen:metric-port-churn-contention -->
 
-**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway changed 2026-12-09, verified 2026-12-08): treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it.
+**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway changed 2026-12-13, verified 2026-12-08): treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it.
 
 <!-- /docs:gen:metric-port-churn-contention -->
 

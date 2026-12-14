@@ -45,8 +45,29 @@
 version: "3"
 
 vars:
+  # The default is resolved against the MAIN WORKTREE, not the current directory.
+  #
+  # `../catalyst-agentic-docx` means "a sibling of this repo", and in a linked git worktree
+  # (.claude/worktrees/<name>/) the current directory is three levels below the repo, so a
+  # plain relative default pointed at .claude/worktrees/catalyst-agentic-docx and every docs
+  # task failed with "docsgen source not found" while the checkout sat exactly where it was
+  # supposed to. git-common-dir names the shared .git for every worktree, so its
+  # grandparent is the main checkout regardless of where the task is invoked from.
+  #
+  # An explicit DOCSGEN_SRC still wins outright, and the guard in `build` still names the
+  # path it tried -- a wrong default that announces itself is recoverable; a silent one is
+  # how someone concludes the tool is broken.
   DOCSGEN_SRC:
-    sh: echo "${DOCSGEN_SRC:-../catalyst-agentic-docx}"
+    sh: |
+      if [ -n "${DOCSGEN_SRC:-}" ]; then echo "$DOCSGEN_SRC"; exit 0; fi
+      common=$(git rev-parse --git-common-dir 2>/dev/null) || common=""
+      if [ -n "$common" ]; then
+        main=$(cd "$common/.." 2>/dev/null && pwd) || main=""
+        if [ -n "$main" ] && [ -d "$main/../catalyst-agentic-docx" ]; then
+          (cd "$main/../catalyst-agentic-docx" && pwd); exit 0
+        fi
+      fi
+      echo "../catalyst-agentic-docx"
   DOCSGEN_BIN: dev/bin/docsgen
   # Sourced from the environment exactly like DOCSGEN_SRC above, for the same reason: a
   # CLI var (`task docs:check DOCSGEN_CONFIG=...`) already overrides this outright, but
@@ -79,25 +100,49 @@ tasks:
 
   build:
     desc: "Compile the docsgen binary (from DOCSGEN_SRC) into dev/bin/docsgen"
+    # EVERY Go file the generator imports, not just cmd/docsgen. The renderers live in
+    # the tool's own packages, so a fix in artifact_urls.go changes the OUTPUT while
+    # leaving cmd/docsgen untouched -- with only `cmd/docsgen/*.go` listed, task
+    # considered the target up to date and every docs command then ran the STALE binary.
+    # A build cache keyed on a subset of the real inputs is how you ship yesterday's
+    # generator and call it a clean run.
     sources:
-      - "{{.DOCSGEN_SRC}}/cmd/docsgen/*.go"
+      - "{{.DOCSGEN_SRC}}/**/*.go"
       - "{{.DOCSGEN_SRC}}/go.mod"
       - "{{.DOCSGEN_SRC}}/go.sum"
     generates:
       - "{{.DOCSGEN_BIN}}"
+    # TASK-LEVEL env, not per-command: go-task only honours `env:` here. Nested under a
+    # cmds: entry it parses fine and is silently INERT, so the script ran with the vars
+    # unset -- `set -u` then aborted with "DOCSGEN_SRC: unbound variable". Valid YAML that
+    # does nothing is the whole trap; only running the task catches it.
+    env:
+      DOCSGEN_SRC: "{{.DOCSGEN_SRC}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
+      # PATHS ARRIVE AS ENVIRONMENT, NEVER AS SCRIPT TEXT. Interpolating {{.DOCSGEN_SRC}}
+      # into the script body pastes its value in as literal shell source, so a value
+      # containing `$(...)` or a backtick is EXECUTED when the shell parses the script --
+      # before the directory guard below ever runs, and with the caller's privileges.
+      # Passing through `env:` makes the value data: "$DOCSGEN_SRC" expands to the literal
+      # string no matter what characters it holds. The guard then validates it as a path.
       - cmd: |
           set -euo pipefail
-          if [ ! -d "{{.DOCSGEN_SRC}}/cmd/docsgen" ]; then
-            echo "docsgen source not found at {{.DOCSGEN_SRC}}/cmd/docsgen" >&2
+          case "$DOCSGEN_SRC" in
+            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*$'\n'*)
+              echo "DOCSGEN_SRC contains shell metacharacters, refusing: $DOCSGEN_SRC" >&2
+              exit 1 ;;
+          esac
+          if [ ! -d "$DOCSGEN_SRC/cmd/docsgen" ]; then
+            echo "docsgen source not found at $DOCSGEN_SRC/cmd/docsgen" >&2
             echo "Set DOCSGEN_SRC to a catalyst-agentic-docx checkout (default:" >&2
             echo "../catalyst-agentic-docx, a sibling of this repo)." >&2
             exit 1
           fi
-          out="$PWD/{{.DOCSGEN_BIN}}"
+          out="$PWD/$DOCSGEN_BIN"
           mkdir -p "$(dirname "$out")"
-          ( cd "{{.DOCSGEN_SRC}}" && GOWORK=off go build -o "$out" ./cmd/docsgen )
-      - cmd: echo "built {{.DOCSGEN_BIN}} (from {{.DOCSGEN_SRC}})"
+          ( cd "$DOCSGEN_SRC" && GOWORK=off go build -o "$out" ./cmd/docsgen )
+          echo "built $DOCSGEN_BIN (from $DOCSGEN_SRC)"
 
   # Internal: every task below that passes -config depends on this. Same shape and
   # loudness as build's DOCSGEN_SRC check — name the missing path, give the remedy, exit
@@ -107,28 +152,73 @@ tasks:
   # looking at anything is worse than one that fails loudly.
   _require-config:
     internal: true
+    env:
+      DOCSGEN_CONFIG_ABS: "{{.DOCSGEN_CONFIG_ABS}}"
     cmds:
       - cmd: |
           set -euo pipefail
-          if [ ! -f "{{.DOCSGEN_CONFIG_ABS}}/config.yaml" ]; then
-            echo "docsgen config not found at {{.DOCSGEN_CONFIG_ABS}}/config.yaml" >&2
+          case "$DOCSGEN_CONFIG_ABS" in
+            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*$'\n'*)
+              echo "DOCSGEN_CONFIG contains shell metacharacters, refusing: $DOCSGEN_CONFIG_ABS" >&2
+              exit 1 ;;
+          esac
+          if [ ! -f "$DOCSGEN_CONFIG_ABS/config.yaml" ]; then
+            echo "docsgen config not found at $DOCSGEN_CONFIG_ABS/config.yaml" >&2
             echo "This repo's config.yaml is missing, renamed, or moved. Restore it" >&2
             echo "at that path, or set DOCSGEN_CONFIG (env var or CLI var, either" >&2
             echo "relative or absolute) to wherever it now lives." >&2
             exit 1
           fi
 
+  # THE TWO GATE TASKS ASSERT THEY ACTUALLY LOOKED AT SOMETHING.
+  #
+  # _require-config proves the file exists when the guard runs; it cannot prove the file
+  # is still there, still readable and still parseable when docsgen opens it a moment
+  # later. And on ANY of those failures docsgen falls back to its built-in defaults --
+  # zero artifacts -- prints "no artifacts configured", and EXITS 0. That is a gate which
+  # passes by not looking, the single worst failure mode a gate can have, because it is
+  # indistinguishable from a clean tree in CI output and in the exit code alike.
+  #
+  # Reproduced by hand on 2026-12-14: passing -config as the config FILE rather than its
+  # DIRECTORY (an easy typo, and what the flag name invites) produced exactly that --
+  # "no artifacts configured", exit 0, nothing checked.
+  #
+  # So these two tasks require the run to NAME at least one artifact. The real fix is for
+  # docsgen itself to exit non-zero on a config it cannot load (TALOS-2a98); this is the
+  # belt that stops a silent pass reaching a blocking gate before that lands. Keep it
+  # even afterwards -- it costs one grep and it fails CLOSED.
   generate:
+    env:
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
+      DOCSGEN_CONFIG_ABS: "{{.DOCSGEN_CONFIG_ABS}}"
     desc: "Write the generated documentation artifacts"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} generate -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          out="$("$PWD/$DOCSGEN_BIN" generate -root "$PWD" -config "$DOCSGEN_CONFIG_ABS")"
+          printf '%s\n' "$out"
+          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$DOCSGEN_CONFIG_ABS"
 
   check:
+    env:
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
+      DOCSGEN_CONFIG_ABS: "{{.DOCSGEN_CONFIG_ABS}}"
     desc: "Fail if a generated artifact is out of date (writes nothing)"
     deps: [build, _require-config]
     cmds:
-      - '{{.DOCSGEN_BIN}} check -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          # `check` exits non-zero on drift, which is the POINT -- capture the output and
+          # the status separately so a drift failure still reaches the artifact assertion
+          # and still propagates its own exit code.
+          set +e
+          out="$("$PWD/$DOCSGEN_BIN" check -root "$PWD" -config "$DOCSGEN_CONFIG_ABS" 2>&1)"
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$DOCSGEN_CONFIG_ABS"
+          exit $rc
 
   lint:
     desc: "Run every enabled documentation rule"

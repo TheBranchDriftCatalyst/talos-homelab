@@ -152,7 +152,7 @@ brew install go-task/tap/go-task kubectx k9s helm
   Flux-managed and effectively unmaintained — the maintained cluster UI is Headlamp at
   <https://headlamp.priv.talos00>
 - **CoreDNS**: DNS resolution (2 replicas)
-- **Cilium**: CNI networking (v1.20.0) — eBPF, `kubeProxyReplacement: true` (no kube-proxy
+- **Cilium**: CNI networking — eBPF, `kubeProxyReplacement: true` (no kube-proxy
   DaemonSet), VXLAN tunnel routing, Kubernetes IPAM, plus LB-IPAM + L2 announcements that hand
   Traefik its LAN VIP
 - **etcd**: Distributed key-value store for cluster state
@@ -575,8 +575,11 @@ For Kubernetes documentation: https://kubernetes.io/docs/
 ## Version Info
 
 Pins read from the manifests that set them — `configs/talconfig.yaml` and the Cilium
-HelmRelease, never the live cluster (git cannot see that; see
-[quickstart.md](docs/01-getting-started/quickstart.md#whats-deployed)):
+HelmRelease — and **never from the live cluster**, because git cannot see the cluster and a
+doc that quotes runtime state drifts undetectably. These are therefore the versions this
+repo *declares*; to see what the nodes are actually running, ask them
+(`task talos:version`, `kubectl get nodes -o wide`), and treat any disagreement as a
+pending rollout or a failed one:
 
 <!-- docs:gen:versions-info -->
 

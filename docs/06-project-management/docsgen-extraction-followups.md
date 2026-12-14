@@ -29,7 +29,7 @@ bluf: >-
 `freshness: frozen`. It describes a decision point that has passed. The live state of each
 item is in beads, not here; this is the recovery copy.
 
-## The nine
+## Quick Reference — the nine
 
 | id | P | what |
 |---|---|---|
@@ -43,7 +43,7 @@ item is in beads, not here; this is the recovery copy.
 | `TALOS-eonx` | 3 | `apidocs -out` defaults to a path wrong for every consumer |
 | `TALOS-z7yo` | 3 | `talconfig.yaml:29` claims v1.14.0; the fleet reports v1.13.9 |
 
-## The three P1s, in enough detail to act on
+## Deep Dive — the three P1s, in enough detail to act on
 
 ### TALOS-dpt9 — the vendor is deliberate, not an oversight
 

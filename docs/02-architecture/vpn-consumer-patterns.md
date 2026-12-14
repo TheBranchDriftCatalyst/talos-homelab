@@ -77,7 +77,7 @@ Measured on `se-nl-1`:
 
 <!-- docs:gen:metric-port-churn-contention -->
 
-**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway changed 2026-12-09, verified 2026-12-08): treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it.
+**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway changed 2026-12-13, verified 2026-12-08): treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it.
 
 <!-- /docs:gen:metric-port-churn-contention -->
 
@@ -114,8 +114,8 @@ namespace.
 │                                               │
 │  ┌──────────┐        ┌─────────────────────┐  │
 │  │ gluetun  │◄───────┤ app                 │  │
-│  │          │  SAME  │ (qbittorrent,       │  │
-│  │ owns the │ netns  │  searxng, chrome)   │  │
+│  │          │  SAME  │ (qbittorrent —      │  │
+│  │ owns the │ netns  │  the only one)      │  │
 │  │ netns +  │        └─────────────────────┘  │
 │  │ firewall │                                 │
 │  └────┬─────┘   the app has NO other route    │
@@ -124,6 +124,14 @@ namespace.
         ▼ WireGuard
     ProtonVPN exit
 ```
+
+> **Only qBittorrent uses this pattern now.** This diagram listed `searxng, chrome`
+> until 2026-12-14; both moved to the gateway HTTP proxy (Pattern B) when their
+> VPNConsumers were deleted, because a ProtonVPN WireGuard key admits exactly one live
+> session and there were not enough keys for a sidecar each. The generated table above is
+> projected from the surviving VPNConsumer manifests, so it is the authority on who uses
+> which pattern — this diagram is here to explain the mechanism, not to enumerate
+> members.
 
 **The killswitch is a kernel property, not a configuration.** There is no second route
 out of that namespace, so the app *physically cannot* egress around the tunnel. No
