@@ -1,0 +1,59 @@
+@startuml
+title **Catalyst VPN**    /    Two independent egress paths
+skinparam defaultFontName DejaVu Sans
+skinparam defaultFontSize 14
+skinparam backgroundColor #0D1421
+skinparam defaultFontColor #F2F6FD
+skinparam titleFontSize 22
+skinparam titleFontColor #F2F6FD
+skinparam arrowFontColor #CBDAEC
+skinparam arrowColor #ADC3DC
+skinparam arrowThickness 1.5
+skinparam componentStyle rectangle
+skinparam roundCorner 12
+skinparam shadowing false
+skinparam padding 9
+skinparam nodesep 30
+skinparam ranksep 36
+skinparam component {
+ BackgroundColor #1D3047
+ BorderColor #5881AD
+ FontColor #F2F6FD
+}
+skinparam package {
+ BackgroundColor #111E30
+ BorderColor #35506C
+ FontColor #BDD3EC
+}
+skinparam cloud {
+ BackgroundColor #23354B
+ BorderColor #6786AC
+ FontColor #FFFFFF
+}
+component "Home LAN clients\n192.168.1.0/24" as lan
+component "Traefik\nHTTPS proxy on TCP 443" as edge
+package "vpn-gateway" {
+ component "SOCKS5 · TCP 1080\nLAN only · separate login" as socks
+ component "HAProxy\nTLS + proxy login" as auth
+ component "Secure Chrome\nManaged browser policy" as chrome
+ component "SecureXNG\nSearch engine proxy" as search
+ component "Shared HTTP proxy\ngluetun :8080 → :8888" as svc #133C40;line:50CDB4
+ component "01   SHARED EXIT\nGluetun · ProtonVPN\n24 h rotation" as shared #133C40;line:50CDB4
+}
+package "media  /  qBittorrent pod" {
+ component "qBittorrent\nDedicated network namespace" as qb
+ component "02   PRIVATE EXIT\nGluetun · ProtonVPN\n8 h rotation + port forwarding" as privateVPN #312C51;line:AA9AF9
+}
+cloud "Internet" as net
+lan --> edge : vpn-gateway.talos00
+lan --> socks : vpn-gateway.talos00
+socks -[#50CDB4]-> svc : CONNECT 80 / 443
+edge --> auth : LAN allowlist · TLS passthrough
+auth -[#50CDB4]-> svc : Auth stripped
+chrome -[#50CDB4]-> svc : HTTP / CONNECT
+search -[#50CDB4]-> svc : HTTP / CONNECT
+svc -[#50CDB4]-> shared
+qb -[#AA9AF9]-> privateVPN : In-pod tunnel
+shared -[#50CDB4]-> net : Shared public IP
+privateVPN -[#AA9AF9]-> net : Dedicated tunnel
+@enduml

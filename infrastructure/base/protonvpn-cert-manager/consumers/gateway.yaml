@@ -5,8 +5,7 @@
 # pointing at that address. See docs/02-architecture/vpn-consumer-patterns.md.
 #
 # Three invariants differ from a sidecar, and two of them shape this spec:
-#  - NO KILLSWITCH. A client whose proxy setting is wrong or ignored egresses over the
-#    ordinary cluster network with no error. Nothing here can fix that; it is the trade.
+#  - EGRESS POLICY. The two proxy clients can reach only the gluetun proxy port.
 #  - NO INBOUND. A forwarded port would arrive in THIS pod's namespace and cannot be
 #    routed to a client, so requiring one would shrink the pool to buy nothing.
 #  - BLAST RADIUS IS EVERY CLIENT. A rotation interrupts everything proxying through this
@@ -31,23 +30,8 @@ spec:
     netShieldLevel: 0
 
   server:
-    # Wider than qBittorrent's set: this is general-purpose browsing egress, so the P2P
-    # and port-forward constraints do not apply and jurisdiction is the only criterion.
-    # All outside the 14-Eyes arrangement.
-    # ISO CODES, NOT NAMES, AND THIS IS NOT A STYLE CHOICE. Proton's logicals API
-    # reports ExitCountry as a code ("NL"); the catalogue matcher compares
-    # case-insensitively and DELIBERATELY refuses to own a name->code table, because a
-    # static one goes stale and failing it is catastrophically quiet. Writing
-    # "Netherlands" here empties the pool and reads as "Proton has no Dutch servers".
-    # Failure signature: poolSize 0 with a large poolTotal.
-    #
-    # NOTE the asymmetry with gluetun, which uses full NAMES in SERVER_COUNTRIES and in
-    # its servers.json. Same concept, two vocabularies, one per side of the operator.
-    countries: [CH, RO, IS, PL, CZ]  # Switzerland, Romania, Iceland, Poland, Czech Republic
-    # Random, NOT LowestLoad. LowestLoad needs the /vpn/v1/logicals catalogue, which is
-    # not wired yet, so setting it would BLOCK rotation entirely — including the heal.
-    # A strategy that silently disables the thing it is meant to inform is worse than a
-    # dumber one that works. Revisit once the catalogue lands.
+    # Match the direct WireGuard catalog and Gluetun's boot countries.
+    countries: [CH, IS, RO]  # Switzerland, Iceland, Romania
     strategy: Random
 
   rotation:
@@ -55,17 +39,13 @@ spec:
     # so genuine IP diversity is worth having here, which is what the retired vpn-rotator
     # CronJob was actually for. Daily rather than hourly because of blast radius, not cost.
     mode: Server
+    # Place the replacement pod using the operator-supplied WireGuard catalog.
+    trigger: 2
     minInterval: 24h
 
   tunnel:
     podSelector:
       matchLabels:
-      # app.kubernetes.io/name, NOT app. Verified against the live pods: the three
-      # vpn-gateway gluetun pods carry only app.kubernetes.io/name, and qbittorrent
-      # happens to carry both. Selecting on `app` matched nothing for three of four and
-      # the operator reported 'no running pod with an IP matches tunnel.podSelector'.
-      # (Note a CiliumNetworkPolicy endpointSelector is the opposite case -- there the
-      # dotted label matches nothing -- so the two must not be copied between each other.)
         app.kubernetes.io/name: gluetun
     controlPort: 8000
     # This Deployment was RollingUpdate until 2026-12-08, so every rollout surged a second

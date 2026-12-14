@@ -5,4 +5,21 @@ metadata:
   name: tdarr
   labels:
     app.kubernetes.io/managed-by: flux
+    app.kubernetes.io/name: tdarr
+    app.kubernetes.io/part-of: tdarr
+    # Stays baseline -- do NOT raise this to privileged to accommodate a workload's
+    # hostPath. tdarr-worker's /dev/dri and /sys/class/drm hostPath volumes were
+    # redundant: the gpu.intel.com/i915 device-plugin request alone injects the
+    # exact device nodes (card0/renderD128, correctly group-owned) into the
+    # container, and /sys/class/drm is already visible via the standard (no-volume)
+    # /sys mount every container gets. Proof: media-private's scene-engine-face-worker/
+    # stash*/stash-tagger pods request the same resource with zero hostPath and work;
+    # reproduced the same for tdarr-worker, plex, and jellyfin with a real hardware
+    # h264_vaapi encode on talos02-gpu, no hostPath mounted (TALOS-nj1r fix round 2,
+    # 2026-12-13). Dropping the hostPath (not raising this label) is what fixed the
+    # PSA violation -- see worker-daemonset.yaml / plex / jellyfin deployments.
+    #
+    # History: this used to race applications/tdarr/base/namespace.yaml, which
+    # declared enforce: privileged for the same namespace -- that duplicate is
+    # deleted (TALOS-nj1r fix round 1); this file is the only definition now.
     pod-security.kubernetes.io/enforce: baseline

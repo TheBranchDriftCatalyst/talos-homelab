@@ -1,7 +1,5 @@
 ---
-# SecureXNG - SearXNG with gluetun sidecar for transparent VPN routing
-# Uses same VPN credentials as main gateway for unified exit IP
-# VPN rotation: restart main gluetun or update credential secret
+# Application egress is restricted to the shared HTTP proxy by proxy-clients.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,30 +10,7 @@ metadata:
     app.kubernetes.io/component: secure-search
 spec:
   replicas: 1
-  # Recreate, NOT the default RollingUpdate. A replicas:1 Deployment with the default
-  # strategy still surges ONE extra pod (maxSurge 25% -> ceil(0.25) = 1), so every single
-  # rollout briefly runs TWO live gluetun peers presenting the SAME WireGuard key.
-  #
-  # ProtonVPN identifies a peer solely by its key and kills duplicate sessions, so that
-  # overlap is a real collision -- the same mechanism that churned qBittorrent's forwarded
-  # port at:
-  #
-  # <!-- docs:gen:metric-port-churn-contention -->
-
-  # 29.6 changes/hour contended, 2.3/hour free (13x) — measured
-  # verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway
-  # changed 2026-12-09, verified 2026-12-08): treat this as history, not a
-  # current reading. Re-run `72h of Loki rotation events cross-referenced
-  # against gluetun po…` and restamp before relying on it.
-
-  # <!-- /docs:gen:metric-port-churn-contention -->
-  #
-  # It is brief, which is exactly why it was never noticed: it shows up as a tunnel that
-  # takes an oddly long time to settle after a deploy, not as an error.
-  #
-  # The cost is a few seconds of downtime per rollout instead of a seamless handover. For a
-  # single-replica VPN sidecar there was never a real handover anyway -- both pods fight
-  # over one identity and one of them loses.
+  # Avoid overlapping writers and keep cutover to one pod at a time.
   strategy:
     type: Recreate
   selector:
@@ -46,132 +21,54 @@ spec:
       labels:
         app.kubernetes.io/name: securexng
         app.kubernetes.io/component: secure-search
-        vpn-gateway.io/rotation: enabled
-      annotations:
-        policy.cilium.io/proxy-visibility: "<Egress/443/TCP/HTTP>"
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "9091"
-        prometheus.io/path: "/metrics"
+        vpn-gateway.io/egress: proxy
     spec:
-      # Clean up stale WireGuard routing rules before gluetun starts
-      # Fixes "adding IPv4/IPv6 rule: file exists" error on pod restarts
+      automountServiceAccountToken: false
+      # Use the Service IP so clients need no DNS or direct Internet access.
+      enableServiceLinks: true
       initContainers:
-        - name: cleanup-routes
-          image: busybox:1.38.0
+        - name: proxy-config
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           securityContext:
+            allowPrivilegeEscalation: false
             capabilities:
-              add: [NET_ADMIN]
-          command:
-            - /bin/sh
-            - -c
-            - |
-              echo "Flushing stale wireguard routing table 51820..."
-              ip route flush table 51820 2>/dev/null || true
-              ip -6 route flush table 51820 2>/dev/null || true
-              while ip rule del table 51820 2>/dev/null; do :; done
-              while ip -6 rule del table 51820 2>/dev/null; do :; done
-              echo "Cleanup complete"
-      containers:
-        # Gluetun sidecar - same VPN server as main gateway
-        - name: gluetun
-          image: qmcgaw/gluetun:v3.41.3  # pinned 2026-05-09 — :latest had breaking DNS validation change
-          securityContext:
-            capabilities:
-              add: [NET_ADMIN]
-          lifecycle:
-            preStop:
-              exec:
-                command:
-                  - /bin/sh
-                  - -c
-                  - |
-                    ip route flush table 51820 2>/dev/null || true
-                    ip -6 route flush table 51820 2>/dev/null || true
-                    while ip rule del table 51820 2>/dev/null; do :; done
-                    while ip -6 rule del table 51820 2>/dev/null; do :; done
-          env:
-            - name: VPN_SERVICE_PROVIDER
-              value: "protonvpn"
-            - name: VPN_TYPE
-              value: "wireguard"
-            - name: WIREGUARD_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  # OPERATOR-MANAGED AND EXCLUSIVE. Was protonvpn-credentials/se-in-1 -- one of
-                  # four hand-made pool keys shared across four consumers. The VPNConsumer for this
-                  # workload has declared protonvpn-v3/securexng since the v3 cutover, so until this line
-                  # changed the operator was managing a key THE POD DID NOT USE: any mint or rotation
-                  # landed somewhere this container never reads, and the operator's view of which key
-                  # is live diverged silently from reality.
-                  #
-                  # Do not point another pod at this key, and do not add this Secret to any rotation
-                  # pool. The operator owns it; a second holder reintroduces the collision.
-                  name: protonvpn-v3
-                  key: securexng
-                  # EXCLUSIVE TO THIS POD. Was se-de-1, which secure-chrome also holds --
-                  # two live WireGuard peers on one key, which ProtonVPN resolves by killing
-                  # duplicates, so the two pods continuously stole each other's tunnel.
-                  #
-                  # THE KEY NAME IS NOT A REGION. A ProtonVPN WireGuard key is universal
-                  # across all servers; se-in-1 is just the fourth key's name and this pod
-                  # still connects to Germany via SERVER_COUNTRIES below. That misleading
-                  # naming is exactly what made the fleet look capped at four regions when it
-                  # was really capped at four concurrent sessions. protonvpn-cert-manager
-                  # retires these names entirely when this pod migrates to a minted key.
-            - name: WIREGUARD_ADDRESSES
-              value: "10.2.0.2/32"
-            - name: SERVER_COUNTRIES
-              value: "Germany"
-            - name: HTTPPROXY
-              value: "off"
-            - name: SHADOWSOCKS
-              value: "off"
-            - name: FIREWALL_OUTBOUND_SUBNETS
-              value: "10.244.0.0/16,10.96.0.0/12"
-            - name: FIREWALL_INPUT_PORTS
-              value: "8080,8000,9091"  # SearXNG, control, metrics
-            - name: HTTP_CONTROL_SERVER_ADDRESS
-              value: "0.0.0.0:8000"
-            - name: HTTP_CONTROL_SERVER_AUTH
-              value: "false"
-            - name: HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE
-              value: '{"auth":"none"}'
-            - name: LOG_LEVEL
-              value: "info"
-            - name: DOT
-              value: "off"  # Disable DNS over TLS
-            - name: DOT_IPV6
-              value: "off"  # Disable IPv6 DNS to avoid routing issues
-            # Healthcheck settings - more resilient to rotation
-            - name: HEALTH_VPN_DURATION_INITIAL
-              value: "30s"  # Wait 30s before first healthcheck (default 6s)
-            - name: HEALTH_VPN_DURATION_ADDITION
-              value: "15s"  # Add 15s after each failure (default 5s)
-            - name: HEALTH_SUCCESS_WAIT_DURATION
-              value: "10s"  # Wait between success checks
-            - name: HEALTH_TARGET_ADDRESS
-              value: "1.1.1.1:443"  # Use IP instead of DNS hostname
-          # Use internal gluetun health API instead of external site
-          # External checks (ifconfig.me) are unreliable and cause false restarts
-          livenessProbe:
-            httpGet:
-              path: /v1/vpn/status
-              port: 8000
-            initialDelaySeconds: 60
-            periodSeconds: 30
-            timeoutSeconds: 10
-            failureThreshold: 5
+              drop: ["ALL"]
           resources:
-            requests:
-              memory: "64Mi"
-              cpu: "25m"
+            requests: {cpu: 5m, memory: 4Mi}
+            limits: {memory: 32Mi}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              proxy="http://${GLUETUN_SERVICE_HOST:?missing gluetun Service}:8080"
+              cat > /config/settings.yml <<EOF
+              use_default_settings: true
+              server:
+                image_proxy: true
+              outgoing:
+                # Cold HTTPS connections through the shared exit took 7-8 seconds.
+                request_timeout: 15.0
+                proxies:
+                  "all://":
+                    - "$proxy"
+              EOF
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      containers:
         - name: searxng
-          image: searxng/searxng:latest
+          image: searxng/searxng:latest@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
           env:
+            # Startup downloads happen before SearXNG initializes outgoing.proxies.
+            - name: HTTPS_PROXY
+              value: "http://$(GLUETUN_SERVICE_HOST):8080"
+            - name: http_proxy
+              value: "http://$(GLUETUN_SERVICE_HOST):8080"
+            - name: NO_PROXY
+              value: "localhost,127.0.0.1,::1"
             - name: SEARXNG_BASE_URL
               value: "https://securexng.talos00"
             - name: SEARXNG_SECRET
@@ -179,7 +76,6 @@ spec:
                 secretKeyRef:
                   name: securexng-secret
                   key: secret
-                  optional: true
           resources:
             requests:
               cpu: 50m
@@ -200,33 +96,9 @@ spec:
             initialDelaySeconds: 15
             periodSeconds: 10
 
-        # Gluetun metrics exporter
-        - name: gluetun-exporter
-          image: busybox:1.38.0
-          command: ["/bin/sh", "/scripts/exporter.sh"]
-          ports:
-            - name: metrics
-              containerPort: 9091
-              protocol: TCP
-          env:
-            - name: GLUETUN_API
-              value: "http://localhost:8000"
-            - name: METRICS_PORT
-              value: "9091"
-          volumeMounts:
-            - name: exporter-script
-              mountPath: /scripts
-          resources:
-            requests:
-              memory: "8Mi"
-              cpu: "5m"
       volumes:
         - name: config
-          emptyDir: {}  # Fresh config each restart for privacy
-        - name: exporter-script
-          configMap:
-            name: gluetun-exporter-script
-            defaultMode: 493  # 0755 in decimal
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

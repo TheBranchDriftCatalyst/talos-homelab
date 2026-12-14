@@ -1,13 +1,19 @@
 ---
 # ▓▒░ CATALYST INFRASTRUCTURE ALERTS ░▒▓
 # Synthwave-themed GitOps notifications for the Talos-00 grid
-apiVersion: notification.toolkit.fluxcd.io/v1beta3
+apiVersion: notification.toolkit.fluxcd.io/v1
 kind: Alert
 metadata:
   name: homelab-infrastructure
   namespace: flux-system
 spec:
-  summary: '▓▒░ GRID SYNC // TALOS-00 ░▒▓'
+  # spec.summary was REMOVED in the Alert v1 API (it survives only in v1beta3);
+  # v1 carries it as an eventMetadata key. These two Alerts are 218 days old, so
+  # the LIVE objects predate the removal and still work -- but git declared a
+  # field the v1 schema rejects, so every dry-run failed and flux-notifications
+  # has been red, unable to apply ANY change to itself. (Same shape as TALOS-wkba.)
+  eventMetadata:
+    summary: '▓▒░ GRID SYNC // TALOS-00 ░▒▓'
   providerRef:
     name: discord
   eventSeverity: info
@@ -22,13 +28,14 @@ spec:
     - kind: HelmRepository
       name: '*'
 ---
-apiVersion: notification.toolkit.fluxcd.io/v1beta3
+apiVersion: notification.toolkit.fluxcd.io/v1
 kind: Alert
 metadata:
   name: critical-errors
   namespace: flux-system
 spec:
-  summary: '⚠ CRITICAL ALERT // SYSTEM ANOMALY DETECTED ⚠'
+  eventMetadata:
+    summary: '⚠ CRITICAL ALERT // SYSTEM ANOMALY DETECTED ⚠'
   providerRef:
     name: discord
   eventSeverity: error

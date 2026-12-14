@@ -1,0 +1,20 @@
+# Install before switching clients over. No DNS exception is needed because
+# init containers use the same-namespace gluetun Service link. The HTTP proxy
+# resolves target names. Match the backend port after ClusterIP translation.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: proxy-clients
+spec:
+  podSelector:
+    matchLabels:
+      vpn-gateway.io/egress: proxy
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gluetun
+      ports:
+        - protocol: TCP
+          port: 8888

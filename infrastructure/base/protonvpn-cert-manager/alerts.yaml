@@ -78,3 +78,39 @@ spec:
               are NOT the API credentials); 9001 = CAPTCHA; 5003 = our client version is
               version-gated and proton.ClientVersion needs bumping -- that one is not a
               credential problem at all.
+
+        - alert: ProtonVPNCatalogPublicationStale
+          expr: time() - protonvpn_panel_catalog_published_timestamp_seconds > 86400
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "Gluetun catalog publication is more than a day old"
+            description: >-
+              Check the operator's catalog refresh and ConfigMap publication logs.
+              The expected publication interval is 12 hours.
+
+        - alert: ProtonVPNRotationPoolUnavailable
+          expr: |
+            protonvpn_panel_catalog_effective == 0
+              or (protonvpn_panel_catalog_published_timestamp_seconds
+                unless protonvpn_panel_catalog_effective)
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "No usable Gluetun rotation pool for {{ $labels.consumer }}"
+            description: >-
+              Check the pod startup catalog receipt, eligible countries and provider freshness.
+              Replace the pod if the current publication restores coverage.
+
+        - alert: ProtonVPNRotationPoolDrift
+          expr: |
+            (protonvpn_panel_catalog_overlap_ratio < 0.9)
+              and (protonvpn_panel_catalog_overlap_ratio > 0)
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "Gluetun catalog coverage below 90% for {{ $labels.consumer }}"
+            description: >-
+              The startup file covers {{ $value | humanizePercentage }} of eligible Proton names.
+              Compare startup and publication ages in Catalog health. Replace the pod
+              when a newer publication includes the missing exits.

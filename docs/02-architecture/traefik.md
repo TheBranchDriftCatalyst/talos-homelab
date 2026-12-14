@@ -77,60 +77,60 @@ table:
 
 <!-- docs:gen:service-urls -->
 
-| Name             | URL                                   | Group          | Description                                                      |
-| ---------------- | ------------------------------------- | -------------- | ---------------------------------------------------------------- |
-| -                | http://app-template.${CLUSTER_DOMAIN} | -              |                                                                  |
-| Haven            | http://haven.${CLUSTER_DOMAIN}        | Apps           | Self-hosted Discord replacement                                  |
-| IRC              | http://irc.${CLUSTER_DOMAIN}          | Apps           | The Lounge — IRC client + bouncer                                |
-| openGym          | http://opengym.${CLUSTER_DOMAIN}      | Apps           | Gym & body-weight tracker                                        |
-| BookOrbit        | http://bookorbit.${CLUSTER_DOMAIN}    | Books & Comics | Ebook / Audiobook / Comic Library + Reader                       |
-| DbGate           | http://dbgate.talos00                 | Databases      | Web database manager                                             |
-| MeTube           | http://metube.talos00                 | Downloads      | yt-dlp web downloader                                            |
-| TubeSync         | http://tubesync.talos00               | Downloads      | Channel/playlist sync to media library                           |
-| Youtarr          | http://youtarr.talos00                | Downloads      | YouTube channel/playlist sync to Plex                            |
-| Apache Guacamole | http://guacamole.talos00              | Gaming         | Clientless remote desktop gateway                                |
-| Windows VNC      | http://windows-vnc.talos00            | Gaming         | noVNC console for the Windows gameserver VM                      |
-| Home Assistant   | http://homeassistant.talos00          | Home & Tools   | Home Automation                                                  |
-| Homepage         | http://homepage.${CLUSTER_DOMAIN}     | Home & Tools   | The god-view dashboard across every board                        |
-| Headlamp         | http://headlamp.talos00               | Home & Tools   | Kubernetes Dashboard                                             |
-| Kube Ops View    | http://kube-ops-view.talos00          | Home & Tools   | Cluster Visualizer                                               |
-| SearXNG          | http://securexng.talos00              | Home & Tools   | Private metasearch, egressing through the VPN gateway            |
-| Zipline          | http://zip.talos00                    | Home & Tools   | File and screenshot host (LAN surface)                           |
-| Frigate          | http://frigate.talos00                | Home & Tools   | NVR with realtime object detection                               |
-| Linkwarden       | http://linkwarden.talos00             | Home & Tools   | Bookmark & link archive                                          |
-| OmniTools        | http://omnitools.talos00              | Home & Tools   | Self-hosted utility toolbox                                      |
-| Scrypted         | http://scrypted.talos00               | Home & Tools   | NVR / smart-home camera hub                                      |
-| VPN Key Board    | http://catalyst-vpn.talos00           | Infrastructure | Which pod holds which ProtonVPN key, and whether any two collide |
-| ArgoCD           | http://argocd.talos00                 | Infrastructure | GitOps Continuous Delivery                                       |
-| CrowdSec         | http://crowdsec.talos00               | Infrastructure | IPS decisions, alerts + metrics (local, pre-Console)             |
-| Forgejo          | https://forge.knowledgedump.space     | Infrastructure | Git forge + package registry (npm/PyPI/...)                      |
-| MinIO            | http://minio.talos00                  | Infrastructure | S3 Object Storage                                                |
-| Pi-hole          | http://pihole.${CLUSTER_DOMAIN}/admin | Infrastructure | LAN DNS + ad-blocking (HA, active-follows-VIP)                   |
-| Zot Registry     | https://registry.knowledgedump.space  | Infrastructure | OCI registry (Nexus replacement)                                 |
-| iocaine tarpit   | http://trap.talos00                   | Infrastructure | LLM/AI-crawler sinkhole maze                                     |
-| Plex             | http://plex.${CLUSTER_DOMAIN}         | Media          | Media Server                                                     |
-| Jellyfin         | http://jellyfin.${CLUSTER_DOMAIN}     | Media          | Media Server (Open Source)                                       |
-| Stackarr         | http://stackarr.talos00               | Media          | Homelab Control Plane                                            |
-| Sonarr           | http://sonarr.talos00                 | Media          | TV Series Management                                             |
-| Radarr           | http://radarr.talos00                 | Media          | Movie Management                                                 |
-| Readarr          | http://readarr.talos00                | Media          | Book & Audiobook Management                                      |
-| Prowlarr         | http://prowlarr.talos00               | Media          | Indexer Manager                                                  |
-| Seerr            | http://seerr.talos00                  | Media          | Media Requests                                                   |
-| Tautulli         | http://tautulli.talos00               | Media          | Plex Analytics                                                   |
-| qBittorrent      | http://qbittorrent.talos00            | Media          | Torrent Client (VPN Protected)                                   |
-| SABnzbd          | http://sabnzbd.talos00                | Media          | Usenet Downloader                                                |
-| Tdarr            | http://tdarr.talos00                  | Media          | Media Transcoding                                                |
-| Maintainerr      | http://maintainerr.talos00            | Media          | Media Cleanup Automation                                         |
-| Pulsarr          | http://pulsarr.talos00                | Media          | Media Sync                                                       |
-| Posterizarr      | http://posterizarr.talos00            | Media          | Poster Overlay Generator                                         |
-| Posterr          | http://posterr.talos00                | Media          | Rotating poster wall for the media libraries                     |
-| Grafana          | http://grafana.talos00                | Monitoring     | Dashboards & Visualization                                       |
-| Alloy            | http://alloy.talos00                  | Monitoring     | OpenTelemetry Collector                                          |
-| HyperDX          | http://hyperdx.talos00                | Monitoring     | ClickStack log analytics (SQL over logs)                         |
-| Hubble           | https://hubble.talos00                | Monitoring     | Network Observability                                            |
-| Falco            | https://falco.talos00                 | Security       | Runtime security alerts (falcosidekick UI)                       |
-| God's Eye View   | http://godseye.talos00                | Tools          | Live flights, ships and satellites on a 3D globe                 |
-| OpenCharts       | http://opencharts.talos00             | Trading        | Charting + paper-trading terminal                                |
+| Name             | URL                                   | Group          | Description                                                |
+| ---------------- | ------------------------------------- | -------------- | ---------------------------------------------------------- |
+| -                | http://app-template.${CLUSTER_DOMAIN} | -              |                                                            |
+| Haven            | http://haven.${CLUSTER_DOMAIN}        | Apps           | Self-hosted Discord replacement                            |
+| IRC              | http://irc.${CLUSTER_DOMAIN}          | Apps           | The Lounge — IRC client + bouncer                          |
+| openGym          | http://opengym.${CLUSTER_DOMAIN}      | Apps           | Gym & body-weight tracker                                  |
+| BookOrbit        | http://bookorbit.${CLUSTER_DOMAIN}    | Books & Comics | Ebook / Audiobook / Comic Library + Reader                 |
+| DbGate           | http://dbgate.talos00                 | Databases      | Web database manager                                       |
+| MeTube           | http://metube.talos00                 | Downloads      | yt-dlp web downloader                                      |
+| TubeSync         | http://tubesync.talos00               | Downloads      | Channel/playlist sync to media library                     |
+| Youtarr          | http://youtarr.talos00                | Downloads      | YouTube channel/playlist sync to Plex                      |
+| Apache Guacamole | http://guacamole.talos00              | Gaming         | Clientless remote desktop gateway                          |
+| Windows VNC      | http://windows-vnc.talos00            | Gaming         | noVNC console for the Windows gameserver VM                |
+| Home Assistant   | http://homeassistant.talos00          | Home & Tools   | Home Automation                                            |
+| Homepage         | http://homepage.${CLUSTER_DOMAIN}     | Home & Tools   | The god-view dashboard across every board                  |
+| Headlamp         | http://headlamp.talos00               | Home & Tools   | Kubernetes Dashboard                                       |
+| Kube Ops View    | http://kube-ops-view.talos00          | Home & Tools   | Cluster Visualizer                                         |
+| SearXNG          | http://securexng.talos00              | Home & Tools   | Private metasearch, egressing through the VPN gateway      |
+| Zipline          | http://zip.talos00                    | Home & Tools   | File and screenshot host (LAN surface)                     |
+| Frigate          | http://frigate.talos00                | Home & Tools   | NVR with realtime object detection                         |
+| Linkwarden       | http://linkwarden.talos00             | Home & Tools   | Bookmark & link archive                                    |
+| OmniTools        | http://omnitools.talos00              | Home & Tools   | Self-hosted utility toolbox                                |
+| Scrypted         | http://scrypted.talos00               | Home & Tools   | NVR / smart-home camera hub                                |
+| Catalyst VPN     | http://catalyst-vpn.talos00           | Infrastructure | VPN exit map, shared gateway health and rotation schedules |
+| ArgoCD           | http://argocd.talos00                 | Infrastructure | GitOps Continuous Delivery                                 |
+| CrowdSec         | http://crowdsec.talos00               | Infrastructure | IPS decisions, alerts + metrics (local, pre-Console)       |
+| Forgejo          | https://forge.knowledgedump.space     | Infrastructure | Git forge + package registry (npm/PyPI/...)                |
+| MinIO            | http://minio.talos00                  | Infrastructure | S3 Object Storage                                          |
+| Pi-hole          | http://pihole.${CLUSTER_DOMAIN}/admin | Infrastructure | LAN DNS + ad-blocking (HA, active-follows-VIP)             |
+| Zot Registry     | https://registry.knowledgedump.space  | Infrastructure | OCI registry (Nexus replacement)                           |
+| iocaine tarpit   | http://trap.talos00                   | Infrastructure | LLM/AI-crawler sinkhole maze                               |
+| Plex             | http://plex.${CLUSTER_DOMAIN}         | Media          | Media Server                                               |
+| Jellyfin         | http://jellyfin.${CLUSTER_DOMAIN}     | Media          | Media Server (Open Source)                                 |
+| Stackarr         | http://stackarr.talos00               | Media          | Homelab Control Plane                                      |
+| Sonarr           | http://sonarr.talos00                 | Media          | TV Series Management                                       |
+| Radarr           | http://radarr.talos00                 | Media          | Movie Management                                           |
+| Readarr          | http://readarr.talos00                | Media          | Book & Audiobook Management                                |
+| Prowlarr         | http://prowlarr.talos00               | Media          | Indexer Manager                                            |
+| Seerr            | http://seerr.talos00                  | Media          | Media Requests                                             |
+| Tautulli         | http://tautulli.talos00               | Media          | Plex Analytics                                             |
+| qBittorrent      | http://qbittorrent.talos00            | Media          | Torrent Client (VPN Protected)                             |
+| SABnzbd          | http://sabnzbd.talos00                | Media          | Usenet Downloader                                          |
+| Tdarr            | http://tdarr.talos00                  | Media          | Media Transcoding                                          |
+| Maintainerr      | http://maintainerr.talos00            | Media          | Media Cleanup Automation                                   |
+| Pulsarr          | http://pulsarr.talos00                | Media          | Media Sync                                                 |
+| Posterizarr      | http://posterizarr.talos00            | Media          | Poster Overlay Generator                                   |
+| Posterr          | http://posterr.talos00                | Media          | Rotating poster wall for the media libraries               |
+| Grafana          | http://grafana.talos00                | Monitoring     | Dashboards & Visualization                                 |
+| Alloy            | http://alloy.talos00                  | Monitoring     | OpenTelemetry Collector                                    |
+| HyperDX          | http://hyperdx.talos00                | Monitoring     | ClickStack log analytics (SQL over logs)                   |
+| Hubble           | https://hubble.talos00                | Monitoring     | Network Observability                                      |
+| Falco            | https://falco.talos00                 | Security       | Runtime security alerts (falcosidekick UI)                 |
+| God's Eye View   | http://godseye.talos00                | Tools          | Live flights, ships and satellites on a 3D globe           |
+| OpenCharts       | http://opencharts.talos00             | Trading        | Charting + paper-trading terminal                          |
 
 <!-- /docs:gen:service-urls -->
 

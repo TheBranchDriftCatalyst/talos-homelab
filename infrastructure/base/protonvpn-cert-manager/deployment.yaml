@@ -62,42 +62,31 @@ spec:
           type: RuntimeDefault
       containers:
         - name: operator
-          # Digest-pinned. A mutable tag on a running workload is an upgrade trigger,
-          # not a version: it fast-forwards the pod across every release at once on the
-          # next pull. Built from main 8a1a18e, which WIRES THE EXIT RESOLVER to the live
-          # catalogue stores -- it was handed an always-errors source, so the inbound probe
-          # had never run once. On top of d0d573f, which clears the generated-doc findings
-          # and teaches the detector controller-gen's description-inheritance rule, on top
-          # of 22fdadf's restyle and the four
-          # CSS collisions the restyle exposed, on top of b89abc7's GENERATED DOCS at /docs
-          # (cmd/docgen extracts this operator's own inline documentation; the model is
-          # embedded because the image has no source tree), on top of the 30s sampler
-          # (protonvpn_live_forwarded_port) the churn panel needs to see churn at all, on
-          # top of 275fef1's UNMANAGED-PEER detector --
-          # it enumerates pods holding a WireGuard key and flags any with no VPNConsumer,
-          # the one collision path the CAS lock cannot close. Carries 278b036's
-          # WIREGUARD fingerprint derivation, from
-          # each private key (adopted keys included) so the cryptographic exclusivity check
-          # can run at all -- it previously compared nothing. Plus the coverage chart,
-          # selection funnel, the pool/port metrics that replace two gauges the reconciler
-          # declares but never writes, and the protonvpn_panel_* verdict series (one
-          # BuildModel behind
-          # page, metrics and the Grafana dashboard, so they cannot disagree), on top of
-          # 42415d2's read-only key board on :8090 (see panel.yaml). 42415d2 fixed two
-          # things found only by running it against
-          # the live cluster: the provider condition is ProviderReady and not Ready, and
-          # SessionState Unauthenticated is lazy-login-by-design rather than a fault,
-          # while CaptchaBlocked is the one state that needs a human.
-          #
-          # Carries 241a7b6's catalogue gzip into binaryData, which is what lets it fit
-          # the 1 MiB ConfigMap ceiling -- without that, warmStart has nothing to load and
-          # consumers report ServerCatalogStale for an hour after every restart while
-          # 18k logicals sit in memory.
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-8a1a18e@sha256:a10e7ec3d882c8713294efc0f1d40c2f8ec7f5011c100c831084315503a41a0d
+          # Runtime schedules persist in VPNConsumer status. Flux owns the interval.
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-801f28d@sha256:e1c61b81c08b969678265efc3bf4e37cdfa5716a49d9bff4490573de0fa91942
           # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
           # is the config-file loop, which stays as the rollback path.
           args: [operator]
           env:
+            - name: GLUETUN_CATALOG_PROVIDER
+              value: proton
+            - name: GLUETUN_CATALOG_NAMESPACES
+              value: vpn-gateway,media
+            # Include boot filters as well as the ISO codes in VPNConsumers.
+            - name: GLUETUN_CATALOG_DIRECT_ONLY
+              value: "true"
+            - name: GLUETUN_CATALOG_COUNTRIES
+              value: "CH=Switzerland,IS=Iceland,RO=Romania"
+            - name: PANEL_CONFIG_MAP
+              value: protonvpn-panel-settings
+            - name: PANEL_MIMIR_URL
+              value: http://mimir-gateway.monitoring.svc/prometheus
+            - name: PANEL_MIMIR_CLUSTER
+              value: talos-homelab
+            - name: PANEL_ORIGIN
+              value: https://catalyst-vpn.talos00
+            - name: PANEL_AUTH_URL
+              value: http://talos00-outpost.authentik.svc.cluster.local:9000/outpost.goauthentik.io/auth/traefik
             - name: POD_NAMESPACE
               valueFrom:
                 fieldRef:

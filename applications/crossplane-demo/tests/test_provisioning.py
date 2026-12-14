@@ -49,8 +49,12 @@ CRS = [
      "-o jsonpath={.status.phase}", "Ready"),
     ("ClickHouse (ClickHouseInstallation)", "clickhouseinstallations.clickhouse.altinity.com", "demo",
      "-o jsonpath={.status.status}", "Completed"),
-    ("OpenSearch (OpenSearchCluster)", "opensearchclusters.opensearch.org", "demo",
-     "-o jsonpath={.status.phase}", "RUNNING"),
+    # OpenSearch row REMOVED 2026-12-14 (TALOS-wkba) with opensearch.yaml itself.
+    # Deliberate coverage reduction, not an oversight: the OpenSearchCluster no
+    # longer exists, so this row could only ever assert "not found". A parked
+    # cluster is un-declarable (the admission webhook forbids replicas: 0), so
+    # there is nothing here to assert until someone re-adds the manifest at
+    # replicas: 1 -- at which point restore this row alongside it.
     ("KEDA (ScaledObject)", "scaledobjects.keda.sh", "demo-celery",
      "-o jsonpath={.status.conditions[?(@.type=='Ready')].status}", "True"),
     ("Argo (WorkflowTemplate)", "workflowtemplates.argoproj.io", "demo-hello", "", ""),

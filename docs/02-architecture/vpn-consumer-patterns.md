@@ -14,18 +14,28 @@ bluf: >-
   instance holds its own WireGuard key, because ProtonVPN kills duplicate sessions on a
   shared key.
 pinned: >-
-  The pattern split does NOT follow the namespace split. Three of four gluetun instances are
-  Confined Egress, and two of those live in the vpn-gateway namespace alongside the one
-  Shared Exit pod. The naming has implied otherwise and cost debugging time.
+  qBittorrent uses one private tunnel. Secure Chrome, SecureXNG and
+  authenticated home LAN web clients use a second, shared tunnel.
 claims:
   # The canonical measurement behind "one WireGuard key per gluetun instance" below. It used to
-  # be hand-typed in nine places (clusters/catalyst-cluster/protonvpn-cert-manager.yaml,
-  # this file, docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md,
+  # be hand-typed in NINE places; it is one claim and SEVEN regions now. Two copies went away on
+  # 2026-12-14 for a reason worth recording: main had already consolidated the per-pod rationale
+  # out of infrastructure/base/vpn-gateway/{secure-chrome,securexng}.yaml into that folder's
+  # deployment.yaml, solving the same duplication by prose rather than by projection. The two
+  # approaches agree, so the merge kept main's consolidation and the region now sits only where
+  # the number is actually quoted.
+  #
+  # Nothing had to be reconfigured for that: discovery is by MARKER PRESENCE, so adding or
+  # dropping a copy is an edit to the carrier file alone. That is the "destination is derived,
+  # never declared" rule paying for itself.
+  #
+  # The seven carriers are clusters/catalyst-cluster/protonvpn-cert-manager.yaml, this file,
+  # docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md,
   # infrastructure/base/protonvpn-cert-manager/{consumers/qbittorrent,webhook}.yaml,
-  # infrastructure/base/vpn-gateway/{deployment,secure-chrome,securexng}.yaml and
-  # applications/arr-stack/base/qbittorrent/deployment.yaml) — one claim now, nine
-  # `<!-- docs:gen:metric-port-churn-contention -->` regions. See artifact_metric.go for why a
-  # decayed render still shows the value rather than going silent.
+  # infrastructure/base/vpn-gateway/deployment.yaml and
+  # applications/arr-stack/base/qbittorrent/deployment.yaml. Do not maintain that list by hand —
+  # `grep -rl docs:gen:metric-port-churn-contention` is the authority. See artifact_metric.go for
+  # why a decayed render still shows the value rather than going silent.
   - id: port-churn-contention
     says: a gluetun pod sharing its WireGuard key with a sibling churns its NAT-PMP forwarded
       port at 29.6 changes/hour; the same key held exclusively churns at 2.3/hour (13x)
@@ -51,8 +61,7 @@ claims:
 - Pick **Confined Egress** when a leak is unacceptable or the app needs inbound
   (NAT-PMP). Pick **Shared Exit** when several clients just need a different exit IP and
   can opt in to a proxy.
-- The `vpn-gateway` namespace contains **both** patterns. The namespace is not the
-  pattern.
+- [Live topology and LAN setup](../../infrastructure/base/vpn-gateway/README.md)
 
 ---
 
@@ -126,8 +135,7 @@ the namespace, so the app can receive connections. This is the only pattern that
 **Costs:** one gluetun container per workload, therefore one key per workload. A gluetun
 restart interrupts that workload only.
 
-**Current users:** `media/qbittorrent` (needs inbound), `vpn-gateway/secure-chrome`,
-`vpn-gateway/securexng`.
+The dedicated tunnel serves `media/qbittorrent` for inbound port forwarding.
 
 ### Required settings
 
@@ -148,23 +156,12 @@ restart interrupts that workload only.
 gluetun runs in **its own pod** and exposes a proxy. Clients elsewhere in the cluster opt
 in by pointing at that address.
 
-```
-┌─ Pod: vpn-gateway/gluetun ──────────┐
-│  ┌─────────┐   ┌───────────────┐    │       ┌───────────────┐
-│  │ gluetun │◄──┤ socks5-proxy  │◄───┼───────┤ any client    │
-│  │         │   │   :1080       │    │ opt-in│ that chooses  │
-│  └────┬────┘   └───────────────┘    │       │ to use it     │
-│       │        http-proxy :8080     │       └───────────────┘
-└───────┼─────────────────────────────┘
-        ▼ WireGuard                      a client that forgets to set
-    ProtonVPN exit                       the proxy egresses NORMALLY,
-                                         over the cluster network.
-```
+![Live VPN egress paths](vpn-egress.png)
 
-**No killswitch.** A client that is misconfigured, or whose proxy setting some library
-ignores, egresses over the ordinary cluster network with no error. The guarantee is "the
-client is configured correctly", which is strictly weaker than Pattern A's "there is no
-other route".
+Secure Chrome and SecureXNG use the gateway HTTP proxy. Their egress policy
+allows only the gateway backend on TCP 8888. Other clients need their own
+policy if direct access must be blocked. Home LAN clients use the separate
+authenticated HTTPS listener at `vpn-gateway.talos00:443`.
 
 **No inbound.** Forwarded-port traffic arrives inside the gateway pod's namespace;
 routing it onward to a different pod would need DNAT machinery that does not exist here.
@@ -180,7 +177,7 @@ routing it onward to a different pod would need DNAT machinery that does not exi
 
 | | Confined Egress | Shared Exit |
 |---|---|---|
-| Leak guarantee | kernel-enforced, cannot be misconfigured | client must opt in correctly |
+| Leak guarantee | kernel-enforced, cannot be misconfigured | per-client egress policy required |
 | Inbound / NAT-PMP | yes | no |
 | Keys needed | one per workload | one per gateway |
 | Blast radius of a restart | that workload | every client |
@@ -230,12 +227,10 @@ DIFFERENT, dedicated gluetun Deployment it does not own.
 
 <!-- docs:gen:state-vpn-consumers -->
 
-| workload                    | pattern                   | key                          |
-| --------------------------- | ------------------------- | ---------------------------- |
-| `vpn-gateway/gluetun`       | Shared Exit (proxy)       | `protonvpn-v3/gateway`       |
-| `media/qbittorrent`         | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent`   |
-| `vpn-gateway/secure-chrome` | Confined Egress (sidecar) | `protonvpn-v3/secure-chrome` |
-| `vpn-gateway/securexng`     | Confined Egress (sidecar) | `protonvpn-v3/securexng`     |
+| workload              | pattern                   | key                        |
+| --------------------- | ------------------------- | -------------------------- |
+| `vpn-gateway/gluetun` | Shared Exit (proxy)       | `protonvpn-v3/gateway`     |
+| `media/qbittorrent`   | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent` |
 
 <!-- /docs:gen:state-vpn-consumers -->
 
@@ -245,9 +240,8 @@ running — and git cannot see that: `kubectl get vpnconsumer -A -o wide` (or th
 `catalyst-vpn.talos00`) is the only honest source for it. Baking a remembered value into this
 table would make it driftable in exactly the way projecting from manifests is meant to prevent.
 
-All four hold distinct keys, all four are off the legacy `protonvpn-credentials` pool, and
-nothing references that pool any more. Its ExternalSecrets still sync hourly and its
-retirement is TALOS-2owu.7.
+Each VPN pod holds its own key. The retired consumer Secrets use retention
+on deletion. Old entries are outside the live selection pool.
 
 **"Adopted" is a third state, and it is not a failure.** The operator manages the key but
 did *not* place the tunnel, so it does not know which server gluetun chose and
@@ -288,11 +282,9 @@ that never ran, with better typography.
 
 Cells have four states, and the distinction that earns its keep is **UNKNOWN** (we did
 not measure this — hatched, always carries a reason) versus **N/A** (does not apply —
-blank, no colour). Three of the four consumers are egress-only and hold no forwarded port
-by design; amber there would tell three working consumers they need attention.
+blank, no colour). The shared gateway needs no forwarded port.
 
-The page never writes. These CRs are Flux-managed, so a spec write is drift Flux reverts,
-and a UI-set `rotation.trigger` would re-fire on every reconcile.
+Authenticated administrators can change schedule status. Flux owns the spec.
 
 ## Traps
 

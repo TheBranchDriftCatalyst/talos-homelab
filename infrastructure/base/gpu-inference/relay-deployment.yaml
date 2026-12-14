@@ -69,7 +69,7 @@ spec:
       containers:
         # ── the tunnel ────────────────────────────────────────────────────────
         - name: tunnel
-          image: amazon/aws-cli:2.31.24
+          image: amazon/aws-cli:2.43.7
           command: ["/bin/bash", "-c"]
           args:
             - |
@@ -117,7 +117,11 @@ spec:
               valueFrom: {secretKeyRef: {name: gpu-relay-creds, key: password}}
           resources:
             requests: {cpu: 25m, memory: 128Mi}
-            limits: {memory: 512Mi}
+            # 512Mi -> 1Gi. aws-cli 2.43.7 (bumped from 2.31.24 by PR #11) OOMKills during
+            # the startup `dnf install` of the SSM plugin -- AL2023's dnf needs more
+            # transient memory than the old base. Steady state is ~54Mi, so this is
+            # headroom for the install phase only, not running cost.
+            limits: {memory: 1Gi}
         # ── localhost -> pod IP ───────────────────────────────────────────────
         - name: proxy
           image: alpine/socat:1.8.1.3

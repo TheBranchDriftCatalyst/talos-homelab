@@ -1,7 +1,5 @@
 ---
-# Secure Chrome - VPN-protected Chrome browser via Kasm
-# All traffic routed through gluetun VPN sidecar (Germany exit)
-# Access: https://securechrome.talos00
+# Application egress is restricted to the shared HTTP proxy by proxy-clients.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,30 +10,7 @@ metadata:
     app.kubernetes.io/component: vpn-browser
 spec:
   replicas: 1
-  # Recreate, NOT the default RollingUpdate. A replicas:1 Deployment with the default
-  # strategy still surges ONE extra pod (maxSurge 25% -> ceil(0.25) = 1), so every single
-  # rollout briefly runs TWO live gluetun peers presenting the SAME WireGuard key.
-  #
-  # ProtonVPN identifies a peer solely by its key and kills duplicate sessions, so that
-  # overlap is a real collision -- the same mechanism that churned qBittorrent's forwarded
-  # port at:
-  #
-  # <!-- docs:gen:metric-port-churn-contention -->
-
-  # 29.6 changes/hour contended, 2.3/hour free (13x) — measured
-  # verified@2026-12-08, now DECAYED (infrastructure/base/vpn-gateway
-  # changed 2026-12-09, verified 2026-12-08): treat this as history, not a
-  # current reading. Re-run `72h of Loki rotation events cross-referenced
-  # against gluetun po…` and restamp before relying on it.
-
-  # <!-- /docs:gen:metric-port-churn-contention -->
-  #
-  # It is brief, which is exactly why it was never noticed: it shows up as a tunnel that
-  # takes an oddly long time to settle after a deploy, not as an error.
-  #
-  # The cost is a few seconds of downtime per rollout instead of a seamless handover. For a
-  # single-replica VPN sidecar there was never a real handover anyway -- both pods fight
-  # over one identity and one of them loses.
+  # Avoid overlapping writers and keep cutover to one pod at a time.
   strategy:
     type: Recreate
   selector:
@@ -46,8 +21,11 @@ spec:
       labels:
         app.kubernetes.io/name: secure-chrome
         app.kubernetes.io/component: vpn-browser
-        vpn-gateway.io/rotation: disabled
+        vpn-gateway.io/egress: proxy
     spec:
+      automountServiceAccountToken: false
+      # Use the Service IP so clients need no DNS or direct Internet access.
+      enableServiceLinks: true
       # fsGroup so the .cache emptyDir below is writable by kasm-user (1000).
       # Without it an emptyDir mounts root-owned 0755 and Chrome cannot write
       # its own cache — it would start and then behave worse than before.
@@ -61,27 +39,34 @@ spec:
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
-      # Init containers for setup
       initContainers:
-        # Clean up stale WireGuard routing rules before gluetun starts
-        - name: cleanup-routes
-          image: busybox:1.36
+        - name: proxy-config
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           securityContext:
+            allowPrivilegeEscalation: false
             capabilities:
-              add: [NET_ADMIN]
-          command:
-            - /bin/sh
-            - -c
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 5m, memory: 4Mi}
+            limits: {memory: 32Mi}
+          command: ["/bin/sh", "-ec"]
+          args:
             - |
-              echo "Flushing stale wireguard routing table 51820..."
-              ip route flush table 51820 2>/dev/null || true
-              ip -6 route flush table 51820 2>/dev/null || true
-              while ip rule del table 51820 2>/dev/null; do :; done
-              while ip -6 rule del table 51820 2>/dev/null; do :; done
-              echo "Cleanup complete"
+              proxy="http://${GLUETUN_SERVICE_HOST:?missing gluetun Service}:8080"
+              cat > /policy/vpn.json <<EOF
+              {
+                "ProxySettings": {"ProxyMode": "fixed_servers", "ProxyServer": "$proxy"},
+                "DnsOverHttpsMode": "off",
+                "QuicAllowed": false,
+                "WebRtcIPHandling": "disable_non_proxied_udp"
+              }
+              EOF
+          volumeMounts:
+            - name: proxy-policy
+              mountPath: /policy
         # Fix permissions on NFS mount for kasm_user (uid 1000)
         - name: fix-permissions
-          image: busybox:1.36
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           securityContext:
             runAsUser: 0
           command:
@@ -96,88 +81,6 @@ spec:
             - name: chrome-data
               mountPath: /home/kasm-user
       containers:
-        # Gluetun VPN sidecar
-        - name: gluetun
-          image: qmcgaw/gluetun:v3.41.3  # pinned 2026-05-09 — :latest had breaking DNS validation change
-          securityContext:
-            capabilities:
-              add: [NET_ADMIN]
-          lifecycle:
-            preStop:
-              exec:
-                command:
-                  - /bin/sh
-                  - -c
-                  - |
-                    ip route flush table 51820 2>/dev/null || true
-                    ip -6 route flush table 51820 2>/dev/null || true
-                    while ip rule del table 51820 2>/dev/null; do :; done
-                    while ip -6 rule del table 51820 2>/dev/null; do :; done
-          env:
-            - name: VPN_SERVICE_PROVIDER
-              value: "protonvpn"
-            - name: VPN_TYPE
-              value: "wireguard"
-            - name: WIREGUARD_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  # OPERATOR-MANAGED AND EXCLUSIVE. Was protonvpn-credentials/se-de-1 -- one of
-                  # four hand-made pool keys shared across four consumers. The VPNConsumer for this
-                  # workload has declared protonvpn-v3/secure-chrome since the v3 cutover, so until this line
-                  # changed the operator was managing a key THE POD DID NOT USE: any mint or rotation
-                  # landed somewhere this container never reads, and the operator's view of which key
-                  # is live diverged silently from reality.
-                  #
-                  # Do not point another pod at this key, and do not add this Secret to any rotation
-                  # pool. The operator owns it; a second holder reintroduces the collision.
-                  name: protonvpn-v3
-                  key: secure-chrome
-            - name: WIREGUARD_ADDRESSES
-              value: "10.2.0.2/32"
-            - name: SERVER_COUNTRIES
-              value: "Germany"
-            - name: HTTPPROXY
-              value: "off"
-            - name: SHADOWSOCKS
-              value: "off"
-            - name: FIREWALL_OUTBOUND_SUBNETS
-              value: "10.244.0.0/16,10.96.0.0/12"
-            - name: FIREWALL_INPUT_PORTS
-              value: "6901,8000"  # Kasm web UI, gluetun control
-            - name: HTTP_CONTROL_SERVER_ADDRESS
-              value: "0.0.0.0:8000"
-            - name: HTTP_CONTROL_SERVER_AUTH
-              value: "false"
-            - name: HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE
-              value: '{"auth":"none"}'
-            - name: LOG_LEVEL
-              value: "info"
-            - name: DOT
-              value: "off"
-            - name: DOT_IPV6
-              value: "off"
-            # Healthcheck settings - more resilient to rotation
-            - name: HEALTH_VPN_DURATION_INITIAL
-              value: "30s"  # Wait 30s before first healthcheck (default 6s)
-            - name: HEALTH_VPN_DURATION_ADDITION
-              value: "15s"  # Add 15s after each failure (default 5s)
-            - name: HEALTH_SUCCESS_WAIT_DURATION
-              value: "10s"  # Wait between success checks
-            - name: HEALTH_TARGET_ADDRESS
-              value: "1.1.1.1:443"  # Use IP instead of DNS hostname
-          livenessProbe:
-            httpGet:
-              path: /v1/vpn/status
-              port: 8000
-            initialDelaySeconds: 60
-            periodSeconds: 30
-            timeoutSeconds: 10
-            failureThreshold: 5
-          resources:
-            requests:
-              memory: "64Mi"
-              cpu: "25m"
-
         # Kasm Chrome browser
         - name: chrome
           image: kasmweb/chrome:1.19.0
@@ -252,6 +155,10 @@ spec:
               # pod's QoS class and make it OOM-killable mid-session.
               gpu.intel.com/i915: 1
           volumeMounts:
+            - name: proxy-policy
+              mountPath: /etc/opt/chrome/policies/managed/vpn.json
+              subPath: vpn.json
+              readOnly: true
             - name: shm
               mountPath: /dev/shm
             - name: chrome-data
@@ -278,6 +185,8 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 10
       volumes:
+        - name: proxy-policy
+          emptyDir: {}
         # Shared memory for Chrome (prevents crashes)
         - name: shm
           emptyDir:

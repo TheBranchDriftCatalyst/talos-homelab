@@ -13,6 +13,7 @@ Needs `kubectl` (context = the cluster) on PATH. Probes run through pods (the pr
 only). Exit-IP truth = actual egress (gluetun's control-API public_ip is empty).
 """
 import base64
+import json
 import os
 import re
 import sys
@@ -36,9 +37,6 @@ HOME_WAN = os.environ.get("VPN_HOME_WAN", "108.64.138.156")  # a home-WAN egress
 MAX_ROTATION_DOWNTIME_S = float(os.environ.get("VPN_MAX_ROTATION_S", "20"))
 MAX_RECOVERY_S = float(os.environ.get("VPN_MAX_RECOVERY_S", "90"))
 DESTRUCTIVE_ENV = "VPN_DR_DESTRUCTIVE"
-# exit surfaces (per-pod sidecars). gluetun-exporter (busybox) shares the pod netns + has wget.
-SIDECAR = {"deploy": "securexng", "probeContainer": "gluetun-exporter", "vpnContainer": "gluetun"}
-
 CANARY = "vpn-canary"
 CANARY_YAML = str(Path(__file__).resolve().parent / "canary-pod.yaml")
 IPV4 = re.compile(r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})")
@@ -192,12 +190,12 @@ def test_proxy_egress_is_vpn_not_home_wan():
     assert is_public_ipv4(ip), f"proxy exit IP not a public IPv4: {ip or '(none)'}"
 
 
-def test_secure_chrome_excluded_from_rotation():
-    rot = dr.kubectl(
-        f'get deploy secure-chrome -n {NS} '
-        f'-o jsonpath="{{.spec.template.metadata.labels.vpn-gateway\\.io/rotation}}"', check=False)
-    M.record("secure-chrome excluded from rotation", rot, "disabled", rot == "disabled")
-    assert rot == "disabled", f"secure-chrome rotation label = {rot}"
+@pytest.mark.parametrize("name", ["secure-chrome", "securexng"])
+def test_proxy_clients_have_no_tunnel(name):
+    dep = json.loads(dr.kubectl(f"get deploy {name} -n {NS} -o json"))
+    template = dep["spec"]["template"]
+    assert template["metadata"]["labels"]["vpn-gateway.io/egress"] == "proxy"
+    assert all(c["name"] != "gluetun" for c in template["spec"]["containers"])
 
 
 def test_every_gluetun_pod_carries_stale_route_cleanup():

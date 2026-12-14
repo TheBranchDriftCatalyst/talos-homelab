@@ -582,7 +582,7 @@ HelmRelease, never the live cluster (git cannot see that; see
 
 - **Talos**: v1.13.9
 - **Kubernetes**: v1.36.4
-- **Cilium**: 1.20.0
+- **Cilium**: 1.20.5
 
 <!-- /docs:gen:versions-info -->
 

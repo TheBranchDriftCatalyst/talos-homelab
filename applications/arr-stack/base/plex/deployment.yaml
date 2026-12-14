@@ -25,13 +25,15 @@ spec:
     spec:
       hostNetwork: true # Required for Plex discovery
 
-      # GPU device access (Intel QSV on talos02-gpu)
       securityContext:
-        fsGroup: 44  # video group for /dev/dri access
+        fsGroup: 44  # group-owns PVC-mounted files; NOT what grants /dev/dri access
+        # (fsGroup doesn't apply to hostPath, and there is no hostPath here anymore --
+        # GPU access comes from supplementalGroups in overlays/gpu/plex-gpu-patch.yaml
+        # plus the gpu.intel.com/i915 device-plugin request)
       initContainers:
         # Migrate SQLite databases from NFS to local storage
         - name: migrate-db
-          image: busybox:latest
+          image: busybox:latest@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
           command: ["/bin/sh", "/scripts/migrate.sh"]
           env:
             - name: DB_SOURCE_PATH
@@ -47,12 +49,32 @@ spec:
               mountPath: /scripts
       containers:
         - name: plex
-          image: lscr.io/linuxserver/plex:latest
+          image: lscr.io/linuxserver/plex:latest@sha256:45555824a9d1559dea24d68a41fa2feed4dfccd584a87314530add33585451ea
           imagePullPolicy: Always
 
-          # Privileged for GPU device access
+          # NOT privileged: GPU device access comes from the gpu.intel.com/i915
+          # device-plugin request (overlays/gpu/plex-gpu-patch.yaml) plus the pod-level
+          # supplementalGroups: [44, 104] that same overlay adds (video/render groups
+          # that own /dev/dri/renderD128 on talos02-gpu: `crw-rw---- root video`).
+          # fsGroup above does NOT cover this -- fsGroup ownership changes are skipped
+          # for hostPath volumes -- supplementalGroups is what actually grants it.
+          #
+          # Verified empirically against the REAL running image (TALOS-nj1r,
+          # 2026-12-13): ran linuxserver/plex's own bundled "Plex Transcoder" binary
+          # with its real downloaded iHD VAAPI driver, unprivileged, with this exact
+          # securityContext (privileged: false, default capabilities, PUID/PGID=1000,
+          # supplementalGroups [44,104]) -- h264_vaapi hardware-encoded test frames
+          # through /dev/dri/renderD128 on talos02-gpu, byte-identical result to the
+          # same command run against the live privileged production pod. No extra
+          # capability (SYS_ADMIN etc.) was needed. capabilities: drop ALL was NOT
+          # tested -- linuxserver's s6-overlay init does its own chown/chgrp dance on
+          # /config via PUID/PGID (needs CAP_CHOWN/CAP_FOWNER as root during startup,
+          # confirmed in the startup log: "adding /dev/dri/card0 to group video"), so
+          # dropping all capabilities is left for a follow-up ticket to verify properly
+          # rather than risking this one on an unverified capability set.
           securityContext:
-            privileged: true
+            privileged: false
+            allowPrivilegeEscalation: false
 
           env:
             - name: PUID
@@ -70,9 +92,12 @@ spec:
               containerPort: 32400
               protocol: TCP
           volumeMounts:
-            # GPU device for hardware transcoding (Intel QSV)
-            - name: dri
-              mountPath: /dev/dri
+            # No /dev/dri hostPath mount -- gpu.intel.com/i915 (overlays/gpu/
+            # plex-gpu-patch.yaml) injects the device nodes directly, and hostPath
+            # was the only reason the tdarr/media namespace couldn't run under PSA
+            # baseline. Verified empirically (TALOS-nj1r fix round 2, 2026-12-13):
+            # Plex's own "Plex Transcoder" binary hardware-encoded h264_vaapi with
+            # zero hostPath volumes defined.
             - name: config
               mountPath: /config
             # Synology media libraries (read/write for Plex to update metadata)
@@ -113,11 +138,7 @@ spec:
               cpu: 50m
               memory: 256Mi
       volumes:
-        # GPU device for Intel QSV transcoding
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: Directory
+        # No dri hostPath volume -- removed, see volumeMounts comment above.
         - name: config
           persistentVolumeClaim:
             claimName: plex-config

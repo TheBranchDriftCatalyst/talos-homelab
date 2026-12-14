@@ -43,24 +43,24 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: collector
-          image: registry.talos00/talos00-registry/bt-collector:latest
+          image: registry.talos00/talos00-registry/bt-collector:latest@sha256:7d752019e3e21a6c6e848808aae7505dc63a9b9198b0e5aa8244a34891d0391a
           imagePullPolicy: Always
           args: ["-listen=:8080"]
           ports:
             - { name: http, containerPort: 8080 }
           env:
             # CNPG publishes this secret; the composite wires it up. Never hardcode.
-            - { name: PGHOST,     valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: host     } } }
-            - { name: PGUSER,     valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: username } } }
+            - { name: PGHOST, valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: host } } }
+            - { name: PGUSER, valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: username } } }
             - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: password } } }
-            - { name: PGDATABASE, valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: dbname   } } }
+            - { name: PGDATABASE, valueFrom: { secretKeyRef: { name: bt-radar-postgres-app, key: dbname } } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
           resources:
             requests: { cpu: 25m, memory: 96Mi }
-            limits:   { memory: 256Mi }
+            limits: { memory: 256Mi }
           readinessProbe:
             httpGet: { path: /healthz, port: http }
             initialDelaySeconds: 3
