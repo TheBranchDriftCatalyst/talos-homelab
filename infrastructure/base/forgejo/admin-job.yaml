@@ -72,33 +72,76 @@ spec:
                   --email panda@catalyst.local --password "$${ADMIN_PW}" --must-change-password=false
                 echo "    admin 'panda' created"
               fi
+              # ---------------------------------------------------------------------------
+              # Authentik OIDC auth source — CONVERGING, not create-once.
+              #
+              # WHY IT CONVERGES. Forgejo login sources are DATABASE ROWS: there is no
+              # app.ini key, no CRD, nothing Flux can reconcile. So this Job is the only
+              # thing that can assert their contents. It used to only ADD (skip when
+              # `admin auth list` already showed authentik), which meant a wrong value in
+              # the DB was permanent -- and one was: the discovery URL sat at
+              # http://auth.talos00/... from 2026-08-08 until 2026-12-14, breaking SSO,
+              # and editing this file could not repair it. Now every run re-asserts the
+              # URL from git, so the row cannot silently diverge from the manifest again.
+              #
+              # THE ADMIN USER ABOVE IS DELIBERATELY NOT CONVERGED. Re-asserting a user
+              # would re-assert a PASSWORD on every reconcile, which is a different and
+              # much worse behaviour. Converge config, never credentials.
+              #
+              # WHY THE PUBLIC HOST. Authentik builds its discovery document's endpoint
+              # URLs from the Host it is reached on, and in-cluster auth.talos00 resolves
+              # straight to svc/authentik-server, BYPASSING Traefik -- so discovery handed
+              # browsers plaintext http://auth.talos00/application/o/authorize/..., which
+              # starts the flow on a different registrable domain from
+              # forge.knowledgedump.space, and flow context does not survive that hop.
+              # auth.knowledgedump.space is right for BOTH halves: CoreDNS rewrites it to
+              # the Traefik ClusterIP so pod-side token/userinfo calls stay in-cluster,
+              # while the browser gets public HTTPS on the same registrable domain as
+              # ROOT_URL -- which is what SameSite requires.
+              #
+              # NO INLINE COMMENTS INSIDE THE COMMANDS BELOW. A `#` line between
+              # backslash-continued arguments comments out the REST of the logical line,
+              # silently dropping every flag after it. That was briefly live in this file.
+              # ---------------------------------------------------------------------------
+              OIDC_DISCOVERY=https://auth.knowledgedump.space/application/o/forgejo/.well-known/openid-configuration
+              OIDC_SCOPES="openid email profile"
+
               echo "==> ensure Authentik OIDC auth source"
               if [ -z "$${OIDC_SECRET}" ]; then
                 echo "    OIDC secret not set (1Password forgejo.oidc-client-secret) — skipping"
-              elif forgejo -c "$$CFG" admin auth list 2>/dev/null | awk '{print $$2}' | grep -qx authentik; then
-                echo "    oauth source 'authentik' already exists"
               else
-                forgejo -c "$$CFG" admin auth add-oauth --name authentik \
-                  --provider openidConnect --key forgejo --secret "$${OIDC_SECRET}" \
-                  # PUBLIC host over HTTPS, not http://auth.talos00 (stale since 2026-08-08,
-                  # fixed 2026-12-14). Authentik builds its discovery document's endpoint URLs
-                  # from the Host it is reached on, and in-cluster auth.talos00 resolves
-                  # STRAIGHT TO svc/authentik-server, bypassing Traefik -- so discovery handed
-                  # browsers plaintext http://auth.talos00/application/o/authorize/..., starting
-                  # the flow on a different registrable domain from forge.knowledgedump.space.
-                  # Flow context does not survive that hop and login failed.
-                  #
-                  # auth.knowledgedump.space works for BOTH halves: CoreDNS rewrites it to the
-                  # Traefik ClusterIP so the pod-side token/userinfo calls stay in-cluster, while
-                  # the browser gets public HTTPS on the same registrable domain as ROOT_URL --
-                  # which is what SameSite requires.
-                  #
-                  # NOTE this Job only ADDS (it skips when `admin auth list` already shows
-                  # authentik), so changing this line does NOT repair an existing login source.
-                  # An already-bootstrapped cluster needs `admin auth update-oauth --id <n>`.
-                  --auto-discover-url https://auth.knowledgedump.space/application/o/forgejo/.well-known/openid-configuration \
-                  --scopes "openid email profile" \
-                  --group-claim-name groups --admin-group forgejo-admins
-                echo "    oauth source 'authentik' added"
+                # The id is LOOKED UP, never hardcoded: it is 1 on this cluster but a
+                # rebuilt one can differ, and updating the wrong id would silently
+                # reconfigure some other login source.
+                AUTH_ID=$$(forgejo -c "$$CFG" admin auth list 2>/dev/null \
+                  | awk '$$2 == "authentik" { print $$1 }' | head -1)
+                if [ -n "$${AUTH_ID}" ]; then
+                  echo "    oauth source 'authentik' exists (id $${AUTH_ID}) — converging"
+                  forgejo -c "$$CFG" admin auth update-oauth --id "$${AUTH_ID}" \
+                    --name authentik \
+                    --provider openidConnect \
+                    --key forgejo \
+                    --secret "$${OIDC_SECRET}" \
+                    --auto-discover-url "$${OIDC_DISCOVERY}" \
+                    --scopes "$${OIDC_SCOPES}" \
+                    --group-claim-name groups --admin-group forgejo-admins
+                  echo "    converged -> $${OIDC_DISCOVERY}"
+                else
+                  forgejo -c "$$CFG" admin auth add-oauth --name authentik \
+                    --provider openidConnect \
+                    --key forgejo \
+                    --secret "$${OIDC_SECRET}" \
+                    --auto-discover-url "$${OIDC_DISCOVERY}" \
+                    --scopes "$${OIDC_SCOPES}" \
+                    --group-claim-name groups --admin-group forgejo-admins
+                  echo "    oauth source 'authentik' added"
+                fi
+                # Forgejo CACHES login sources in memory at startup, so converging the row
+                # is NOT enough for a running pod -- the 2026-12-14 fix needed a restart
+                # before the change took effect. The Job cannot restart the Deployment
+                # (and should not hold that RBAC), so it says so loudly instead.
+                echo "    NOTE: a running Forgejo caches login sources; restart the pod"
+                echo "          (kubectl delete pod -n forgejo -l app.kubernetes.io/name=forgejo)"
+                echo "          if the discovery URL changed."
               fi
               echo "==> done"
