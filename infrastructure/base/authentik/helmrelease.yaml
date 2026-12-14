@@ -64,13 +64,29 @@ spec:
         # the outposts and CNPG's own backends -- which is how the pool was exhausted at
         # 22:46-22:49 on FLAT traffic (17-32 req/min, so not a load spike).
         #
-        # ARITHMETIC: workers x threads = connections per pod. 4 x 4 = 16 per replica,
-        # 32 for the pair, plus ~5 LISTEN connections the worker holds by design. That is
-        # a bounded ~37 against 200 instead of a number that changes when a pod reschedules.
+        # WHAT THIS DOES AND DOES NOT FIX -- corrected 2026-12-14 after measuring, because
+        # the first version of this comment claimed an arithmetic that is WRONG.
         #
-        # 4 workers x 4 threads is 16 concurrent requests per replica, 32 across the pair,
-        # against measured traffic of 17-32 requests per MINUTE. Headroom is not the
-        # constraint here; determinism is.
+        # It does NOT bound the Postgres connection count. The claim was "workers x threads
+        # = connections per pod, so 4 x 4 = 16 per replica, ~37 total". Measured after
+        # rollout with workers:4 provably in effect (ak dump_config reports web.workers: 4):
+        # the count climbed 68 -> 103 -> 117 and sat near 114, i.e. unchanged. Connections
+        # are not held per worker.
+        #
+        # THE ACTUAL DRIVER is the Django cache and channels layers, which on this version
+        # run ON POSTGRES, not on the configured Dragonfly: 85 of the idle backends last ran
+        #   SELECT cache_key, value, expires FROM django_postgres_cache_cacheentry
+        # with the rest on django_channels_postgres and LISTEN channels_messages. So the
+        # ceiling tracks CACHE AND CHANNEL traffic, and no gunicorn setting bounds it.
+        # Tracked separately; do not treat this value as the remedy.
+        #
+        # IT IS KEPT ANYWAY, on its own merits: the default auto-sizes from CPU count with
+        # no CPU limit set, so each pod's concurrency was decided by whichever node it
+        # landed on (talos06/16cpu vs talos01/12cpu gave 53 vs 40 connections before this
+        # change -- a real correlation, just not of the thing that matters). 4 workers x 4
+        # threads is 16 concurrent requests per replica against traffic measured in requests
+        # per MINUTE, so this costs nothing and makes the pod's behaviour the same wherever
+        # it schedules.
         workers: 4
       redis:
         # Points at the Dragonfly cache `authentik-cache` (dragonfly.yaml,
