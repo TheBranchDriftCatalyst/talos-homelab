@@ -76,35 +76,23 @@ vars:
   # an env var instead of a CLI var.
   DOCSGEN_CONFIG:
     sh: echo "${DOCSGEN_CONFIG:-dev/docsgen-config}"
-  # Absolutized ONCE, here, and used by every guard and every -config invocation below —
-  # they must resolve the identical string or they can disagree. DOCSGEN_CONFIG may
-  # arrive relative (the default, or a relative override) or already absolute (an
-  # absolute override); blindly prefixing "$PWD/" in each call site — the previous bug —
-  # mangled an already-absolute value into "$PWD/<that absolute path>", which docsgen
-  # could not find, so it fell back to its own built-in defaults (0 artifacts) and still
-  # exited 0. Normalizing here means the guard that checks the file and the flag that
-  # gets passed to the binary can never point at two different places.
   #
-  # SINGLE-QUOTED, and that is the whole point of this line. The template value is pasted
-  # in as literal shell SOURCE before any guard runs, so inside double quotes a value of
-  # `$(whoami)` would be COMMAND-SUBSTITUTED here during normalization -- executing, and
-  # then handing the guard downstream the substituted RESULT instead of the path someone
-  # actually passed, so the metacharacter check would inspect something that no longer
-  # contained any metacharacters. Single quotes suppress every expansion, so normalization
-  # and validation both see the literal string.
+  # THERE IS DELIBERATELY NO DOCSGEN_CONFIG_ABS VAR. Absolutizing here meant
+  # interpolating the value into a `sh:` block, i.e. handing it to the shell as SOURCE
+  # before any guard could inspect it -- and no quoting style closes that:
+  #   "{{.DOCSGEN_CONFIG}}"  -> $(...) substituted outright
+  #   '{{.DOCSGEN_CONFIG}}'  -> a payload ending in '$(...)' closes the quote, executes,
+  #                             and normalizes back to the valid default, so it passes
+  # Both verified by hand 2026-12-14. Normalization and validation now live in
+  # dev/docsgen-config-path.sh, and every task passes DOCSGEN_CONFIG through `env:`, which
+  # go-task sets as a real environment variable rather than pasting into the script --
+  # also verified, with the same probe.
   #
-  # The one sequence single quotes cannot contain is a single quote, which would close the
-  # literal early. Rather than pretend otherwise, the guard in _require-config rejects `'`
-  # along with the other metacharacters, so such a value fails loudly instead of being
-  # silently reinterpreted. A config path containing a quote is not a real use case; a
-  # config path that silently becomes a different path is a real hazard.
-  DOCSGEN_CONFIG_ABS:
-    sh: |
-      cfg='{{.DOCSGEN_CONFIG}}'
-      case "$cfg" in
-        /*) echo "$cfg" ;;
-        *) echo "$PWD/$cfg" ;;
-      esac
+  # Absolutizing still happens exactly ONCE, inside that helper, because the guard that
+  # checks the file and the flag passed to the binary must resolve the identical string or
+  # they can disagree -- and prefixing "$PWD/" at each call site, an earlier bug, mangled
+  # an already-absolute override into "$PWD/<absolute path>", which docsgen could not find,
+  # so it fell back to its defaults and still exited 0.
 
 tasks:
   default:
@@ -164,111 +152,124 @@ tasks:
   # "no artifacts configured" and every lint/check/generate call then reports a hollow
   # PASS (0 artifacts, 0 drift) instead of failing. A drift gate that passes by not
   # looking at anything is worse than one that fails loudly.
+  # Internal: every task below that needs the config depends on this. It validates and
+  # resolves the path through the shared helper, so a bad value fails ONCE, loudly, with
+  # the remedy named -- rather than reaching docsgen, which treats a config it cannot load
+  # as zero artifacts and still exits 0 (TALOS-2a98). A drift gate that passes by not
+  # looking at anything is worse than one that fails.
   _require-config:
     internal: true
     env:
-      DOCSGEN_CONFIG_ABS: "{{.DOCSGEN_CONFIG_ABS}}"
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
     cmds:
-      - cmd: |
-          set -euo pipefail
-          case "$DOCSGEN_CONFIG_ABS" in
-            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*"'"*|*$'\n'*)
-              echo "DOCSGEN_CONFIG contains shell metacharacters, refusing: $DOCSGEN_CONFIG_ABS" >&2
-              exit 1 ;;
-          esac
-          if [ ! -f "$DOCSGEN_CONFIG_ABS/config.yaml" ]; then
-            echo "docsgen config not found at $DOCSGEN_CONFIG_ABS/config.yaml" >&2
-            echo "This repo's config.yaml is missing, renamed, or moved. Restore it" >&2
-            echo "at that path, or set DOCSGEN_CONFIG (env var or CLI var, either" >&2
-            echo "relative or absolute) to wherever it now lives." >&2
-            exit 1
-          fi
+      - cmd: dev/docsgen-config-path.sh >/dev/null
 
-  # THE TWO GATE TASKS ASSERT THEY ACTUALLY LOOKED AT SOMETHING.
-  #
-  # _require-config proves the file exists when the guard runs; it cannot prove the file
-  # is still there, still readable and still parseable when docsgen opens it a moment
-  # later. And on ANY of those failures docsgen falls back to its built-in defaults --
-  # zero artifacts -- prints "no artifacts configured", and EXITS 0. That is a gate which
-  # passes by not looking, the single worst failure mode a gate can have, because it is
-  # indistinguishable from a clean tree in CI output and in the exit code alike.
-  #
-  # Reproduced by hand on 2026-12-14: passing -config as the config FILE rather than its
-  # DIRECTORY (an easy typo, and what the flag name invites) produced exactly that --
-  # "no artifacts configured", exit 0, nothing checked.
-  #
-  # So these two tasks require the run to NAME at least one artifact. The real fix is for
-  # docsgen itself to exit non-zero on a config it cannot load (TALOS-2a98); this is the
-  # belt that stops a silent pass reaching a blocking gate before that lands. Keep it
-  # even afterwards -- it costs one grep and it fails CLOSED.
   generate:
-    env:
-      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
-      DOCSGEN_CONFIG_ABS: "{{.DOCSGEN_CONFIG_ABS}}"
     desc: "Write the generated documentation artifacts"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
       - cmd: |
           set -euo pipefail
-          out="$("$PWD/$DOCSGEN_BIN" generate -root "$PWD" -config "$DOCSGEN_CONFIG_ABS")"
+          cfg="$(dev/docsgen-config-path.sh)"
+          out="$("$PWD/$DOCSGEN_BIN" generate -root "$PWD" -config "$cfg")"
           printf '%s\n' "$out"
-          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$DOCSGEN_CONFIG_ABS"
+          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$cfg"
 
   check:
-    env:
-      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
-      DOCSGEN_CONFIG_ABS: "{{.DOCSGEN_CONFIG_ABS}}"
     desc: "Fail if a generated artifact is out of date (writes nothing)"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
       - cmd: |
           set -euo pipefail
-          # `check` exits non-zero on drift, which is the POINT -- capture the output and
-          # the status separately so a drift failure still reaches the artifact assertion
-          # and still propagates its own exit code.
+          cfg="$(dev/docsgen-config-path.sh)"
+          # `check` exits non-zero on drift, which is the POINT -- capture output and
+          # status separately so a drift failure still reaches the artifact assertion and
+          # still propagates its own exit code.
           set +e
-          out="$("$PWD/$DOCSGEN_BIN" check -root "$PWD" -config "$DOCSGEN_CONFIG_ABS" 2>&1)"
+          out="$("$PWD/$DOCSGEN_BIN" check -root "$PWD" -config "$cfg" 2>&1)"
           rc=$?
           set -e
           printf '%s\n' "$out"
-          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$DOCSGEN_CONFIG_ABS"
+          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$cfg"
           exit $rc
 
   lint:
     desc: "Run every enabled documentation rule"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" lint -root "$PWD" -config "$cfg"
 
   links:
     desc: "Broken internal links only"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - '{{.DOCSGEN_BIN}} links -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" links -root "$PWD" -config "$cfg"
 
   components:
     desc: "Component inventory — slug, README presence, nested-kustomization count"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - '{{.DOCSGEN_BIN}} components -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" components -root "$PWD" -config "$cfg"
 
   frontmatter:
     desc: "Docs with no frontmatter — the migration worklist"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - '{{.DOCSGEN_BIN}} frontmatter -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" frontmatter -root "$PWD" -config "$cfg"
 
   stale:
     desc: "Docs whose covered code has moved ahead of them"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - '{{.DOCSGEN_BIN}} stale -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}"'
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" stale -root "$PWD" -config "$cfg"
 
   rule:
     desc: "Run a single rule, e.g. task docs:rule -- component-shape"
     deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - '{{.DOCSGEN_BIN}} lint -root "$PWD" -config "{{.DOCSGEN_CONFIG_ABS}}" -rule {{.CLI_ARGS}}'
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" lint -root "$PWD" -config "$cfg" -rule {{.CLI_ARGS}}
 
   clean:
     desc: "Remove the built binary"
