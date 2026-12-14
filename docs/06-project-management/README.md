@@ -17,9 +17,10 @@ kept in sync. What belongs here is design and process reasoning that a ticket ca
 
 <!-- docs:gen:nav -->
 
-| Doc                                                                  | What it covers                                                                                                                                                                        |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [memory-knowledge-architecture.md](memory-knowledge-architecture.md) | The project does not have a memory problem, it has a routing problem — every fact needs exactly one authoritative home and a promotion ladder that ends in a test rather than a note. |
+| Doc                                                                  | What it covers                                                                                                                                                                            |
+| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [docsgen-extraction-followups.md](docsgen-extraction-followups.md)   | The nine follow-ups left open when the documentation generator was extracted into catalyst-agentic-docx, with the beads ids and enough detail to re-file them if the working set is lost. |
+| [memory-knowledge-architecture.md](memory-knowledge-architecture.md) | The project does not have a memory problem, it has a routing problem — every fact needs exactly one authoritative home and a promotion ladder that ends in a test rather than a note.     |
 
 <!-- /docs:gen:nav -->
 

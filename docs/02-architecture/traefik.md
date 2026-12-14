@@ -69,22 +69,85 @@ kubectl port-forward -n traefik svc/traefik-metrics 9100:9100
 Many of these also have a `websecure` twin, so `https://<host>` works too (wildcard cert
 from the default `TLSStore`). Hosts under `*.priv.talos00` are the LAN-only / SSO hierarchy.
 
+Every row below carries `gethomepage.dev/enabled: "true"` and is projected from its own
+IngressRoute (or Service) manifest — `match: Host(...)` plus the `gethomepage.dev/*`
+annotations, the SAME two facts the live catalyst navbar reads. A service missing from this
+table has not opted into that board, which is a fact about the service, not a gap in the
+table:
+
+<!-- docs:gen:service-urls -->
+
+| Name             | URL                                  | Group          | Description                                                |
+| ---------------- | ------------------------------------ | -------------- | ---------------------------------------------------------- |
+| Haven            | https://haven.talos00                | Apps           | Self-hosted Discord replacement                            |
+| IRC              | https://irc.talos00                  | Apps           | The Lounge — IRC client + bouncer                          |
+| openGym          | https://opengym.talos00              | Apps           | Gym & body-weight tracker                                  |
+| BookOrbit        | https://bookorbit.talos00            | Books & Comics | Ebook / Audiobook / Comic Library + Reader                 |
+| DbGate           | https://dbgate.talos00               | Databases      | Web database manager                                       |
+| MeTube           | https://metube.talos00               | Downloads      | yt-dlp web downloader                                      |
+| TubeSync         | https://tubesync.talos00             | Downloads      | Channel/playlist sync to media library                     |
+| Youtarr          | https://youtarr.talos00              | Downloads      | YouTube channel/playlist sync to Plex                      |
+| Apache Guacamole | https://guacamole.talos00            | Gaming         | Clientless remote desktop gateway                          |
+| Windows VNC      | https://windows-vnc.talos00          | Gaming         | noVNC console for the Windows gameserver VM                |
+| Home Assistant   | https://homeassistant.talos00        | Home & Tools   | Home Automation                                            |
+| Homepage         | http://homepage.talos00              | Home & Tools   | The god-view dashboard across every board                  |
+| Headlamp         | https://headlamp.talos00             | Home & Tools   | Kubernetes Dashboard                                       |
+| Kube Ops View    | https://kube-ops-view.talos00        | Home & Tools   | Cluster Visualizer                                         |
+| SearXNG          | https://securexng.talos00            | Home & Tools   | Private metasearch, egressing through the VPN gateway      |
+| Zipline          | https://zip.talos00                  | Home & Tools   | File and screenshot host (LAN surface)                     |
+| Frigate          | https://frigate.talos00              | Home & Tools   | NVR with realtime object detection                         |
+| Linkwarden       | https://linkwarden.talos00           | Home & Tools   | Bookmark & link archive                                    |
+| OmniTools        | https://omnitools.talos00            | Home & Tools   | Self-hosted utility toolbox                                |
+| Scrypted         | https://scrypted.talos00             | Home & Tools   | NVR / smart-home camera hub                                |
+| Catalyst VPN     | https://catalyst-vpn.talos00         | Infrastructure | VPN exit map, shared gateway health and rotation schedules |
+| ArgoCD           | https://argocd.talos00               | Infrastructure | GitOps Continuous Delivery                                 |
+| CrowdSec         | https://crowdsec.talos00             | Infrastructure | IPS decisions, alerts + metrics (local, pre-Console)       |
+| Forgejo          | https://forge.knowledgedump.space    | Infrastructure | Git forge + package registry (npm/PyPI/...)                |
+| MinIO            | https://minio.talos00                | Infrastructure | S3 Object Storage                                          |
+| Pi-hole          | http://pihole.talos00/admin          | Infrastructure | LAN DNS + ad-blocking (HA, active-follows-VIP)             |
+| Zot Registry     | https://registry.knowledgedump.space | Infrastructure | OCI registry (Nexus replacement)                           |
+| iocaine tarpit   | http://trap.talos00                  | Infrastructure | LLM/AI-crawler sinkhole maze                               |
+| Plex             | https://plex.talos00                 | Media          | Media Server                                               |
+| Jellyfin         | https://jellyfin.talos00             | Media          | Media Server (Open Source)                                 |
+| Stackarr         | https://stackarr.talos00             | Media          | Homelab Control Plane                                      |
+| Sonarr           | https://sonarr.talos00               | Media          | TV Series Management                                       |
+| Radarr           | https://radarr.talos00               | Media          | Movie Management                                           |
+| Readarr          | https://readarr.talos00              | Media          | Book & Audiobook Management                                |
+| Prowlarr         | https://prowlarr.talos00             | Media          | Indexer Manager                                            |
+| Seerr            | https://seerr.talos00                | Media          | Media Requests                                             |
+| Tautulli         | https://tautulli.talos00             | Media          | Plex Analytics                                             |
+| qBittorrent      | https://qbittorrent.talos00          | Media          | Torrent Client (VPN Protected)                             |
+| SABnzbd          | https://sabnzbd.talos00              | Media          | Usenet Downloader                                          |
+| Tdarr            | https://tdarr.talos00                | Media          | Media Transcoding                                          |
+| Maintainerr      | https://maintainerr.talos00          | Media          | Media Cleanup Automation                                   |
+| Pulsarr          | https://pulsarr.talos00              | Media          | Media Sync                                                 |
+| Posterizarr      | https://posterizarr.talos00          | Media          | Poster Overlay Generator                                   |
+| Posterr          | https://posterr.talos00              | Media          | Rotating poster wall for the media libraries               |
+| Grafana          | https://grafana.talos00              | Monitoring     | Dashboards & Visualization                                 |
+| Alloy            | http://otel.talos00                  | Monitoring     | OpenTelemetry Collector                                    |
+| HyperDX          | https://hyperdx.talos00              | Monitoring     | ClickStack log analytics (SQL over logs)                   |
+| Hubble           | https://hubble.talos00               | Monitoring     | Network Observability                                      |
+| Falco            | https://falco.talos00                | Security       | Runtime security alerts (falcosidekick UI)                 |
+| God's Eye View   | https://godseye.talos00              | Tools          | Live flights, ships and satellites on a 3D globe           |
+| OpenCharts       | https://opencharts.talos00           | Trading        | Charting + paper-trading terminal                          |
+
+<!-- /docs:gen:service-urls -->
+
+Not on the nav board (no `gethomepage.dev/enabled` annotation), reachable directly. This
+list is hand-kept and only for routes the projection above cannot see, so anything carrying
+the annotation belongs in the generated table instead — keeping a row in both is how the two
+disagree:
+
 ```bash
-# Infrastructure
-http://argocd.talos00           # ArgoCD GitOps controller
-http://grafana.talos00          # Grafana dashboards
-http://mimir.talos00            # Mimir (metrics — replaced Prometheus/kube-prometheus-stack)
-http://loki.talos00             # Loki (logs)
-http://hyperdx.talos00          # ClickStack / HyperDX (logs + traces — replaced Graylog)
-http://registry.talos00         # Zot OCI registry (replaced Nexus)
-http://hubble.talos00           # Cilium observability
-http://crowdsec.talos00         # CrowdSec IPS
+# Monitoring backends — deployed, but annotated with `gethomepage.dev/name` and NO
+# `enabled`, so the projection skips them. They were briefly documented nowhere at all.
+http://mimir.talos00            # Mimir — metrics backend (Prometheus-compatible API)
+http://loki.talos00             # Loki — log backend (LogQL API)
 
 # Testing
 http://whoami.talos00           # Whoami test service
 https://whoami-tls.talos00      # Whoami over TLS
 https://whoami-auth.talos00     # Whoami behind Authentik forward-auth
-http://homepage.talos00         # Homepage dashboard (also apps/arrs/data/home/infra/llm/obs.homepage.talos00)
 
 # LLM Stack
 http://openwebui.talos00        # Open WebUI
@@ -92,9 +155,7 @@ http://ollama.talos00           # Ollama API
 http://sillytavern.talos00      # SillyTavern chat
 
 # Infrastructure Control
-http://headlamp.priv.talos00    # Kubernetes dashboard (LAN-only hierarchy)
 http://goldilocks.talos00       # Resource recommendations
-http://kube-ops-view.talos00    # Cluster operations view
 ```
 
 ## Adding a New Service

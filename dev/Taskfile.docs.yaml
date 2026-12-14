@@ -1,22 +1,98 @@
-# Documentation linting and (later) generation.
+# Documentation linting and generation.
 #
-# The tool is a Go module at dev/docs-generator/ producing a `docsgen` binary. `task docs:build`
-# compiles it into dev/docs-generator/bin, which flake.nix's shellHook puts on PATH — so inside
-# the dev shell you can type `docsgen lint` directly from anywhere in the repo, and these tasks
-# are just the discoverable front door.
+# AS OF TALOS docx-phase-a, the tool itself no longer lives in this repo. It was lifted out
+# into a sibling repo, catalyst-agentic-docx (module github.com/TheBranchDriftCatalyst/
+# catalyst-agentic-docx), proven byte-identical against this repo's artifacts (30/30
+# unchanged, 0 drift) before the in-repo copy at dev/docs-generator/ was deleted. What
+# remains here is this repo's CONFIGURATION for that tool (dev/docsgen-config/config.yaml)
+# and the Taskfile front door that builds and drives it.
 #
-# The tool is deliberately self-contained and portable: dev/docs-generator/ can be copied into
-# another repo and works after editing config.yaml alone. That is why the build sets GOWORK=off
-# (a parent go.work in the surrounding workspace otherwise drags sibling modules in) and why
-# nothing in the Go knows this repo by name.
+# DOCSGEN_SRC points at the tool's source checkout. It defaults to ../catalyst-agentic-docx —
+# a sibling of this repo, which is where it actually lives on this machine — and can be
+# overridden with the DOCSGEN_SRC environment variable for any other checkout location. The
+# sibling repo has NO git remote yet, so this is deliberately a local path, never a `go get`
+# or module-proxy fetch that would fail offline or against an unpublished module.
+#
+# A fresh clone of talos-homelab WITHOUT that sibling checked out gets a named, actionable
+# error from `task docs:build` ("docsgen source not found at <path>/cmd/docsgen ...") rather
+# than a silent skip or an opaque `cd: no such file or directory`.
+#
+# `task docs:build` compiles cmd/docsgen FROM DOCSGEN_SRC into dev/bin/docsgen IN THIS repo,
+# which flake.nix's shellHook puts on PATH — so inside the dev shell you can type
+# `docsgen lint` directly from anywhere in the repo, and these tasks are just the
+# discoverable front door. GOWORK=off is still required: a parent go.work anywhere above
+# either checkout otherwise drags sibling modules into the build.
+#
+# -root AND -config ARE ALWAYS PASSED EXPLICITLY, never left to docsgen's own defaults.
+# Without -config, docsgen looks for config.yaml "alongside its own source" — which, now that
+# the source lives in catalyst-agentic-docx, would silently load THAT repo's config.yaml
+# instead of this repo's dev/docsgen-config/config.yaml. That exact mistake cost three
+# measurements during the split; every invocation below is explicit about both flags so it
+# cannot recur.
 #
 # `lint` and the report tasks never touch the repository. `generate` writes the whole-file
 # artifacts; `check` verifies them and writes nothing, which is the form a CI gate needs.
+#
+# TESTS: the unit + integration (ginkgo) suite moved with the tool and now lives entirely in
+# catalyst-agentic-docx — including its own testdata fixtures. There used to be
+# docs:test / docs:test:unit / docs:test:integration / docs:test:integration:keep / docs:test:go
+# targets here that `cd`'d into the vendored copy and ran its tests; they were deleted rather
+# than repointed at DOCSGEN_SRC, because running ANOTHER repo's test suite from THIS repo's
+# Taskfile is the wrong shape — this Taskfile does not own that code, cannot see its CI, and a
+# green/red result here would say nothing about the config in dev/docsgen-config/, only about
+# the tool itself. Run the tool's own tests from catalyst-agentic-docx directly (its README
+# documents `GOWORK=off go test ./...`).
 version: "3"
 
 vars:
-  SRC: dev/docs-generator
-  BIN: dev/docs-generator/bin/docsgen
+  # The default is resolved against the MAIN WORKTREE, not the current directory.
+  #
+  # `../catalyst-agentic-docx` means "a sibling of this repo", and in a linked git worktree
+  # (.claude/worktrees/<name>/) the current directory is three levels below the repo, so a
+  # plain relative default pointed at .claude/worktrees/catalyst-agentic-docx and every docs
+  # task failed with "docsgen source not found" while the checkout sat exactly where it was
+  # supposed to. git-common-dir names the shared .git for every worktree, so its
+  # grandparent is the main checkout regardless of where the task is invoked from.
+  #
+  # An explicit DOCSGEN_SRC still wins outright, and the guard in `build` still names the
+  # path it tried -- a wrong default that announces itself is recoverable; a silent one is
+  # how someone concludes the tool is broken.
+  DOCSGEN_SRC:
+    sh: |
+      if [ -n "${DOCSGEN_SRC:-}" ]; then echo "$DOCSGEN_SRC"; exit 0; fi
+      common=$(git rev-parse --git-common-dir 2>/dev/null) || common=""
+      if [ -n "$common" ]; then
+        main=$(cd "$common/.." 2>/dev/null && pwd) || main=""
+        if [ -n "$main" ] && [ -d "$main/../catalyst-agentic-docx" ]; then
+          (cd "$main/../catalyst-agentic-docx" && pwd); exit 0
+        fi
+      fi
+      echo "../catalyst-agentic-docx"
+  DOCSGEN_BIN: dev/bin/docsgen
+  # Sourced from the environment exactly like DOCSGEN_SRC above, for the same reason: a
+  # CLI var (`task docs:check DOCSGEN_CONFIG=...`) already overrides this outright, but
+  # without this `sh:` an env-var override silently did nothing — the error message told
+  # people to "set DOCSGEN_CONFIG" and that advice was a lie for anyone who tried it as
+  # an env var instead of a CLI var.
+  DOCSGEN_CONFIG:
+    sh: echo "${DOCSGEN_CONFIG:-dev/docsgen-config}"
+  #
+  # THERE IS DELIBERATELY NO DOCSGEN_CONFIG_ABS VAR. Absolutizing here meant
+  # interpolating the value into a `sh:` block, i.e. handing it to the shell as SOURCE
+  # before any guard could inspect it -- and no quoting style closes that:
+  #   "{{.DOCSGEN_CONFIG}}"  -> $(...) substituted outright
+  #   '{{.DOCSGEN_CONFIG}}'  -> a payload ending in '$(...)' closes the quote, executes,
+  #                             and normalizes back to the valid default, so it passes
+  # Both verified by hand 2026-12-14. Normalization and validation now live in
+  # dev/docsgen-config-path.sh, and every task passes DOCSGEN_CONFIG through `env:`, which
+  # go-task sets as a real environment variable rather than pasting into the script --
+  # also verified, with the same probe.
+  #
+  # Absolutizing still happens exactly ONCE, inside that helper, because the guard that
+  # checks the file and the flag passed to the binary must resolve the identical string or
+  # they can disagree -- and prefixing "$PWD/" at each call site, an earlier bug, mangled
+  # an already-absolute override into "$PWD/<absolute path>", which docsgen could not find,
+  # so it fell back to its defaults and still exited 0.
 
 tasks:
   default:
@@ -25,114 +101,177 @@ tasks:
       - task: lint
 
   build:
-    desc: "Compile the docsgen binary into dev/docs-generator/bin"
+    desc: "Compile the docsgen binary (from DOCSGEN_SRC) into dev/bin/docsgen"
+    # EVERY Go file the generator imports, not just cmd/docsgen. The renderers live in
+    # the tool's own packages, so a fix in artifact_urls.go changes the OUTPUT while
+    # leaving cmd/docsgen untouched -- with only `cmd/docsgen/*.go` listed, task
+    # considered the target up to date and every docs command then ran the STALE binary.
+    # A build cache keyed on a subset of the real inputs is how you ship yesterday's
+    # generator and call it a clean run.
     sources:
-      - "{{.SRC}}/*.go"
-      - "{{.SRC}}/go.mod"
-      - "{{.SRC}}/go.sum"
+      - "{{.DOCSGEN_SRC}}/**/*.go"
+      - "{{.DOCSGEN_SRC}}/go.mod"
+      - "{{.DOCSGEN_SRC}}/go.sum"
     generates:
-      - "{{.BIN}}"
+      - "{{.DOCSGEN_BIN}}"
+    # TASK-LEVEL env, not per-command: go-task only honours `env:` here. Nested under a
+    # cmds: entry it parses fine and is silently INERT, so the script ran with the vars
+    # unset -- `set -u` then aborted with "DOCSGEN_SRC: unbound variable". Valid YAML that
+    # does nothing is the whole trap; only running the task catches it.
+    env:
+      DOCSGEN_SRC: "{{.DOCSGEN_SRC}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - cmd: cd {{.SRC}} && GOWORK=off go build -o bin/docsgen .
-      - cmd: echo "built {{.BIN}}"
+      # PATHS ARRIVE AS ENVIRONMENT, NEVER AS SCRIPT TEXT. Interpolating {{.DOCSGEN_SRC}}
+      # into the script body pastes its value in as literal shell source, so a value
+      # containing `$(...)` or a backtick is EXECUTED when the shell parses the script --
+      # before the directory guard below ever runs, and with the caller's privileges.
+      # Passing through `env:` makes the value data: "$DOCSGEN_SRC" expands to the literal
+      # string no matter what characters it holds. The guard then validates it as a path.
+      - cmd: |
+          set -euo pipefail
+          case "$DOCSGEN_SRC" in
+            *'$('*|*'`'*|*';'*|*'&'*|*'|'*|*'>'*|*'<'*|*"'"*|*$'\n'*)
+              echo "DOCSGEN_SRC contains shell metacharacters, refusing: $DOCSGEN_SRC" >&2
+              exit 1 ;;
+          esac
+          if [ ! -d "$DOCSGEN_SRC/cmd/docsgen" ]; then
+            echo "docsgen source not found at $DOCSGEN_SRC/cmd/docsgen" >&2
+            echo "Set DOCSGEN_SRC to a catalyst-agentic-docx checkout (default:" >&2
+            echo "../catalyst-agentic-docx, a sibling of this repo)." >&2
+            exit 1
+          fi
+          out="$PWD/$DOCSGEN_BIN"
+          mkdir -p "$(dirname "$out")"
+          ( cd "$DOCSGEN_SRC" && GOWORK=off go build -o "$out" ./cmd/docsgen )
+          echo "built $DOCSGEN_BIN (from $DOCSGEN_SRC)"
+
+  # Internal: every task below that passes -config depends on this. Same shape and
+  # loudness as build's DOCSGEN_SRC check — name the missing path, give the remedy, exit
+  # 1 — because a missing config.yaml is NOT an empty config to docsgen: it falls back to
+  # "no artifacts configured" and every lint/check/generate call then reports a hollow
+  # PASS (0 artifacts, 0 drift) instead of failing. A drift gate that passes by not
+  # looking at anything is worse than one that fails loudly.
+  # Internal: every task below that needs the config depends on this. It validates and
+  # resolves the path through the shared helper, so a bad value fails ONCE, loudly, with
+  # the remedy named -- rather than reaching docsgen, which treats a config it cannot load
+  # as zero artifacts and still exits 0 (TALOS-2a98). A drift gate that passes by not
+  # looking at anything is worse than one that fails.
+  _require-config:
+    internal: true
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+    cmds:
+      - cmd: dev/docsgen-config-path.sh >/dev/null
 
   generate:
     desc: "Write the generated documentation artifacts"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} generate"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          out="$("$PWD/$DOCSGEN_BIN" generate -root "$PWD" -config "$cfg")"
+          printf '%s\n' "$out"
+          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$cfg"
 
   check:
     desc: "Fail if a generated artifact is out of date (writes nothing)"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} check"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          # `check` exits non-zero on drift, which is the POINT -- capture output and
+          # status separately so a drift failure still reaches the artifact assertion and
+          # still propagates its own exit code.
+          set +e
+          out="$("$PWD/$DOCSGEN_BIN" check -root "$PWD" -config "$cfg" 2>&1)"
+          rc=$?
+          set -e
+          printf '%s\n' "$out"
+          DOCSGEN_OUT="$out" "$PWD/dev/assert-docsgen-saw-artifacts.sh" "$cfg"
+          exit $rc
 
   lint:
     desc: "Run every enabled documentation rule"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} lint"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" lint -root "$PWD" -config "$cfg"
 
   links:
     desc: "Broken internal links only"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} links"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" links -root "$PWD" -config "$cfg"
 
   components:
     desc: "Component inventory — slug, README presence, nested-kustomization count"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} components"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" components -root "$PWD" -config "$cfg"
 
   frontmatter:
     desc: "Docs with no frontmatter — the migration worklist"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} frontmatter"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" frontmatter -root "$PWD" -config "$cfg"
 
   stale:
     desc: "Docs whose covered code has moved ahead of them"
-    deps: [build]
+    deps: [build, _require-config]
+    env:
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - "{{.BIN}} stale"
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" stale -root "$PWD" -config "$cfg"
 
   rule:
     desc: "Run a single rule, e.g. task docs:rule -- component-shape"
-    deps: [build]
-    cmds:
-      - "{{.BIN}} lint -rule {{.CLI_ARGS}}"
-
-  # Two test layers with a real boundary.
-  #
-  # unit  — in-package (package main), reaches unexported functions. Fast, no I/O.
-  # integ — black-box: builds the real binary and drives it against a SYNTHESIZED fixture
-  #         repo, so it asserts known answers instead of "whatever this cluster has today".
-  #         A suite keyed to the live component set fails the next time someone adds a
-  #         Kustomization, which trains everyone to ignore it.
-  #
-  # The ginkgo CLI comes from the module itself rather than from nixpkgs, so CLI and library
-  # versions match by construction — a skew between them is a documented ginkgo footgun.
-  test:
-    desc: "Run both docsgen test layers"
-    cmds:
-      - task: test:unit
-      - task: test:integration
-
-  test:unit:
-    desc: "Unit layer — pure functions, in-package"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go run github.com/onsi/ginkgo/v2/ginkgo --label-filter=unit ./...
-
-  test:integration:
-    desc: "Integration layer — builds the binary, drives it against a fixture repo"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go run github.com/onsi/ginkgo/v2/ginkgo --label-filter=integration ./...
-
-  # Review mode. Same specs, same assertions — the only difference is that the materialised
-  # fixture, every command's argv/exit/stdout/stderr, and any golden diffs are left on disk
-  # instead of being deleted with the temp dir. A suite whose output nobody can read is a suite
-  # nobody trusts enough to act on when it goes red.
-  #
-  # Output lands in dev/docs-generator/integration/.artifacts/<sample>/ — a STABLE path, so it
-  # can be bookmarked and diffed against the previous run. It is wiped at the start of each run
-  # (stale files silently contaminating the next run is worse than not preserving at all) and
-  # gitignored, because a generated tree in git is the exact drift this effort exists to remove.
-  test:integration:keep:
-    desc: "Integration layer, preserving artifacts on disk for review"
+    deps: [build, _require-config]
     env:
-      DOCSGEN_PRESERVE_ARTIFACTS: "1"
+      DOCSGEN_CONFIG: "{{.DOCSGEN_CONFIG}}"
+      DOCSGEN_BIN: "{{.DOCSGEN_BIN}}"
     cmds:
-      - cd {{.SRC}} && GOWORK=off go run github.com/onsi/ginkgo/v2/ginkgo --label-filter=integration ./...
-      - cmd: echo "artifacts preserved in {{.SRC}}/integration/.artifacts/"
-
-  test:go:
-    desc: "Both layers via plain `go test` (no ginkgo CLI needed)"
-    cmds:
-      - cd {{.SRC}} && GOWORK=off go test ./...
+      - cmd: |
+          set -euo pipefail
+          cfg="$(dev/docsgen-config-path.sh)"
+          "$PWD/$DOCSGEN_BIN" lint -root "$PWD" -config "$cfg" -rule {{.CLI_ARGS}}
 
   clean:
     desc: "Remove the built binary"
     cmds:
-      - rm -rf {{.SRC}}/bin
+      - rm -rf dev/bin

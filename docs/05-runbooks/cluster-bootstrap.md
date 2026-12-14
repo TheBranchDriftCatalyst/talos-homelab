@@ -110,8 +110,18 @@ host directory — plus `maxPods`, the memory reserves and image GC — are decl
 | `/etc/iscsi`, `/var/lib/iscsi`, `/var/lib/rancher` bind mounts | `configs/patches/all-kubelet-baseline.yaml` |
 | `systemReserved` / `kubeReserved` / `evictionHard`             | `configs/patches/all-kubelet-baseline.yaml` |
 | `imageMaximumGCAge: 336h`                                      | `configs/patches/all-kubelet-baseline.yaml` |
-| `maxPods: 200` (every node except talos03)                     | `configs/patches/maxpods-200.yaml`          |
-| `maxPods: 60` (talos03 — deliberately lower)                   | `configs/patches/talos03-maxpods.yaml`      |
+
+`maxPods` is per-node, not a single fleet-wide value — see each patch's own header for why:
+
+<!-- docs:gen:filemap-maxpods -->
+
+| file                                                                 | purpose                                                                                |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`maxpods-200.yaml`](../../configs/patches/maxpods-200.yaml)         | maxPods 200, up from the kubelet default of 110. Applied to every node EXCEPT talos03. |
+| [`talos03-maxpods.yaml`](../../configs/patches/talos03-maxpods.yaml) | talos03 ONLY. Overrides the fleet-wide maxPods: 200 down to 60.                        |
+| [`talos06-maxpods.yaml`](../../configs/patches/talos06-maxpods.yaml) | talos06 ONLY. Raises the fleet-wide maxPods: 200 up to 250.                            |
+
+<!-- /docs:gen:filemap-maxpods -->
 
 `scripts/bootstrap-talos-patches.sh` used to do this with `talosctl patch mc`. It has been
 deleted; `task talos:patches` survives only to print where its work went. Applying these by

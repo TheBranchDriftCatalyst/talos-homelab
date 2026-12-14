@@ -94,7 +94,7 @@ and whatever documents it lives somewhere that nothing keeps pointed at it.
 | `priority-classes`           | `priority-classes`           | `infrastructure/base/priority-classes`                | yes     | -      | 1      | -         |
 | `protonvpn-cert-manager`     | `protonvpn-cert-manager`     | `infrastructure/base/protonvpn-cert-manager`          | yes     | -      | 2      | -         |
 | `reflector`                  | `reflector`                  | `infrastructure/base/reflector`                       | yes     | -      | 1      | -         |
-| `scratch`                    | `scratch`                    | `applications/scratch`                                | yes     | -      | 7      | -         |
+| `scratch`                    | `scratch`                    | `applications/scratch`                                | yes     | -      | 6      | -         |
 | `storage`                    | `storage`                    | `infrastructure/base/storage`                         | yes     | -      | 2      | -         |
 | `talos00-san-discovery`      | `talos00-san-discovery`      | `infrastructure/base/talos00-san-discovery`           | yes     | -      | 1      | -         |
 | `tdarr`                      | `tdarr`                      | `applications/tdarr/base`                             | yes     | -      | 1      | -         |

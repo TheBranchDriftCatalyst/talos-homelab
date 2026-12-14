@@ -129,7 +129,8 @@ This repository uses a **modular Taskfile structure** organized by domain for be
     ├── Taskfile.certs.yaml     # Homelab CA / certificates
     ├── Taskfile.test.yaml      # Test suites
     ├── Taskfile.docs.yaml      # docsgen: generated doc artifacts + doc lint
-    └── docs-generator/         # the docsgen source itself
+    └── docsgen-config/         # this repo's config.yaml for docsgen (the Go itself lives
+                                #   in the sibling repo catalyst-agentic-docx)
 ```
 
 Task namespaces are unchanged — `task talos:health`, `task dev:lint`, etc. The

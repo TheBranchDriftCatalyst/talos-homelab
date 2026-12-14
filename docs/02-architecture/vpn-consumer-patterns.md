@@ -16,6 +16,38 @@ bluf: >-
 pinned: >-
   qBittorrent uses one private tunnel. Secure Chrome, SecureXNG and
   authenticated home LAN web clients use a second, shared tunnel.
+claims:
+  # The canonical measurement behind "one WireGuard key per gluetun instance" below. It used to
+  # be hand-typed in NINE places; it is one claim and SEVEN regions now. Two copies went away on
+  # 2026-12-14 for a reason worth recording: main had already consolidated the per-pod rationale
+  # out of infrastructure/base/vpn-gateway/{secure-chrome,securexng}.yaml into that folder's
+  # deployment.yaml, solving the same duplication by prose rather than by projection. The two
+  # approaches agree, so the merge kept main's consolidation and the region now sits only where
+  # the number is actually quoted.
+  #
+  # Nothing had to be reconfigured for that: discovery is by MARKER PRESENCE, so adding or
+  # dropping a copy is an edit to the carrier file alone. That is the "destination is derived,
+  # never declared" rule paying for itself.
+  #
+  # The seven carriers are clusters/catalyst-cluster/protonvpn-cert-manager.yaml, this file,
+  # docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md,
+  # infrastructure/base/protonvpn-cert-manager/{consumers/qbittorrent,webhook}.yaml,
+  # infrastructure/base/vpn-gateway/deployment.yaml and
+  # applications/arr-stack/base/qbittorrent/deployment.yaml. Do not maintain that list by hand —
+  # `grep -rl docs:gen:metric-port-churn-contention` is the authority. See artifact_metric.go for
+  # why a decayed render still shows the value rather than going silent.
+  - id: port-churn-contention
+    says: a gluetun pod sharing its WireGuard key with a sibling churns its NAT-PMP forwarded
+      port at 29.6 changes/hour; the same key held exclusively churns at 2.3/hour (13x)
+    mode: verified
+    at: "2026-12-08"
+    j: 72h of Loki rotation events cross-referenced against gluetun port-change counts,
+      bucketed by whether a sibling held the key — see
+      docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md
+    f: a comparable contended window measures materially below 29.6/hour, or a free window
+      measures materially above 2.3/hour
+    value: 29.6 changes/hour contended, 2.3/hour free (13x)
+    scope: [path:infrastructure/base/vpn-gateway]
 ---
 
 # VPN consumer patterns
@@ -41,15 +73,16 @@ ProtonVPN identifies a peer *solely* by its public key and permits one live sess
 key, killing duplicates. Two pods on one key therefore steal each other's tunnel
 continuously; the loser also loses its NAT-PMP lease, so its forwarded port churns.
 
-Measured over 72h on `se-nl-1`:
+Measured on `se-nl-1`:
 
-```
-HELD by a sibling:  32.8 h,  972 port changes  ->  29.6 / hour
-FREE:               39.1 h,   89 port changes  ->   2.3 / hour
-```
+<!-- docs:gen:metric-port-churn-contention -->
 
-13×, gated cleanly on contention. The residual 2.3/h is genuine Proton NAT-PMP flakiness
-and is not worth chasing.
+**29.6 changes/hour contended, 2.3/hour free (13x)** — measured verified@2026-12-08, now DECAYED: the code this covers has changed since it was verified, so treat this as history, not a current reading. Re-run `72h of Loki rotation events cross-referenced against gluetun po…` and restamp before relying on it (`docsgen claims` names what moved).
+
+<!-- /docs:gen:metric-port-churn-contention -->
+
+13×, gated cleanly on contention when the number above is current rather than decayed. The
+residual 2.3/h is genuine Proton NAT-PMP flakiness and is not worth chasing.
 
 This is a property of **gluetun instances**, not of workloads, namespaces or patterns. A
 Shared Exit pod needs exactly one key no matter how many clients use it; three sidecars
@@ -81,8 +114,8 @@ namespace.
 │                                               │
 │  ┌──────────┐        ┌─────────────────────┐  │
 │  │ gluetun  │◄───────┤ app                 │  │
-│  │          │  SAME  │ (qbittorrent,       │  │
-│  │ owns the │ netns  │  searxng, chrome)   │  │
+│  │          │  SAME  │ (qbittorrent —      │  │
+│  │ owns the │ netns  │  the only one)      │  │
 │  │ netns +  │        └─────────────────────┘  │
 │  │ firewall │                                 │
 │  └────┬─────┘   the app has NO other route    │
@@ -91,6 +124,14 @@ namespace.
         ▼ WireGuard
     ProtonVPN exit
 ```
+
+> **Only qBittorrent uses this pattern now.** This diagram listed `searxng, chrome`
+> until 2026-12-14; both moved to the gateway HTTP proxy (Pattern B) when their
+> VPNConsumers were deleted, because a ProtonVPN WireGuard key admits exactly one live
+> session and there were not enough keys for a sidecar each. The generated table above is
+> projected from the surviving VPNConsumer manifests, so it is the authority on who uses
+> which pattern — this diagram is here to explain the mechanism, not to enumerate
+> members.
 
 **The killswitch is a kernel property, not a configuration.** There is no second route
 out of that namespace, so the app *physically cannot* egress around the tunnel. No
@@ -187,11 +228,25 @@ The operator manages **both** patterns; it replaces neither.
 
 ## Current state
 
-| workload | pattern | key | selection |
-|---|---|---|---|
-| `media/qbittorrent` | Confined Egress | `protonvpn-v3/qbittorrent` | operator-placed |
-| `vpn-gateway/gluetun` | Shared Exit | `protonvpn-v3/gateway` | operator-placed |
-| SecureXNG, Secure Chrome and LAN proxy | Proxy clients | none | gateway |
+Projected from the VPNConsumer manifests in `infrastructure/base/protonvpn-cert-manager/consumers/`
+— MANIFESTS ONLY. `pattern` is a structural fact, not a label this table invents: a sidecar's
+`spec.tunnel.workloadRef` names its OWN workload, while the shared-exit gateway's names a
+DIFFERENT, dedicated gluetun Deployment it does not own.
+
+<!-- docs:gen:state-vpn-consumers -->
+
+| workload              | pattern                   | key                        |
+| --------------------- | ------------------------- | -------------------------- |
+| `vpn-gateway/gluetun` | Shared Exit (proxy)       | `protonvpn-v3/gateway`     |
+| `media/qbittorrent`   | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent` |
+
+<!-- /docs:gen:state-vpn-consumers -->
+
+**`selection` (adopted vs. operator-placed) is deliberately NOT a column here.** It is a fact
+the OPERATOR knows from runtime history — whether it placed the tunnel or found one already
+running — and git cannot see that: `kubectl get vpnconsumer -A -o wide` (or the key board at
+`catalyst-vpn.talos00`) is the only honest source for it. Baking a remembered value into this
+table would make it driftable in exactly the way projecting from manifests is meant to prevent.
 
 Each VPN pod holds its own key. The retired consumer Secrets use retention
 on deletion. Old entries are outside the live selection pool.

@@ -235,9 +235,12 @@ variant that is allowed to touch the running cluster — the bare name is the sa
 
 ### Documentation Domain (`task docs:<command>`)
 
-Wraps `dev/docs-generator`: `docs:build` regenerates the generated artifacts, `docs:check` verifies
-they are current without writing, and `docs:lint` / `docs:links` / `docs:frontmatter` / `docs:stale`
-run the linter whole or one rule at a time. Run `task docs:` for details.
+Wraps `docsgen`, a tool that lives in the sibling repo `catalyst-agentic-docx` (not in this repo
+— see `dev/Taskfile.docs.yaml`'s header for why and `dev/docsgen-config/config.yaml` for this
+repo's configuration of it): `docs:build` compiles it into `dev/bin/docsgen`, `docs:generate`
+regenerates the generated artifacts, `docs:check` verifies they are current without writing, and
+`docs:lint` / `docs:links` / `docs:frontmatter` / `docs:stale` run the linter whole or one rule at
+a time. Run `task docs:` for details.
 
 ## Task/Script Path Reconciliation
 
