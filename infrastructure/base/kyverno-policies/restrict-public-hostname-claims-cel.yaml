@@ -1,0 +1,70 @@
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj.18).
+#
+# No new reports-controller RBAC: this matches IngressRoutes, already granted by
+# kyverno:reports:ingressroute-entrypoints (added for the -cel port of
+# ingressroute-no-combined-entrypoints). Policies sharing a matched kind share the grant.
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-public-hostname-claims
+  labels:
+    app.kubernetes.io/part-of: kyverno
+  annotations:
+    policies.kyverno.io/title: Restrict *.amberdark.net IngressRoute claims
+    policies.kyverno.io/category: Ingress
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: IngressRoute
+    policies.kyverno.io/description: >-
+      Only allowlisted namespaces (media-private, authentik) may create a Traefik
+      IngressRoute whose route match references an *.amberdark.net host. amberdark.net is a
+      pre-trusted public domain with a valid wildcard cert; with allowCrossNamespace=true any
+      namespace could otherwise claim a pre-trusted public hostname such as the dangling
+      auth.amberdark.net (TALOS-lxz5.4.3 / finding 012).
+spec:
+  failurePolicy: Ignore
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["ingressroutes"]
+        # CREATE/UPDATE only. The legacy policy had NO operations: scoping, which means it
+        # validated DELETE as well -- and on DELETE request.object is null, so the deny
+        # condition is meaningless while the webhook still denies the object's own removal.
+        # That is the same defect that locked amber-legacy-private (dd257f54); it simply had
+        # not been triggered here yet because no grandfathered amberdark route existed in a
+        # non-allowlisted namespace. The port closes it rather than carrying it forward.
+        operations: ["CREATE", "UPDATE"]
+  variables:
+    # The allowlist, named once. media-private and authentik are the only namespaces that
+    # legitimately serve amberdark.net.
+    - name: allowed
+      expression: "['media-private', 'authentik']"
+    # Does ANY route in this object reference the public domain? The legacy version used a
+    # JMESPath filter + length(); exists() is the CEL equivalent and reads better.
+    #
+    # It deliberately matches the SUBSTRING in the route's match expression rather than
+    # parsing Host(...), because a route can reference the domain from several shapes --
+    # Host(`a.amberdark.net`), HostRegexp, or a match combining Host with PathPrefix -- and
+    # a parser that understood only the first shape would quietly admit the others.
+    - name: claimsPublicDomain
+      expression: >-
+        has(object.spec.routes) &&
+        object.spec.routes.exists(r, has(r.match) && r.match.contains('amberdark.net'))
+  validations:
+    # TRUE admits. Allow when the object does not claim the domain, OR when it does and the
+    # namespace is allowlisted.
+    # object.metadata.namespace, NOT namespaceObject.metadata.name. namespaceObject is a
+    # Kubernetes ValidatingAdmissionPolicy binding and assuming Kyverno provides it is a bet
+    # with a silent downside: a CEL expression that fails to resolve ERRORS, and with
+    # failurePolicy: Ignore an erroring policy ADMITS. So a wrong variable name here would
+    # not fail loudly -- it would turn an Enforce guard into a no-op that still reports
+    # ready: true. object.metadata.namespace is always present on a namespaced object.
+    - expression: "!variables.claimsPublicDomain || (object.metadata.namespace in variables.allowed)"
+      message: >-
+        This IngressRoute claims an *.amberdark.net host, but only the allowlisted
+        namespaces (media-private, authentik) may serve amberdark.net. amberdark.net is a
+        pre-trusted public domain (valid *.amberdark.net cert); cross-namespace claims of a
+        pre-trusted public hostname are blocked (TALOS-lxz5.4.3 / finding 012).
