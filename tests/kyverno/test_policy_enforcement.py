@@ -200,8 +200,14 @@ def test_combined_entrypoints_is_denied(admit):
     ok, msg = admit(_ir("kyverno-probe-combined", ["web", "websecure"],
                         host="kyverno-probe-combined.talos00"))
     assert not ok, "an IngressRoute with BOTH web and websecure was ADMITTED"
-    assert "no-web-and-websecure-on-one-router" in msg, \
-        f"denied, but not by the expected rule: {msg[:300]}"
+    # MIGRATED TO CEL (TALOS-9bvj.19). The legacy rule name is gone; the ValidatingPolicy
+    # is served by the `vpol.` webhook and answers with its own message. Asserting on
+    # text the CEL policy produces is what proves the CEL policy -- not some survivor --
+    # is the one denying.
+    assert "lists BOTH" in msg, f"denied, but not by the expected policy: {msg[:300]}"
+    assert "vpol." in msg, (
+        "the deny did not come from the CEL ValidatingPolicy webhook (vpol.*). If a "
+        f"legacy ClusterPolicy answered instead, the migration is incomplete: {msg[:300]}")
 
 
 def test_public_hostname_claim_denied_outside_allowlist(admit):
@@ -250,9 +256,17 @@ PROBED = {
     "ingressroute-lan-only-talos00",
     "startupprobe-from-liveness",
     "cnpg-velero-exclude",
-    "ingressroute-no-combined-entrypoints",
+    "ingressroute-no-combined-entrypoints",   # MIGRATED to ValidatingPolicy (TALOS-9bvj.19)
     "restrict-public-hostname-claims",
     "single-gpu-rig",
+}
+
+# Policies already migrated to policies.kyverno.io. They still need probes -- a CEL policy
+# can be inert exactly as easily as a legacy one -- but they are no longer ClusterPolicies,
+# so the staleness half of the coverage guard would otherwise report them as vanished.
+# This set is what tells the guard "gone from the legacy API on purpose".
+MIGRATED = {
+    "ingressroute-no-combined-entrypoints",
 }
 
 # Explicitly NOT probed yet, each with the ticket that will add it. This set is the
@@ -295,11 +309,33 @@ def test_every_live_policy_is_probed_or_explicitly_pending(live_policies):
         f"{sorted(unaccounted)}. Add a probe, or add it to PENDING_PROBE with the "
         "ticket that will.")
 
-    stale = (PROBED | set(PENDING_PROBE)) - live
+    stale = (PROBED | set(PENDING_PROBE)) - live - MIGRATED
     assert not stale, (
         f"These are listed here but no longer exist on the cluster: {sorted(stale)}. "
-        "If they were migrated to policies.kyverno.io, move the probe to the CEL "
-        "suite rather than deleting it.")
+        "If they were migrated to policies.kyverno.io, add them to MIGRATED and keep "
+        "their probe -- a CEL policy can be inert exactly as easily as a legacy one.")
+
+
+def test_migrated_policies_exist_as_cel_objects(admit):
+    """A name in MIGRATED must correspond to a real, READY policies.kyverno.io object.
+
+    Without this, MIGRATED is a way to silence the staleness guard by asserting a
+    migration that never happened -- the exact escape hatch that makes a coverage list
+    worthless. It checks `ready`, not mere existence, because a CEL policy whose RBAC
+    is missing reports RBACPermissionsGranted=False and does not report at all.
+    """
+    import json
+    import subprocess
+    for name in sorted(MIGRATED):
+        r = subprocess.run(["kubectl", "get", "validatingpolicy", name, "-o", "json"],
+                           capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, (
+            f"{name} is in MIGRATED but no ValidatingPolicy of that name exists: "
+            f"{r.stderr.strip()[:200]}")
+        st = (json.loads(r.stdout).get("status") or {}).get("conditionStatus") or {}
+        assert st.get("ready") is True, (
+            f"{name} exists as a ValidatingPolicy but is NOT ready: {st}. A policy that "
+            "is not ready is not enforcing what the legacy one used to.")
 
 
 def test_enforcing_validate_rules_are_all_probed(live_policies):
@@ -311,7 +347,7 @@ def test_enforcing_validate_rules_are_all_probed(live_policies):
     """
     enforcing = {name for name, rules in live_policies.items()
                  if any(r["action"] == "Enforce" for r in rules)}
-    missing = enforcing - PROBED
+    missing = enforcing - PROBED - MIGRATED
     assert not missing, (
         f"ENFORCE policies without a deny probe: {sorted(missing)}. These reject "
         "admission today; a regression would change what the cluster accepts.")
