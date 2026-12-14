@@ -1,0 +1,317 @@
+"""Kyverno policy-enforcement probes — does each policy ACTUALLY fire?
+
+Run:  pytest tests/kyverno -m kyverno_policies --live
+      task test:kyverno-live
+
+WHY THIS SUITE EXISTS. This cluster runs 17 legacy ClusterPolicies (33 rules), and
+chart 3.10.0 stops executing them entirely -- so they have to be migrated to the
+policies.kyverno.io CEL types (epic TALOS-9bvj). Eleven are mutate rules, and a
+mutate rule that silently stops firing is INVISIBLE: Kyverno's injected fields never
+appear as Flux drift, and status.ready reports only that the policy parsed. Without
+a probe there is no way to tell a migrated policy from a dead one, which makes the
+migration unverifiable rather than merely large.
+
+HOW. Each probe drives the real admission chain via a server-side dry-run and asserts
+on what came back -- the injected field for a mutate, the policy's own deny message
+for a validate. Nothing is created; nothing needs cleaning up.
+
+PROVING THE PROBES CAN FAIL is a separate, deliberate step and NOT something this file
+can assert, because disabling a live guardrail mid-suite is not acceptable. See
+tests/kyverno/selftest.sh, which disables one policy at a time, shows the probe going
+red, and restores it. A probe that has only ever been observed passing has not been
+tested -- that is a standing rule here and it has caught real tautologies before.
+"""
+import os
+
+import pytest
+
+pytestmark = [pytest.mark.kyverno_policies, pytest.mark.live]
+
+LIVE = os.environ.get("POSTURE_LIVE") == "1"
+pytestmark.append(pytest.mark.skipif(not LIVE, reason="needs --live (real admission chain)"))
+
+
+def _ir(name, entrypoints, host="kyverno-probe.talos00", ns="default"):
+    eps = ", ".join(entrypoints)
+    return f"""apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {name}
+  namespace: {ns}
+spec:
+  entryPoints: [{eps}]
+  routes:
+    - match: Host(`{host}`)
+      kind: Rule
+      services:
+        - name: kyverno-probe-nonexistent
+          port: 80
+"""
+
+
+# ---------------------------------------------------------------------------
+# MUTATE probes -- assert the INJECTED FIELD, never the policy's own status.
+# ---------------------------------------------------------------------------
+
+def test_lan_only_is_injected_on_literal_talos00_host(admit):
+    """ingressroute-lan-only-talos00 -- the WAN host-spoof guard.
+
+    Highest-stakes mutate in the set: without it a new internal route is reachable
+    from the WAN by forging the Host header, because Traefik routes on Host
+    regardless of entrypoint and the origin IP sits at the knowledgedump.space apex.
+    """
+    ok, obj = admit(_ir("kyverno-probe-lanonly", ["web"]))
+    assert ok, f"fixture was denied, cannot assess the mutation: {obj}"
+    mws = [m.get("name") for m in (obj["spec"]["routes"][0].get("middlewares") or [])]
+    assert "lan-only" in mws, (
+        "lan-only was NOT injected into a literal Host(*.talos00) route. The WAN "
+        f"host-spoof guard is not firing. middlewares={mws}")
+
+
+def test_lan_only_is_prepended_not_appended(admit):
+    """Order matters: lan-only must come FIRST, before any auth middleware.
+
+    An auth middleware ahead of lan-only would authenticate an off-net request
+    before rejecting it -- the request still reaches the SSO gate, which is the
+    exposure the policy exists to remove.
+    """
+    manifest = _ir("kyverno-probe-prepend", ["web"]).replace(
+        "      kind: Rule\n",
+        "      kind: Rule\n      middlewares:\n        - name: pre-existing\n", 1)
+    ok, obj = admit(manifest)
+    assert ok, f"fixture denied: {obj}"
+    mws = [m.get("name") for m in (obj["spec"]["routes"][0].get("middlewares") or [])]
+    assert mws and mws[0] == "lan-only", (
+        f"lan-only must be PREPENDED, got {mws}. An auth middleware ahead of it "
+        "authenticates off-net requests before rejecting them.")
+
+
+def test_lan_only_does_not_touch_hostregexp_routes(admit):
+    """The HostRegexp exclusion is LOAD-BEARING, not an optimisation.
+
+    The authentik outpost callback matches on HostRegexp; lan-only on it would 403
+    the PUBLIC forward-auth fleet cluster-wide. This probe is the one that catches a
+    CEL rewrite which "simplified" the preconditions.
+    """
+    manifest = _ir("kyverno-probe-regexp", ["web"]).replace(
+        "match: Host(`kyverno-probe.talos00`)",
+        "match: HostRegexp(`^[a-z0-9-]+\\.talos00$`)")
+    ok, obj = admit(manifest)
+    assert ok, f"fixture denied: {obj}"
+    mws = [m.get("name") for m in (obj["spec"]["routes"][0].get("middlewares") or [])]
+    assert "lan-only" not in mws, (
+        "lan-only was injected into a HostRegexp route. That 403s the public "
+        f"forward-auth fleet. middlewares={mws}")
+
+
+def test_startupprobe_is_derived_from_liveness(admit):
+    """startupprobe-from-liveness -- without it a slow backend crash-loops.
+
+    The liveness probe kills the container during startup and the restart repeats
+    it, which presents as an application fault rather than a probe misconfiguration.
+    """
+    manifest = """apiVersion: v1
+kind: Pod
+metadata:
+  name: kyverno-probe-startup
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: registry.k8s.io/pause:3.9
+      livenessProbe:
+        httpGet: {path: /healthz, port: 8080}
+        periodSeconds: 10
+        failureThreshold: 3
+"""
+    ok, obj = admit(manifest)
+    assert ok, f"fixture denied: {obj}"
+    c = obj["spec"]["containers"][0]
+    assert c.get("startupProbe"), (
+        "no startupProbe was injected for a container that has only a livenessProbe. "
+        "Slow-starting workloads will crash-loop.")
+
+
+def _cnpg(name, barman=True):
+    """A CNPG Cluster fixture, with the barman-cloud plugin on or off.
+
+    The plugin is the policy's PRECONDITION, not decoration: cnpg-velero-exclude only
+    labels a cluster that barman is actually archiving. My first version of this probe
+    omitted it and read the (correct) absence of the label as a policy failure.
+    """
+    plugins = """
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      enabled: true
+      parameters: {barmanObjectName: kyverno-probe-store}""" if barman else ""
+    return f"""apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {name}
+  namespace: default
+spec:
+  instances: 3
+  storage: {{size: 1Gi}}{plugins}
+"""
+
+
+def test_cnpg_clusters_with_barman_are_excluded_from_velero(admit):
+    """cnpg-velero-exclude -- the backup demarcation.
+
+    CNPG postgres is owned by barman. If this stops firing, new clusters silently
+    enter Velero's scope and two backup systems contend over the same data. The PVC
+    label alone is sufficient for Velero to skip fs-backup, so this label is the
+    whole mechanism.
+    """
+    ok, obj = admit(_cnpg("kyverno-probe-cnpg", barman=True))
+    assert ok, f"fixture denied: {obj}"
+    inherited = (obj["spec"].get("inheritedMetadata") or {}).get("labels") or {}
+    assert inherited.get("velero.io/exclude-from-backup") == "true", (
+        "velero.io/exclude-from-backup was not applied to a barman-archived CNPG "
+        f"Cluster. Velero and barman would both claim this database. "
+        f"inheritedMetadata.labels={inherited}")
+
+
+def test_cnpg_without_barman_is_left_alone(admit):
+    """The precondition must still discriminate.
+
+    A cluster with no barman plugin is NOT barman's, so labelling it would exclude it
+    from the only backup system that would have covered it. A CEL rewrite that drops
+    the precondition passes the probe above and fails this one -- which is the point.
+    """
+    ok, obj = admit(_cnpg("kyverno-probe-cnpg-nobarman", barman=False))
+    assert ok, f"fixture denied: {obj}"
+    inherited = (obj["spec"].get("inheritedMetadata") or {}).get("labels") or {}
+    assert "velero.io/exclude-from-backup" not in inherited, (
+        "a CNPG Cluster with NO barman plugin was labelled exclude-from-backup. That "
+        "removes it from Velero while nothing else backs it up.")
+
+
+# ---------------------------------------------------------------------------
+# VALIDATE probes -- assert the DENY. Three of these are Enforce, not Audit.
+# ---------------------------------------------------------------------------
+
+def test_combined_entrypoints_is_denied(admit):
+    """ingressroute-no-combined-entrypoints -- Enforce.
+
+    Both entrypoints on one router means injected tls:{} makes it TLS-only and the
+    HTTP route silently 404s, with no Flux drift to show for it.
+    """
+    ok, msg = admit(_ir("kyverno-probe-combined", ["web", "websecure"],
+                        host="kyverno-probe-combined.talos00"))
+    assert not ok, "an IngressRoute with BOTH web and websecure was ADMITTED"
+    assert "no-web-and-websecure-on-one-router" in msg, \
+        f"denied, but not by the expected rule: {msg[:300]}"
+
+
+def test_public_hostname_claim_denied_outside_allowlist(admit):
+    """restrict-public-hostname-claims -- Enforce.
+
+    Any namespace claiming an amberdark.net host outside the allowlist publishes on
+    the public domain.
+    """
+    ok, msg = admit(_ir("kyverno-probe-public", ["web"],
+                        host="kyverno-probe.amberdark.net", ns="default"))
+    assert not ok, "an amberdark.net IngressRoute in a non-allowlisted namespace was ADMITTED"
+    assert "amberdark" in msg.lower(), f"denied, but not by the expected rule: {msg[:300]}"
+
+
+def test_xgpuinstance_without_role_label_denied(admit):
+    """single-gpu-rig -- Enforce, and this one guards SPEND.
+
+    A second GPU rig is a second billable g6e-class box. Admission is the only place
+    that decision gets reviewed; the reaper is a >2h backstop by design.
+    """
+    # Required fields per the XRD: instanceName, instanceTypes, vpcId. An earlier
+    # version of this fixture used `instanceType` (singular, not in the schema) and
+    # was rejected by SCHEMA validation -- which looks like a policy deny if you only
+    # check that admission failed. The assertion below checks WHICH rule denied it,
+    # and that is what caught it.
+    manifest = """apiVersion: aws.catalyst.io/v1alpha1
+kind: XGPUInstance
+metadata:
+  name: kyverno-probe-gpu
+  namespace: default
+spec:
+  instanceName: kyverno-probe-gpu
+  instanceTypes: [g6e.xlarge]
+  vpcId: vpc-kyverno-probe
+"""
+    ok, msg = admit(manifest)
+    assert not ok, "an XGPUInstance with no catalyst.io/gpu-role label was ADMITTED"
+    assert "gpu-role" in msg, f"denied, but not by the expected rule: {msg[:300]}"
+
+
+# ---------------------------------------------------------------------------
+# COVERAGE GUARD -- the thing that stops this suite quietly shrinking.
+# ---------------------------------------------------------------------------
+
+PROBED = {
+    "ingressroute-lan-only-talos00",
+    "startupprobe-from-liveness",
+    "cnpg-velero-exclude",
+    "ingressroute-no-combined-entrypoints",
+    "restrict-public-hostname-claims",
+    "single-gpu-rig",
+}
+
+# Explicitly NOT probed yet, each with the ticket that will add it. This set is the
+# honest statement of the gap: a policy may be absent from PROBED only by being named
+# here, so coverage can never shrink silently -- it shrinks by someone editing this
+# table, in a diff, with a reason.
+#
+# Written as a TABLE rather than a dict literal because `"...-app-secrets": "TALOS-..."`
+# trips gitleaks' generic-api-key rule -- a key containing "secrets" followed by a quoted
+# token looks exactly like a credential assignment. Suppressing that would be the wrong
+# fix: the repo reserves allowlisting for files that genuinely hold references, and a
+# broad exemption on a test file is how a real leak gets through later.
+_PENDING_ROWS = """
+ingressroute-tls-default            TALOS-9bvj.7
+externalsecret-defaults             TALOS-9bvj.8
+cnpg-priority-class                 TALOS-9bvj.9
+batch-priority-class                TALOS-9bvj.10
+reflect-cnpg-app-secrets            TALOS-9bvj.11
+homepage-instance-assignment        TALOS-9bvj.12
+homepage-annotation-derivation      TALOS-9bvj.13
+helmrelease-remediation-defaults    TALOS-9bvj.14
+oidc-hostalias                      TALOS-9bvj.15
+pod-security-baseline               TALOS-9bvj.20
+dragonfly-allow-monitoring          TALOS-9bvj.3
+"""
+PENDING_PROBE = dict(row.split() for row in _PENDING_ROWS.strip().splitlines())
+
+
+def test_every_live_policy_is_probed_or_explicitly_pending(live_policies):
+    """A policy on the cluster that nothing probes is an unverified guardrail.
+
+    This is the guard that makes the suite's coverage a FACT rather than a hope. It
+    is deliberately derived from the live cluster, so a policy added tomorrow fails
+    this test until someone decides whether to probe it or name the ticket that will.
+    """
+    live = set(live_policies)
+    unaccounted = live - PROBED - set(PENDING_PROBE)
+    assert not unaccounted, (
+        f"ClusterPolicies with no probe and no pending-probe ticket: "
+        f"{sorted(unaccounted)}. Add a probe, or add it to PENDING_PROBE with the "
+        "ticket that will.")
+
+    stale = (PROBED | set(PENDING_PROBE)) - live
+    assert not stale, (
+        f"These are listed here but no longer exist on the cluster: {sorted(stale)}. "
+        "If they were migrated to policies.kyverno.io, move the probe to the CEL "
+        "suite rather than deleting it.")
+
+
+def test_enforcing_validate_rules_are_all_probed(live_policies):
+    """Every ENFORCE rule must have a deny probe -- these block admission today.
+
+    Separate from the coverage guard above because an Enforce rule is not something
+    to defer: it is actively rejecting requests, so a silent regression changes what
+    the cluster accepts.
+    """
+    enforcing = {name for name, rules in live_policies.items()
+                 if any(r["action"] == "Enforce" for r in rules)}
+    missing = enforcing - PROBED
+    assert not missing, (
+        f"ENFORCE policies without a deny probe: {sorted(missing)}. These reject "
+        "admission today; a regression would change what the cluster accepts.")

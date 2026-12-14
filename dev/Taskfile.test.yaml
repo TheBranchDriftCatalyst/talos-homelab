@@ -48,6 +48,27 @@ tasks:
     cmds:
       - python3 -m pytest --live {{.CLI_ARGS}}
 
+  # Kyverno probes are LIVE-ONLY on purpose: there is no offline half. The question
+  # they answer -- "did the policy actually fire" -- can only be answered by the real
+  # admission chain. A static read of the policy YAML is exactly the kind of check
+  # that passes while the policy does nothing, which is what this suite exists to catch.
+  kyverno-live:
+    desc: "Kyverno policy-enforcement suite + --live: prove each policy actually fires (server-side dry-run, creates nothing)"
+    cmds:
+      - python3 -m pytest tests/kyverno -m kyverno_policies --live {{.CLI_ARGS}}
+
+  # NOT part of `task test` or CI, deliberately. Changing a ClusterPolicy makes Kyverno
+  # regenerate its resource webhooks, and validate.kyverno.svc-fail is FAIL-CLOSED -- so
+  # during that window unrelated applies are rejected cluster-wide. Measured 2026-12-14:
+  # flipping ONE policy took six Flux Kustomizations red. They recovered on the next
+  # reconcile, but this is an operator-run tool, not a gate.
+  kyverno-selftest:
+    desc: "OPERATOR-RUN: prove the Kyverno probes can FAIL (perturbs the live cluster; expect transient Kustomization failures)"
+    cmds:
+      - tests/kyverno/selftest.sh {{.CLI_ARGS}}
+      - cmd: echo "Reconciling anything the webhook churn knocked over..."
+      - cmd: flux reconcile kustomization flux-system --with-source || true
+
   telemetry:
     desc: "Telemetry/Observability suite — audit Grafana dashboards panel-by-panel (offline)"
     cmds:
