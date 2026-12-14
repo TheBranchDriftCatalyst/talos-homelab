@@ -211,7 +211,7 @@ def test_combined_entrypoints_is_denied(admit):
 
 
 def test_public_hostname_claim_denied_outside_allowlist(admit):
-    """restrict-public-hostname-claims -- Enforce.
+    """restrict-public-hostname-claims -- Enforce. MIGRATED to CEL (TALOS-9bvj.18).
 
     Any namespace claiming an amberdark.net host outside the allowlist publishes on
     the public domain.
@@ -220,6 +220,23 @@ def test_public_hostname_claim_denied_outside_allowlist(admit):
                         host="kyverno-probe.amberdark.net", ns="default"))
     assert not ok, "an amberdark.net IngressRoute in a non-allowlisted namespace was ADMITTED"
     assert "amberdark" in msg.lower(), f"denied, but not by the expected rule: {msg[:300]}"
+    assert "vpol." in msg, (
+        "the deny did not come from the CEL ValidatingPolicy webhook. A legacy survivor "
+        f"answering here would mean the migration is incomplete: {msg[:200]}")
+
+
+def test_public_hostname_claim_admitted_in_allowlisted_namespace(admit):
+    """The allowlist must still DISCRIMINATE, not just deny everything.
+
+    A CEL expression that errors at runtime admits (failurePolicy: Ignore), and one that
+    is over-broad denies everything -- both report ready: true. Only having a probe on
+    each side distinguishes "working" from "broken in one of two opposite ways".
+    """
+    ok, obj = admit(_ir("kyverno-probe-public-ok", ["web"],
+                        host="kyverno-probe.amberdark.net", ns="media-private"))
+    assert ok, (
+        "an amberdark.net IngressRoute in the ALLOWLISTED namespace media-private was "
+        f"denied: {obj}")
 
 
 def test_xgpuinstance_without_role_label_denied(admit):
@@ -267,6 +284,7 @@ PROBED = {
 # This set is what tells the guard "gone from the legacy API on purpose".
 MIGRATED = {
     "ingressroute-no-combined-entrypoints",
+    "restrict-public-hostname-claims",
 }
 
 # Explicitly NOT probed yet, each with the ticket that will add it. This set is the
