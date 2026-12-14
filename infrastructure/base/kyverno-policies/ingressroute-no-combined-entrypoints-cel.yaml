@@ -54,3 +54,35 @@ spec:
         tls:{} injection which breaks the plaintext :80 route silently. Use two
         IngressRoutes instead: one on `websecure` (TLS) and a separate one on `web` with
         the redirect-https middleware. (TALOS-lxz5.6.2 / finding 014)
+---
+# RBAC THE LEGACY POLICY NEVER NEEDED, and the first real surprise of this migration.
+#
+# A CEL ValidatingPolicy is evaluated by the admission controller, but the REPORTS
+# controller also needs get/list/watch on every kind the policy matches so it can produce
+# PolicyReports. Without it the policy reports:
+#
+#   RBACPermissionsGranted=False
+#   "Policy is not ready for reporting, missing permissions: get/list/watch
+#    traefik.io/v1alpha1, Resource=ingressroutes"
+#
+# ready: false, while WebhookConfigured is True -- so the webhook exists and the status
+# is half-green. Every other CEL port in this epic that matches a CUSTOM resource will hit
+# the same thing; the built-in kinds are already covered by kyverno:reports-controller:core.
+#
+# The aggregation label is the mechanism: kyverno:reports-controller selects
+# ClusterRoles carrying rbac.kyverno.io/aggregate-to-reports-controller=true. Same shape as
+# the existing kyverno:background:* roles in this folder, different target controller --
+# background is for MUTATE policies that write objects, reports is for policy REPORTING.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports:ingressroute-entrypoints
+  labels:
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  # Read-only on purpose. A validate policy never writes the resource it judges, so update
+  # or patch here would be privilege this policy cannot justify.
+  - apiGroups: ["traefik.io"]
+    resources: [ingressroutes]
+    verbs: [get, list, watch]
