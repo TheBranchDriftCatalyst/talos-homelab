@@ -392,6 +392,12 @@ spec:
                     maximum: 65535
                     minimum: 1
                     type: integer
+                  persistSelection:
+                    description: |-
+                      PersistSelection uses the catalog ConfigMap to start Gluetun with the
+                      same exact logical server selected by the operator. Requires Server
+                      rotation, the catalog mirror and a required SERVER_NAMES reference.
+                    type: boolean
                   podSelector:
                     description: |-
                       PodSelector finds the gluetun pod in this consumer's namespace.
@@ -713,6 +719,43 @@ spec:
               observedGeneration:
                 format: int64
                 type: integer
+              pendingSelection:
+                description: PendingSelection takes precedence over Assignment until
+                  validated or rejected.
+                properties:
+                  at:
+                    description: At anchors the original decision across operator
+                      restarts.
+                    format: date-time
+                    type: string
+                  reason:
+                    description: Reason identifies the event that requested the change.
+                    type: string
+                  retryAfter:
+                    description: |-
+                      RetryAfter limits repeated writes after a lost control response.
+                      Matching settings can still be verified immediately.
+                    format: date-time
+                    type: string
+                  selectionHash:
+                    description: SelectionHash identifies the policy evaluated for
+                      this choice.
+                    type: string
+                  serverName:
+                    description: ServerName is a single logical name from the eligible
+                      catalog.
+                    type: string
+                  trigger:
+                    description: Trigger is the manual request included in this decision.
+                    format: int64
+                    type: integer
+                required:
+                - at
+                - reason
+                - selectionHash
+                - serverName
+                - trigger
+                type: object
               phase:
                 description: |-
                   Phase is the single-word summary in the Phase printer column.
