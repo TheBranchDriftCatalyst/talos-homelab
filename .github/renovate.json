@@ -10,7 +10,9 @@
   "timezone": "America/Los_Angeles",
   "prConcurrentLimit": 5,
   "prHourlyLimit": 0,
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "rangeStrategy": "bump",
   "kubernetes": {
     "description": "The kubernetes manager ships NO default file matching, because a .yaml file could be anything. Without these patterns Renovate never reads a single `image:` line in this repo, which is how bookorbit sat on 3.5.0 while four upstream releases shipped and Renovate kept bumping go.mod.",
@@ -21,7 +23,9 @@
   },
   "kustomize": {
     "description": "A separate manager on purpose: an image pinned through a kustomization.yaml `images:` transformer is invisible to the kubernetes manager above.",
-    "fileMatch": ["(^|/)kustomization\\.ya?ml$"]
+    "fileMatch": [
+      "(^|/)kustomization\\.ya?ml$"
+    ]
   },
   "flux": {
     "fileMatch": [
@@ -31,34 +35,55 @@
   },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["before 6am on monday"],
+    "schedule": [
+      "before 6am on monday"
+    ],
     "automerge": true
   },
   "packageRules": [
     {
       "description": "Group ALL non-major updates into a single weekly PR (no more one-PR-per-package spam)",
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
       "groupName": "all non-major dependencies",
       "groupSlug": "all-minor-patch",
       "automerge": true
     },
     {
       "description": "Group all GitHub Actions bumps into one PR",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "groupName": "github-actions",
       "automerge": true
     },
     {
       "description": "All non-major container image bumps land in ONE PR, and NEVER automerge. Flux reconciles main, so merging an image bump here deploys it: there is no staging step between the merge button and production. Fine for a go.mod bump, not fine for a container serving traffic, so a human presses the button. Scoped to non-major so majors fall through to the rule below and stay on their own.",
-      "matchDatasources": ["docker"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest"
+      ],
       "groupName": "container images",
       "automerge": false
     },
     {
       "description": "Isolate major updates so each gets its own review. groupName null keeps a major OUT of the grouped PRs above, which it would otherwise inherit, because Renovate merges every matching rule rather than applying only the last one.",
-      "matchUpdateTypes": ["major"],
-      "labels": ["dependencies", "major-update"],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "labels": [
+        "dependencies",
+        "major-update"
+      ],
       "groupName": null,
       "automerge": false
     },
@@ -69,7 +94,18 @@
         "ghcr.io/advplyr/audiobookshelf"
       ],
       "automerge": false,
-      "addLabels": ["stateful-migration", "needs-backup"]
+      "addLabels": [
+        "stateful-migration",
+        "needs-backup"
+      ]
+    },
+    {
+      "description": "HOLD kyverno below chart 3.10.0 until the CEL migration lands (TALOS-umf4). 3.10.0 is Kyverno v1.20, which no longer EXECUTES legacy kyverno.io ClusterPolicy/Policy, and its chart hard-blocks the upgrade while any exist. This repo has 17, eleven of them mutate rules that are actively enforcing (ingressroute-lan-only-talos00, startupprobe-from-liveness, cnpg-velero-exclude, ingressroute-tls-default, externalsecret-defaults among them). The chart's acknowledgeLegacyPoliciesNotEnforced escape hatch would upgrade cleanly and SILENTLY stop enforcing all of them, and because Kyverno's injected fields never show as Flux drift the loss would be invisible. A comment in the HelmRelease cannot stop Renovate reopening that PR every week, so the hold lives here. REMOVE THIS RULE as part of the migration, not before.",
+      "matchPackageNames": [
+        "kyverno",
+        "kyverno-policies"
+      ],
+      "allowedVersions": "<3.10.0"
     }
   ]
 }

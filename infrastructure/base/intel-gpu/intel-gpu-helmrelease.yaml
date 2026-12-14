@@ -19,7 +19,33 @@ spec:
   chart:
     spec:
       chart: intel-device-plugins-operator
-      version: '0.37.3' # Use latest 0.36.x (matches plugin/initImage 0.36.0)
+      # 0.37.x DROPS the DLB and FPGA device plugins. We use neither (zero CRs of
+      # either kind; their CRDs exist only because bootstrap-crds vendors them), and GPU
+      # is unaffected -- mgpudeviceplugin/vgpudeviceplugin are still in the chart.
+      #
+      # THAT REMOVAL IS WHY THE FIRST UPGRADE TO 0.37.3 FAILED, and the failure mode is
+      # worth knowing because no chart or values change fixes it. `webhooks` is a
+      # NAME-KEYED list, so server-side apply cannot prune entries the new manifest stops
+      # declaring while another field manager still owns a field on them -- and
+      # cert-manager-cainjector owns clientConfig.caBundle on every webhook it finds. The
+      # three dropped entries (mdlbdeviceplugin, mfpgadeviceplugin,
+      # fpga.mutator.webhooks.intel.com) therefore survived as field-less stubs carrying a
+      # caBundle and no service, and the API rejected them for missing sideEffects /
+      # clientConfig / admissionReviewVersions. Those were the exact indices in the error:
+      # webhooks[0], [2], [8] of the ten the 0.36.0 chart created.
+      #
+      # Helm then rolled back to v13/0.36.0 correctly, so nothing broke -- the operator
+      # simply stayed a version behind while the Kustomization reported red, which is the
+      # dangerous part: a permanently-red Kustomization is where the next real failure
+      # hides. Fixed 2026-12-14 by DELETING both webhook configurations and letting the
+      # upgrade recreate them (7 mutating / 6 validating, no stubs). Safe to do: every
+      # Fail-policy webhook here is scoped to deviceplugin.intel.com CRs, and the only two
+      # that intercept `pods` (fpga/sgx mutators) are failurePolicy: Ignore -- so a down
+      # operator cannot block pod admission, and i915 advertisement comes from the
+      # DaemonSet, not from these.
+      #
+      # If a future minor drops another plugin, expect the same failure and the same fix.
+      version: '0.37.3'
       sourceRef:
         kind: HelmRepository
         name: intel
