@@ -7,8 +7,8 @@ operator** in the cluster and a tiny Go `flex` service that pokes each backend a
 OK/FAIL/SKIPPED.
 
 > **Current state: this namespace runs NOTHING.** Under `TALOS-4gg` the demo half was first
-> cut down to *Plausible-only*: `demo-flex`, `demo-celery-worker`, the Dragonfly, the RabbitMQ
-> cluster and the OpenSearch cluster all declare **`replicas: 0` in git**, and the Celery
+> cut down to *Plausible-only*: `demo-flex`, `demo-celery-worker`, the Dragonfly and the
+> RabbitMQ cluster all declare **`replicas: 0` in git**, and the Celery
 > `ScaledObject` carries `autoscaling.keda.sh/paused-replicas: "0"`. The CRs still exist and
 > reconcile — the operators just hold them at zero. Then on **2026-12-04 Plausible itself was
 > retired whole** and `plausible/` was deleted, so the one real workload is gone too and the
@@ -57,6 +57,57 @@ reconciliation loop, not to do real work.
 
 ---
 
+## OpenSearch removal (2026-12-14, `TALOS-wkba`) — and how to bring it back
+
+`opensearch.yaml` is **gone from the build**, because a *parked* OpenSearchCluster has no
+legal representation in git. The `vopensearchcluster.opensearch.org` validating webhook
+rejects the parked state by definition:
+
+```
+admission webhook "vopensearchcluster.opensearch.org" denied the request:
+at least one node pool must have the cluster_manager role and replicas >= 1
+```
+
+So the manifest can say *running* or it can say nothing; it cannot say *parked*. While that
+contradiction sat in git, the dry-run of this one object failed **the entire crossplane-demo
+Kustomization**, so nothing else in this namespace reconciled either — and a permanently-red
+Kustomization is where the next real failure would have gone unnoticed.
+
+The operator kept the symptom alive, too: it relaunched `demo-securityconfig-update` against
+a cluster with zero nodes, each attempt waiting 60 × 20 s before failing and being replaced.
+Each round left a short-lived `Error` pod, so it was invisible unless you caught it
+mid-cycle. There is **no pause knob** on the CRD (`kubectl explain
+opensearchcluster.spec.security` offers only `enable` / `enableHotReload` / `enabled`, none
+of which gate the securityconfig reconciler), so suspending that loop was never an option —
+only removing the cluster, or scaling it back up, which is what being parked rules out.
+
+Nothing consumed it. The "flex util" named in the old file header went with `plausible/` on
+2026-12-04; `grep` finds no reference to `demo.crossplane-demo.svc` or `:9200` anywhere else.
+
+**What the prune destroys:** the `OpenSearchCluster demo` CR, the two already-0/0
+StatefulSets (`demo`, `demo-nodes`), and the operator-generated TLS + `demo-admin-password`
+Secrets. The 2 Gi PVC `data-demo-nodes-0` **survives** — the StatefulSet's
+`persistentVolumeClaimRetentionPolicy` is `Retain` on both `whenDeleted` and `whenScaled`, so
+it is left behind as an orphan holding a 128-day-old empty demo index. Delete it by hand if
+you want the space back; its PV reclaim policy is `Delete`, so that is one-way.
+
+### ⚠ Re-enabling is destructive on the FIRST successful securityconfig run
+
+Restore the file with `nodePools[0].replicas: 1` (any lower value is rejected) and re-add it
+to `kustomization.yaml`. Before you do, understand what the operator will then do — it warns
+about this itself, once per attempt, in an event nobody reads:
+
+> *Re-applying securityconfig on an already-initialized cluster; this replaces internal
+> users, roles, role mappings, tenants and action groups with the contents of the generated
+> securityconfig secret, discarding anything created since via the REST API or Dashboards*
+
+The job targets `-h demo.crossplane-demo.svc.cluster.local` explicitly, so the blast radius
+is **this demo cluster only** — no other OpenSearch in the cluster is reachable from it. But
+within that cluster, every user, role, role mapping, tenant and action group created outside
+the generated `securityconfig` secret is wiped the moment the job can finally connect. If you
+ever put something real in this cluster, reconcile it into the securityconfig secret *before*
+scaling the nodePool up, not after.
+
 ## Quick Reference
 
 ```bash
@@ -104,7 +155,7 @@ open http://localhost:8080/status                                 # HTML status 
 | `dragonfly.yaml` | Dragonfly (Redis-compatible) — *paused at `replicas: 0`* |
 | `rabbitmq.yaml` | RabbitmqCluster + Queue — *paused at `replicas: 0`* |
 | `clickhouse.yaml` | ClickHouseInstallation `demo` (Altinity operator, 1 shard / 1 replica, `local-path`) — *paused via `spec.stop: "yes"`; operator holds the StatefulSet at 0* |
-| `opensearch.yaml` | OpenSearchCluster — *paused, nodePool at `replicas: 0`* |
+| ~~`opensearch.yaml`~~ | **DELETED 2026-12-14** (`TALOS-wkba`) — was the OpenSearchCluster `demo`. A parked cluster is un-declarable: the admission webhook forbids `replicas: 0`, so the failing dry-run froze this whole Kustomization. See [OpenSearch removal](#opensearch-removal-2026-12-14-talos-wkba--and-how-to-bring-it-back) — re-enabling is **destructive on first success**. |
 | `crossplane-provider.yaml` | `provider-kubernetes` v1.2.1 Provider + DeploymentRuntimeConfig + RBAC (pkg.crossplane.io CRDs) |
 | `object/` | **The Crossplane demo:** ProviderConfig + `Object` → ConfigMap `crossplane-made-this` |
 | `argo-workflow.yaml` | Argo WorkflowTemplate `demo-hello` + SA/RBAC |

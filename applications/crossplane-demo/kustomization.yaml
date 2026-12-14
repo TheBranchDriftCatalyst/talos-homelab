@@ -10,7 +10,16 @@ resources:
   - dragonfly.yaml # Dragonfly (Redis)
   - rabbitmq.yaml # RabbitmqCluster + Queue
   - clickhouse.yaml # ClickHouseInstallation
-  - opensearch.yaml # OpenSearchCluster
+  # opensearch.yaml REMOVED 2026-12-14 (TALOS-wkba) — a PARKED OpenSearchCluster
+  # cannot be expressed in git. The vopensearchcluster.opensearch.org admission
+  # webhook rejects the parked state outright ("at least one node pool must have
+  # the cluster_manager role and replicas >= 1"), so the dry-run of this one
+  # object had been failing the WHOLE crossplane-demo Kustomization, freezing
+  # every other resource here. The only legal states are running or absent, and
+  # while the stack is parked the honest one is absent. Nothing consumed it: the
+  # flex util named in its old header comment went with plausible/ on 2026-12-04.
+  # To bring it back, see "OpenSearch removal" in README.md — it must return at
+  # replicas: 1, and the first successful securityconfig job is DESTRUCTIVE.
   - crossplane-provider.yaml # provider-kubernetes install + RBAC (Object/ProviderConfig split to object/)
   - argo-workflow.yaml # WorkflowTemplate + workflow SA/RBAC
   - celery/ # Celery worker + KEDA ScaledObject
