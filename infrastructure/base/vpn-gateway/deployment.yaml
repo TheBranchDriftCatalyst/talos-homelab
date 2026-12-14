@@ -82,6 +82,16 @@ spec:
               mountPath: /gluetun
         - name: cleanup-routes
           image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.uid
+          volumeMounts:
+            - name: pin-approval
+              mountPath: /selection
+              readOnly: true
           securityContext:
             capabilities:
               add:
@@ -90,6 +100,10 @@ spec:
             - /bin/sh
             - -c
             - |
+              # The previous pod's pin cannot release this pod. Wait for the
+              # operator to check the catalog receipt before any app starts.
+              test -n "$POD_UID" || exit 1
+              until [ "$(cat /selection/pod 2>/dev/null)" = "$POD_UID" ]; do sleep 2; done
               echo "Flushing stale wireguard routing table 51820..."
               ip route flush table 51820 2>/dev/null || true
               ip -6 route flush table 51820 2>/dev/null || true
@@ -163,9 +177,13 @@ spec:
                   # pod can move.
             - name: WIREGUARD_ADDRESSES
               value: "10.2.0.2/32"
-            # Match VPNConsumer policy before the first operator selection.
-            - name: SERVER_COUNTRIES
-              value: "Switzerland,Iceland,Romania"
+            # Every Gluetun process starts on the operator's exact logical server.
+            - name: SERVER_NAMES
+              valueFrom:
+                configMapKeyRef:
+                  name: protonvpn-gluetun
+                  key: pin.gateway
+                  optional: false
             - name: HTTPPROXY
               value: "on"
             - name: SHADOWSOCKS
@@ -273,6 +291,13 @@ spec:
               memory: "8Mi"
               cpu: "5m"
       volumes:
+        - name: pin-approval
+          configMap:
+            name: protonvpn-gluetun
+            optional: true
+            items:
+              - key: pod.gateway
+                path: pod
         - name: catalog-input
           configMap:
             name: protonvpn-gluetun
