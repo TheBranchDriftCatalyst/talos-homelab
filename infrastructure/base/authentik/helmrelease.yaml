@@ -68,6 +68,28 @@ spec:
         # Do not "optimise" this back to a positive number without first confirming
         # authentik has moved off ASGI, or that Django #33497 is resolved.
         conn_max_age: 0
+        #
+        # MEASURED AFTERWARDS, and it does NOT do what the commit that set it claimed.
+        # Predicted 20-30 connections per pod; measured 67 and 65 -- essentially unchanged
+        # from the 63-78 before. The ASGI per-request-leak theory was WRONG as the dominant
+        # cause, and Django reports CONN_MAX_AGE=0 live, so the setting is genuinely in
+        # effect and simply is not the lever.
+        #
+        # IT IS STILL CORRECT AND STAYS. The composition changed even though the count did
+        # not: idle backends last running the cache SELECT fell from 85 to 3. So this did
+        # fix a real Python-side leak, it just was not the big one. 0 is also upstream's
+        # own default.
+        #
+        # THE ACTUAL HOLDER IS THE GO PROCESS. Attributed per-PID inside the pod: the
+        # `authentik` binary (pid 1's child, the router plus embedded outpost) holds 77
+        # sockets, while the four gunicorn workers hold 3-7 each -- which is the Python
+        # channel-layer pool (AsyncConnectionPool min_size=1 max_size=4, the only pool in
+        # the Python tree) behaving exactly as designed. 122 of the idle backends sit on
+        # `SELECT 1`, i.e. pool keepalive, not request work.
+        #
+        # There is NO KNOB for it at 2025.12: ak dump_config exposes only conn_max_age,
+        # use_pool (force-disabled upstream, see #14320) and connection details. Sizing the
+        # Postgres pool, and the 2026.2 upgrade hazard, are TALOS-g2fw.
       web:
         # EXPLICIT rather than auto-sized, and that is ALL this does -- it is NOT the
         # connection fix. The default sizes the gunicorn pool from CPU COUNT, and this
