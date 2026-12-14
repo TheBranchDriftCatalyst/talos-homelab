@@ -124,7 +124,7 @@ table:
 | Posterizarr      | https://posterizarr.talos00          | Media          | Poster Overlay Generator                                   |
 | Posterr          | https://posterr.talos00              | Media          | Rotating poster wall for the media libraries               |
 | Grafana          | https://grafana.talos00              | Monitoring     | Dashboards & Visualization                                 |
-| Alloy            | http://alloy.talos00                 | Monitoring     | OpenTelemetry Collector                                    |
+| Alloy            | http://otel.talos00                  | Monitoring     | OpenTelemetry Collector                                    |
 | HyperDX          | https://hyperdx.talos00              | Monitoring     | ClickStack log analytics (SQL over logs)                   |
 | Hubble           | https://hubble.talos00               | Monitoring     | Network Observability                                      |
 | Falco            | https://falco.talos00                | Security       | Runtime security alerts (falcosidekick UI)                 |
@@ -133,14 +133,21 @@ table:
 
 <!-- /docs:gen:service-urls -->
 
-Not on the nav board (no `gethomepage.dev/enabled` annotation), reachable directly:
+Not on the nav board (no `gethomepage.dev/enabled` annotation), reachable directly. This
+list is hand-kept and only for routes the projection above cannot see, so anything carrying
+the annotation belongs in the generated table instead — keeping a row in both is how the two
+disagree:
 
 ```bash
+# Monitoring backends — deployed, but annotated with `gethomepage.dev/name` and NO
+# `enabled`, so the projection skips them. They were briefly documented nowhere at all.
+http://mimir.talos00            # Mimir — metrics backend (Prometheus-compatible API)
+http://loki.talos00             # Loki — log backend (LogQL API)
+
 # Testing
 http://whoami.talos00           # Whoami test service
 https://whoami-tls.talos00      # Whoami over TLS
 https://whoami-auth.talos00     # Whoami behind Authentik forward-auth
-http://homepage.talos00         # Homepage dashboard (also apps/arrs/data/home/infra/llm/obs.homepage.talos00)
 
 # LLM Stack
 http://openwebui.talos00        # Open WebUI
