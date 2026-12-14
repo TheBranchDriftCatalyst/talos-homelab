@@ -1,0 +1,31 @@
+---
+# Only port-sync and the VPN operator need this signing key. Generate once
+# locally. Restart the qBittorrent pod after replacing the Secret.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: vpn-forwarding-qbittorrent
+  namespace: media
+spec:
+  length: 48
+  digits: 12
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: vpn-forwarding-qbittorrent
+  namespace: media
+spec:
+  refreshInterval: "0"
+  target:
+    name: vpn-forwarding-qbittorrent
+    creationPolicy: Owner
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: vpn-forwarding-qbittorrent
