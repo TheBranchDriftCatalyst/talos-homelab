@@ -1,0 +1,28 @@
+---
+# Non-secret metadata for the VPN operator. Keep credentials in External Secrets.
+# The panel reads this once at startup. Restart the operator after editing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: protonvpn-panel-settings
+  namespace: vpn-gateway
+data:
+  panel.yaml: |
+    grafanaURL: https://grafana.talos00/d/protonvpn-keyboard/protonvpn-key-board
+    adminGroups: [talos-admin, cluster-admin]
+    proxy:
+      shared: {namespace: vpn-gateway, name: gateway}
+      private: {namespace: media, name: qbittorrent}
+      privateLabel: qBittorrent
+      service: gluetun
+      port: 8080
+      selector: {vpn-gateway.io/egress: proxy}
+      clients:
+        - {app: secure-chrome, label: Secure Chrome}
+        - {app: securexng, label: SecureXNG}
+      host: vpn-gateway.talos00
+      network: 192.168.1.0/24
+      https: {app: lan-proxy, port: 443, item: vpn-gateway-https}
+      socks5: {app: lan-socks, port: 1080, item: vpn-gateway-socks5}
+      vault: catalyst-eso
+      username: vpn
