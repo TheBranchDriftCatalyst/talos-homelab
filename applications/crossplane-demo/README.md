@@ -84,11 +84,19 @@ only removing the cluster, or scaling it back up, which is what being parked rul
 Nothing consumed it. The "flex util" named in the old file header went with `plausible/` on
 2026-12-04; `grep` finds no reference to `demo.crossplane-demo.svc` or `:9200` anywhere else.
 
-**What the prune destroys:** the `OpenSearchCluster demo` CR, the two already-0/0
-StatefulSets (`demo`, `demo-nodes`), and the operator-generated TLS + `demo-admin-password`
-Secrets. The 2 Gi PVC `data-demo-nodes-0` **survives** — the StatefulSet's
-`persistentVolumeClaimRetentionPolicy` is `Retain` on both `whenDeleted` and `whenScaled`, so
-it is left behind as an orphan holding a 128-day-old empty demo index. Delete it by hand if
+**What the prune destroyed** (observed after the merge of #19, not predicted): the
+`OpenSearchCluster demo` CR, its `demo-nodes` StatefulSet, and the operator-generated TLS +
+`demo-admin-password` Secrets. The securityconfig Job and its pod went with them.
+
+Note which StatefulSet did *not* go. `demo` is **Dragonfly's** — owned by
+`Dragonfly/demo` (`dragonflydb.io`), a separately parked component — and correctly survives.
+The PR body and an earlier draft of this section both wrongly listed it as collateral; only
+`demo-nodes` was ever OpenSearch's. Two components named their StatefulSet after the
+namespace's one demo instance, which is how they got conflated.
+
+The 2 Gi PVC `data-demo-nodes-0` **survives**, as expected — the StatefulSet's
+`persistentVolumeClaimRetentionPolicy` is `Retain` on both `whenDeleted` and `whenScaled` —
+and is left behind as an orphan holding a 129-day-old empty demo index. Delete it by hand if
 you want the space back; its PV reclaim policy is `Delete`, so that is one-way.
 
 ### ⚠ Re-enabling is destructive on the FIRST successful securityconfig run
