@@ -353,8 +353,8 @@ spec:
             # server — and restart the container, the only thing that recovers them, while NOT firing on
             # transient VPN reconnects. Two earlier versions each got one half wrong: a plain httpGet
             # /v1/vpn/status returns HTTP 200 even for {"status":"crashed"}, so a crashed-and-stuck VPN
-            # went unrecovered for hours (the control API answers "already crashed" and can't restart it;
-            # the port-sync watchdog only acts when the tunnel is UP). And an exec that checked VPN
+            # went unrecovered for hours (the control API answers "already crashed" and can't restart it).
+            # An exec that checked VPN
             # CONNECTIVITY (public IP present) death-spiraled — failing on every normal reconnect ->
             # restart -> ProtonVPN session collision -> repeat. This checks the STATUS STRING: fail only
             # when it is "crashed" or the control server is unreachable (process hung); pass for
@@ -457,104 +457,104 @@ spec:
         # Syncs VPN forwarded port to qBittorrent and exports Prometheus metrics
         - name: port-sync
           image: python:3.15.3-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: FORWARDING_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: vpn-forwarding-qbittorrent
+                  key: password
           command: ["python3", "-c"]
           args:
             - |
+              import hmac
               import http.server
               import ipaddress
-              import socket
-              import socketserver
-              import urllib.request
-              import urllib.parse
               import json
-              import time
-              import threading
               import os
+              import socket
+              import threading
+              import time
+              import urllib.parse
+              import urllib.request
+              from typing import NamedTuple
 
               METRICS_PORT = 9091
               QBIT_URL = "http://localhost:8080"
               GLUETUN_API = "http://localhost:8000"
               PORT_FILE = "/tmp/gluetun/forwarded_port"
+              TUNNEL_IP = "10.2.0.2"
+              POD_UID = os.environ["POD_UID"]
+              KEY = os.environ["FORWARDING_KEY"].encode()
+              MAX_AGE = 45
+              STABLE_FOR = 60
 
-              # Exposed for the metrics endpoint.
-              state = {"forwarded": 0, "qbit": 0, "up": 0, "pf_restarts": 0}
+              class Observation(NamedTuple):
+                  sampled: float
+                  first: float
+                  address: str
+                  port: int
+                  generation: int
+                  session: str
 
-              # Port-forward watchdog state. ProtonVPN's NAT-PMP sometimes fails on the initial
-              # connect ("adding UDP port mapping" error); gluetun then leaves the forwarded port
-              # at 0 and -- with the relaxed healthcheck -- never reconnects to retry it, so qbit
-              # sits firewalled on a healthy tunnel. The watchdog notices forwarded==0 on a LIVE
-              # tunnel and, after a grace period, restarts the VPN via the control API, which
-              # reconnects to a DIFFERENT pinned server (no session collision) and re-attempts PF.
-              PF_STALE_LIMIT = 180        # seconds forwarded=0 while the VPN is up before acting
-              PF_RESTART_COOLDOWN = 300   # min seconds between watchdog-triggered restarts
-              pf_zero_since = None
-              last_pf_restart = 0.0
+              forwarding = None
+              ports = (None, None, False)
 
-              def log(m):
-                  print(m, flush=True)
-
-              # No login: qBittorrent whitelists localhost (127.0.0.1/8, ::1/128) via
-              # AuthSubnetWhitelist -- see the seed-webui-auth initContainer -- so the API is
-              # reachable from this sidecar without a SID cookie. The previous design logged in
-              # every cycle and qBt's 204 login intermittently withheld the cookie under churn,
-              # which silently stopped all port syncing.
+              def fetch(url):
+                  with urllib.request.urlopen(url, timeout=5) as response:
+                      return json.load(response)
 
               def control_port():
-                  with urllib.request.urlopen(f"{GLUETUN_API}/v1/portforward", timeout=5) as r:
-                      return int(json.load(r).get("port", 0))
+                  data = fetch(f"{GLUETUN_API}/v1/portforward")
+                  port, values = data["port"], data.get("ports")
+                  if type(port) is not int or not 0 <= port <= 65535:
+                      raise ValueError("invalid forwarding status")
+                  if values is not None and (
+                      not isinstance(values, list)
+                      or any(type(p) is not int or not 0 <= p <= 65535 for p in values)
+                      or (values and values[0] != port)
+                  ):
+                      raise ValueError("conflicting forwarding status")
+                  return port
 
-              def forwarded_port():
-                  # gluetun writes the file on connect; fall back to its control API.
-                  try:
-                      v = open(PORT_FILE).read().strip()
-                      if v:
-                          return int(v)
-                  except Exception:
-                      pass
-                  try:
-                      return control_port()
-                  except Exception:
-                      return 0
-
+              # qBittorrent allows requests from localhost via AuthSubnetWhitelist.
               def qbit_get_port():
-                  r = urllib.request.urlopen(f"{QBIT_URL}/api/v2/app/preferences", timeout=5)
-                  return json.loads(r.read()).get("listen_port")
+                  return fetch(f"{QBIT_URL}/api/v2/app/preferences")["listen_port"]
 
               def qbit_set_port(port):
-                  prefs = json.dumps({"listen_port": int(port), "random_port": False})
-                  req = urllib.request.Request(f"{QBIT_URL}/api/v2/app/setPreferences",
-                                               data=urllib.parse.urlencode({"json": prefs}).encode())
-                  urllib.request.urlopen(req, timeout=5)
+                  prefs = json.dumps({"listen_port": port, "random_port": False})
+                  data = urllib.parse.urlencode({"json": prefs}).encode()
+                  with urllib.request.urlopen(f"{QBIT_URL}/api/v2/app/setPreferences", data, timeout=5):
+                      pass
 
-              def reconcile():
-                  # Self-healing: compare qBittorrent's ACTUAL listen_port to gluetun's forwarded
-                  # port every cycle and correct ANY drift -- a qbit restart, a random_port flip,
-                  # or a new forwarded port after a VPN reconnect.
-                  want = forwarded_port()
-                  state["forwarded"] = want
-                  if not want:
-                      return
-                  have = qbit_get_port()
-                  state["qbit"] = have or 0
-                  if have != want:
-                      qbit_set_port(want)
-                      state["qbit"] = want
-                      log(f"corrected qbittorrent listen_port {have} -> {want}")
+              def listening(port):
+                  with open("/proc/net/tcp") as sockets:
+                      next(sockets)
+                      for line in sockets:
+                          fields = line.split()
+                          ip, local = fields[1].split(":")
+                          if fields[3] == "0A" and int(local, 16) == port:
+                              if socket.inet_ntoa(bytes.fromhex(ip)[::-1]) in (TUNNEL_IP, "0.0.0.0"):
+                                  return True
+                  return False
 
-              # The operator reads one immutable snapshot on the metrics listener.
-              # No request can initiate a gateway query or change a port mapping.
-              forwarding = None
-              FORWARD_MAX_AGE = 45  # seconds, shorter than the 60s lease
+              def generation():
+                  # Gluetun rewrites the file on acquisition, even for a reused port.
+                  # Only the control API supplies the port.
+                  return os.stat(PORT_FILE).st_mtime_ns
 
               def observe_forwarding(port):
-                  if not 0 < port <= 65535:
+                  if not port:
                       return None
                   sampled = time.monotonic()
-                  # Use the configured Proton WireGuard address and its VPN gateway.
-                  # NAT-PMP version 0, opcode 0 only asks for the external IPv4 address.
+                  marker = generation()
+                  # Read-only NAT-PMP external address request (version 0, opcode 0).
                   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
                       sock.settimeout(1)
-                      sock.bind(("10.2.0.2", 0))
+                      sock.bind((TUNNEL_IP, 0))
                       sock.connect(("10.2.0.1", 5351))
                       sock.send(bytes(2))
                       reply = sock.recv(13)
@@ -563,81 +563,63 @@ spec:
                   ip = ipaddress.IPv4Address(reply[8:])
                   if not ip.is_global or ip.is_multicast or control_port() != port:
                       return None
-                  return sampled, json.dumps({"ip": str(ip), "port": port}).encode()
+                  if marker != generation() or not listening(port):
+                      return None
+                  previous = forwarding
+                  if (previous and sampled - previous.sampled < MAX_AGE
+                          and previous.generation == marker and previous.port == port
+                          and previous.address == str(ip)):
+                      return previous._replace(sampled=sampled)
+                  return Observation(sampled, sampled, str(ip), port, marker, os.urandom(16).hex())
+
+              def reconcile():
+                  global ports, forwarding
+                  want = have = None
+                  ready = False
+                  observation = None
+                  try:
+                      want = control_port()
+                      have = qbit_get_port()
+                      if want and have != want:
+                          qbit_set_port(want)
+                          have = qbit_get_port()
+                      ready = bool(want and have == want and listening(want))
+                      if ready:
+                          observation = observe_forwarding(want)
+                  finally:
+                      ports = want, have, ready
+                      forwarding = observation
 
               def current_forwarding():
-                  snapshot = forwarding
-                  if snapshot and time.monotonic() - snapshot[0] < FORWARD_MAX_AGE:
-                      return snapshot[1]
-                  return None
-
-              def restart_vpn():
-                  # PUT stopped then running via the gluetun control API. gluetun reconnects,
-                  # usually to a DIFFERENT pinned server, and re-attempts NAT-PMP port forwarding.
-                  for st in ("stopped", "running"):
-                      try:
-                          req = urllib.request.Request(
-                              f"{GLUETUN_API}/v1/vpn/status",
-                              data=json.dumps({"status": st}).encode(),
-                              method="PUT")
-                          urllib.request.urlopen(req, timeout=10)
-                      except Exception as e:
-                          log(f"vpn {st} request failed: {e}")
-                      time.sleep(3)
-
-              def vpn_is_up():
-                  # The tunnel-is-up gate for pf_watchdog. Reads /v1/vpn/status, NOT
-                  # /v1/publicip/ip.
-                  #
-                  # THIS DISTINCTION IS THE WHOLE BUG. pf_watchdog used to gate on
-                  # vpn_public_ip(), and /v1/publicip/ip returns EMPTY on this cluster --
-                  # a fact already recorded against the pod's rotation annotations, where
-                  # the same endpoint made every vpn-rotator Job false-fail and exit 1
-                  # (TALOS-1gp). An always-empty gate meant pf_watchdog hit its early
-                  # return on every single pass and NEVER fired. The recovery path that
-                  # exists specifically to rescue a stuck NAT-PMP port has therefore never
-                  # run once since it was written.
-                  #
-                  # Measured 2026-12-07: /v1/vpn/status {"status":"running"} and real
-                  # egress working (public IP 205.147.16.136 via an external lookup from
-                  # inside the netns), while /v1/publicip/ip returned "" and
-                  # /v1/portforward returned port 0. qBittorrent sat firewalled with DHT
-                  # at 0 nodes, and the WebUI kept showing a STALE external IP and
-                  # transfer rate from the last working session, so it looked alive.
-                  #
-                  # The original intent -- "do not act during a normal reconnect" -- is
-                  # preserved and is actually better served here: during a reconnect the
-                  # status is stopping/starting/reconnecting, not "running", so this still
-                  # declines to act. It just uses a field that is populated.
+                  obs = forwarding
+                  if not obs or time.monotonic() - obs.sampled >= MAX_AGE or obs.sampled - obs.first < STABLE_FOR:
+                      return None
                   try:
-                      r = urllib.request.urlopen(f"{GLUETUN_API}/v1/vpn/status", timeout=5)
-                      return json.loads(r.read()).get("status") == "running"
-                  except Exception:
-                      return False
+                      if generation() != obs.generation or not listening(obs.port):
+                          return None
+                  except OSError:
+                      return None
+                  return json.dumps({"ip": obs.address, "port": obs.port, "session": obs.session}).encode()
 
-              def pf_watchdog():
-                  # Recover a forwarded port that failed to establish on a live tunnel.
-                  global pf_zero_since, last_pf_restart
-                  now = time.time()
-                  if forwarded_port():
-                      pf_zero_since = None
-                      return
-                  # forwarded==0 is only a problem if the VPN is actually up; during a normal
-                  # reconnect we must NOT act. See vpn_is_up() for why this is NOT the public
-                  # IP check it used to be.
-                  if not vpn_is_up():
-                      pf_zero_since = None
-                      return
-                  if pf_zero_since is None:
-                      pf_zero_since = now
-                      return
-                  if now - pf_zero_since > PF_STALE_LIMIT and now - last_pf_restart > PF_RESTART_COOLDOWN:
-                      log(f"port forwarding stuck at 0 for {int(now - pf_zero_since)}s on a live "
-                          f"tunnel -- restarting VPN to re-attempt NAT-PMP")
-                      restart_vpn()
-                      last_pf_restart = now
-                      pf_zero_since = None
-                      state["pf_restarts"] += 1
+              def metrics():
+                  want, have, ready = ports
+                  lines = [f"qbittorrent_port_in_sync {int(ready)}"]
+                  if want is not None:
+                      lines.append(f"gluetun_forwarded_port {want}")
+                  if have is not None:
+                      lines.append(f"qbittorrent_listen_port {have}")
+                  try:
+                      up = int(fetch(f"{GLUETUN_API}/v1/vpn/status")["status"] == "running")
+                  except Exception:
+                      up = 0
+                  try:
+                      d = fetch(f"{GLUETUN_API}/v1/publicip/ip")
+                  except Exception:
+                      d = {}
+                  labels = ",".join(f'{k}={json.dumps(d.get(k) or "unknown", ensure_ascii=False)}'
+                                    for k in ("public_ip", "country", "region", "city"))
+                  lines.append(f"gluetun_up{{{labels}}} {up}")
+                  return ("\n".join(lines) + "\n").encode()
 
               class MetricsHandler(http.server.BaseHTTPRequestHandler):
                   def log_message(self, fmt, *args):
@@ -645,53 +627,38 @@ spec:
 
                   def do_GET(self):
                       if self.path == "/v1/forwarded-endpoint":
+                          challenge = self.headers.get("X-Forward-Challenge", "")
+                          if not (20 <= len(challenge) <= 64 and challenge.isascii() and challenge.isalnum()):
+                              self.send_error(400)
+                              return
                           body = current_forwarding()
                           self.send_response(200 if body else 503)
                           self.send_header("Content-Type", "application/json")
                           self.send_header("Cache-Control", "no-store")
+                          if body:
+                              message = f"{POD_UID}\n{challenge}\n".encode() + body
+                              self.send_header("X-Forward-Signature", hmac.digest(KEY, message, "sha256").hex())
                           self.end_headers()
                           self.wfile.write(body or b"{}")
-                          return
-                      if self.path != "/metrics":
-                          self.send_response(404); self.end_headers(); return
-                      ip = country = region = city = "unknown"
-                      try:
-                          with urllib.request.urlopen(f"{GLUETUN_API}/v1/vpn/status", timeout=5) as r:
-                              state["up"] = 1 if json.loads(r.read()).get("status") == "running" else 0
-                          with urllib.request.urlopen(f"{GLUETUN_API}/v1/publicip/ip", timeout=5) as r:
-                              d = json.loads(r.read())
-                              ip, country, region, city = d.get("public_ip","unknown"), d.get("country","unknown"), d.get("region","unknown"), d.get("city","unknown")
-                      except Exception:
-                          state["up"] = 0
-                      m = (f'gluetun_up{{public_ip="{ip}",country="{country}",region="{region}",city="{city}"}} {state["up"]}\n'
-                           f'gluetun_forwarded_port {state["forwarded"]}\n'
-                           f'qbittorrent_listen_port {state["qbit"]}\n'
-                           f'qbittorrent_port_in_sync {1 if state["qbit"] == state["forwarded"] and state["forwarded"] else 0}\n'
-                           f'port_sync_pf_watchdog_restarts_total {state["pf_restarts"]}\n')
-                      self.send_response(200); self.send_header("Content-Type","text/plain"); self.end_headers()
-                      self.wfile.write(m.encode())
+                      elif self.path == "/metrics":
+                          body = metrics()
+                          self.send_response(200)
+                          self.send_header("Content-Type", "text/plain")
+                          self.end_headers()
+                          self.wfile.write(body)
+                      else:
+                          self.send_error(404)
 
-              # Metrics server in a daemon thread. The reconcile loop is the MAIN thread on purpose:
-              # if it ever dies, the container exits and Kubernetes restarts it -- self-healing at the
-              # pod level, instead of a dead daemon thread leaving a "ready" container that syncs nothing.
-              threading.Thread(
-                  target=lambda: socketserver.TCPServer(("", METRICS_PORT), MetricsHandler).serve_forever(),
-                  daemon=True,
-              ).start()
-              log(f"port-sync + metrics up on {METRICS_PORT}")
-
-              time.sleep(60)  # let qBittorrent finish starting
+              # Metrics server in a daemon thread. Only the main loop syncs ports and samples NAT-PMP.
+              server = http.server.ThreadingHTTPServer(("", METRICS_PORT), MetricsHandler)
+              threading.Thread(target=server.serve_forever, daemon=True).start()
+              print(f"port-sync + metrics up on {METRICS_PORT}", flush=True)
+              time.sleep(10)
               while True:
                   try:
                       reconcile()
-                      pf_watchdog()
-                  except Exception as e:
-                      log(f"reconcile error: {e}")
-                  try:
-                      forwarding = observe_forwarding(state["forwarded"])
-                  except Exception as e:
-                      forwarding = None
-                      log(f"forwarding observation unavailable ({type(e).__name__})")
+                  except Exception as error:
+                      print(f"port observation unavailable ({type(error).__name__})", flush=True)
                   time.sleep(30)
           volumeMounts:
             - name: gluetun-data
