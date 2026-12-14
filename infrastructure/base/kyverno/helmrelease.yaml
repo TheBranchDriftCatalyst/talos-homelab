@@ -13,7 +13,30 @@ spec:
   chart:
     spec:
       chart: kyverno
-      version: '3.10.0'
+      # PINNED BELOW 3.10.0 ON PURPOSE -- do not let Renovate carry this forward until the
+      # CEL migration lands (TALOS-umf4). 3.10.0 is Kyverno v1.20, which NO LONGER EXECUTES
+      # legacy kyverno.io ClusterPolicy/Policy; its chart ships
+      # templates/validate-legacy-policies.yaml, which HARD-BLOCKS the upgrade while any
+      # exist. 3.9.2 (v1.19.2) has no such template and still executes them, so this is a
+      # roll-FORWARD from the v1.18.2 that was actually running, not a rollback.
+      #
+      # THE ESCAPE HATCH IS A TRAP. The chart offers
+      # upgrade.acknowledgeLegacyPoliciesNotEnforced=true to proceed anyway. Setting it
+      # would upgrade cleanly and SILENTLY STOP ENFORCING all 17 policies here -- 11 of
+      # which are MUTATE rules, where validationFailureAction: Audit buys nothing because
+      # mutation is not validation. Measured 2026-12-14: all 17 report ready=True on
+      # v1.18.2, and the mutating set includes ingressroute-lan-only-talos00 (the WAN
+      # host-spoof guard), startupprobe-from-liveness (crash-loop prevention),
+      # cnpg-velero-exclude (backup demarcation), ingressroute-tls-default and
+      # externalsecret-defaults.
+      #
+      # Worse, the loss would be INVISIBLE: Kyverno's injected fields never show as Flux
+      # drift, so nothing anywhere would report that the guards had stopped. "The upgrade
+      # succeeded" would be the only signal, and it would be true and misleading.
+      #
+      # So the real fix is migrating the 17 to policies.kyverno.io CEL types, then taking
+      # 3.10.x. Until then this pin is what keeps the cluster's guardrails running.
+      version: '3.9.2'
       sourceRef:
         kind: HelmRepository
         name: kyverno
