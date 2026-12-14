@@ -451,6 +451,8 @@ spec:
           args:
             - |
               import http.server
+              import ipaddress
+              import socket
               import socketserver
               import urllib.request
               import urllib.parse
@@ -487,6 +489,10 @@ spec:
               # every cycle and qBt's 204 login intermittently withheld the cookie under churn,
               # which silently stopped all port syncing.
 
+              def control_port():
+                  with urllib.request.urlopen(f"{GLUETUN_API}/v1/portforward", timeout=5) as r:
+                      return int(json.load(r).get("port", 0))
+
               def forwarded_port():
                   # gluetun writes the file on connect; fall back to its control API.
                   try:
@@ -496,8 +502,7 @@ spec:
                   except Exception:
                       pass
                   try:
-                      r = urllib.request.urlopen(f"{GLUETUN_API}/v1/portforward", timeout=5)
-                      return int(json.loads(r.read()).get("port", 0))
+                      return control_port()
                   except Exception:
                       return 0
 
@@ -526,12 +531,35 @@ spec:
                       state["qbit"] = want
                       log(f"corrected qbittorrent listen_port {have} -> {want}")
 
-              def vpn_public_ip():
-                  try:
-                      r = urllib.request.urlopen(f"{GLUETUN_API}/v1/publicip/ip", timeout=5)
-                      return json.loads(r.read()).get("public_ip") or ""
-                  except Exception:
-                      return ""
+              # The operator reads one immutable snapshot on the metrics listener.
+              # No request can initiate a gateway query or change a port mapping.
+              forwarding = None
+              FORWARD_MAX_AGE = 45  # seconds, shorter than the 60s lease
+
+              def observe_forwarding(port):
+                  if not 0 < port <= 65535:
+                      return None
+                  sampled = time.monotonic()
+                  # Use the configured Proton WireGuard address and its VPN gateway.
+                  # NAT-PMP version 0, opcode 0 only asks for the external IPv4 address.
+                  with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                      sock.settimeout(1)
+                      sock.bind(("10.2.0.2", 0))
+                      sock.connect(("10.2.0.1", 5351))
+                      sock.send(bytes(2))
+                      reply = sock.recv(13)
+                  if len(reply) != 12 or reply[:4] != bytes((0, 128, 0, 0)):
+                      return None
+                  ip = ipaddress.IPv4Address(reply[8:])
+                  if not ip.is_global or ip.is_multicast or control_port() != port:
+                      return None
+                  return sampled, json.dumps({"ip": str(ip), "port": port}).encode()
+
+              def current_forwarding():
+                  snapshot = forwarding
+                  if snapshot and time.monotonic() - snapshot[0] < FORWARD_MAX_AGE:
+                      return snapshot[1]
+                  return None
 
               def restart_vpn():
                   # PUT stopped then running via the gluetun control API. gluetun reconnects,
@@ -606,6 +634,14 @@ spec:
                       pass
 
                   def do_GET(self):
+                      if self.path == "/v1/forwarded-endpoint":
+                          body = current_forwarding()
+                          self.send_response(200 if body else 503)
+                          self.send_header("Content-Type", "application/json")
+                          self.send_header("Cache-Control", "no-store")
+                          self.end_headers()
+                          self.wfile.write(body or b"{}")
+                          return
                       if self.path != "/metrics":
                           self.send_response(404); self.end_headers(); return
                       ip = country = region = city = "unknown"
@@ -641,6 +677,11 @@ spec:
                       pf_watchdog()
                   except Exception as e:
                       log(f"reconcile error: {e}")
+                  try:
+                      forwarding = observe_forwarding(state["forwarded"])
+                  except Exception as e:
+                      forwarding = None
+                      log(f"forwarding observation unavailable ({type(e).__name__})")
                   time.sleep(30)
           volumeMounts:
             - name: gluetun-data
