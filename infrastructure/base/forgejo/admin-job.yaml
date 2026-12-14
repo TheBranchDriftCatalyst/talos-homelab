@@ -80,7 +80,23 @@ spec:
               else
                 forgejo -c "$$CFG" admin auth add-oauth --name authentik \
                   --provider openidConnect --key forgejo --secret "$${OIDC_SECRET}" \
-                  --auto-discover-url http://auth.talos00/application/o/forgejo/.well-known/openid-configuration \
+                  # PUBLIC host over HTTPS, not http://auth.talos00 (stale since 2026-08-08,
+                  # fixed 2026-12-14). Authentik builds its discovery document's endpoint URLs
+                  # from the Host it is reached on, and in-cluster auth.talos00 resolves
+                  # STRAIGHT TO svc/authentik-server, bypassing Traefik -- so discovery handed
+                  # browsers plaintext http://auth.talos00/application/o/authorize/..., starting
+                  # the flow on a different registrable domain from forge.knowledgedump.space.
+                  # Flow context does not survive that hop and login failed.
+                  #
+                  # auth.knowledgedump.space works for BOTH halves: CoreDNS rewrites it to the
+                  # Traefik ClusterIP so the pod-side token/userinfo calls stay in-cluster, while
+                  # the browser gets public HTTPS on the same registrable domain as ROOT_URL --
+                  # which is what SameSite requires.
+                  #
+                  # NOTE this Job only ADDS (it skips when `admin auth list` already shows
+                  # authentik), so changing this line does NOT repair an existing login source.
+                  # An already-bootstrapped cluster needs `admin auth update-oauth --id <n>`.
+                  --auto-discover-url https://auth.knowledgedump.space/application/o/forgejo/.well-known/openid-configuration \
                   --scopes "openid email profile" \
                   --group-claim-name groups --admin-group forgejo-admins
                 echo "    oauth source 'authentik' added"
