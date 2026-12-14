@@ -1,0 +1,115 @@
+---
+# Admission-controller RBAC. Unchanged in substance from the legacy policy's ClusterRole --
+# the CEL expression below does the same API list the legacy context.apiCall did, so the
+# admission controller needs the same read. Kept because that grant was never the problem.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:admission:gpu-rig-count
+  labels:
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+rules:
+  - apiGroups: [aws.catalyst.io]
+    resources: [xgpuinstances]
+    verbs: [get, list]
+---
+# REPORTS-controller RBAC, which the legacy policy did NOT need. A CEL policy is not ready
+# for reporting until the reports controller can get/list/watch every matched kind; without
+# it the policy sits RBACPermissionsGranted=False while WebhookConfigured is True.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports:gpu-rig
+  labels:
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [aws.catalyst.io]
+    resources: [xgpuinstances]
+    verbs: [get, list, watch]
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj.17).
+#
+# THIS GUARD PROTECTS SPEND, not correctness. A second rig of the same role is a second
+# billable g6e-class box; admission is the only place that decision is reviewed, and the
+# reaper is a >2h backstop by design. failurePolicy stays Fail for exactly that reason --
+# of all the policies here this is the one where admitting on a Kyverno outage is worse
+# than refusing, because the cost of a wrong admit is money and the cost of a wrong refuse
+# is re-running one kubectl apply.
+apiVersion: policies.kyverno.io/v1beta1
+kind: ValidatingPolicy
+metadata:
+  name: single-gpu-rig
+  labels:
+    app.kubernetes.io/part-of: kyverno
+  annotations:
+    policies.kyverno.io/title: One GPU rig per role
+    policies.kyverno.io/category: Cost
+    policies.kyverno.io/severity: critical
+    policies.kyverno.io/subject: XGPUInstance
+    policies.kyverno.io/description: >-
+      Denies creating a second XGPUInstance OF THE SAME ROLE while one already exists. The
+      GPU plane is deliberately two rigs — one serving tokens (role llm) and one serving
+      pixels (role image) — so a flat one-at-a-time rule would deny the intended design.
+      Label a claim catalyst.io/allow-concurrent: "true" to exempt it (TALOS-5drv.4).
+spec:
+  failurePolicy: Fail
+  validationActions:
+    - Deny
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["aws.catalyst.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["xgpuinstances"]
+        # CREATE and UPDATE, matching the legacy role-label rule. The count rule was
+        # CREATE-only; folding both into one policy means UPDATE is now also label-checked,
+        # which is a strict improvement -- stripping the role label off a live rig used to
+        # be permitted and would blind the count for the NEXT claim.
+        operations: ["CREATE", "UPDATE"]
+  variables:
+    - name: role
+      expression: >-
+        has(object.metadata.labels) ? object.metadata.labels['catalyst.io/gpu-role'] : ''
+    - name: concurrentAllowed
+      expression: >-
+        has(object.metadata.labels) &&
+        object.metadata.labels['catalyst.io/allow-concurrent'] == 'true'
+    # The same list the legacy context.apiCall did, filtered the same way: other rigs
+    # (excluding this object by name) carrying the SAME role. resource.List is a real
+    # Kyverno CEL function -- confirmed by control, since a bogus function name is rejected
+    # at admission with "undeclared reference", so compiling is evidence it exists.
+    - name: sameRoleRigs
+      # dyn() is REQUIRED, not decoration. resource.List(...).items is typed `any`, and CEL
+      # refuses to range over `any` in a comprehension: "expression of type 'any' cannot be
+      # range of a comprehension (must be list, map, or dynamic)". dyn() makes it dynamic,
+      # which the error message names as acceptable. Caught at admission, not at runtime --
+      # the policy webhook compiles CEL and rejects it, which is why a bogus reference is a
+      # loud failure here rather than a silent no-op.
+      expression: >-
+        dyn(resource.List("aws.catalyst.io/v1alpha1", "xgpuinstances", "").items)
+          .filter(r, r.metadata.name != object.metadata.name
+                     && has(r.metadata.labels)
+                     && r.metadata.labels['catalyst.io/gpu-role'] == variables.role)
+          .map(r, r.metadata.name)
+  validations:
+    # RULE 1 (was require-gpu-role-label). The role is load-bearing for rule 2: without it
+    # the count below filters on '' and matches nothing, admitting the claim
+    # unconditionally. So this is not cosmetic validation -- it is what makes the cost
+    # guard able to count at all.
+    - expression: "variables.role == 'llm' || variables.role == 'image'"
+      message: >-
+        This XGPUInstance must carry catalyst.io/gpu-role with the value "llm" or "image".
+        The role is what separates a token box from a pixel box — they share one kind — and
+        without it the one-rig-per-role guard counts no siblings and admits the claim
+        unconditionally, the relay cannot know which ports to forward, and the operator
+        aborts rather than guess.
+    # RULE 2 (was deny-second-xgpuinstance). The allow-concurrent exemption is expressed in
+    # the predicate rather than as an exclude block, because matchConstraints has no
+    # per-rule excludes -- one policy, one match set.
+    - expression: "variables.concurrentAllowed || size(variables.sameRoleRigs) == 0"
+      message: >-
+        An XGPUInstance with this catalyst.io/gpu-role already exists. The GPU plane is
+        deliberately two rigs (llm + image); a second of the SAME role is a second billable
+        g6e-class box. Tear the existing rig down first, or label this claim
+        catalyst.io/allow-concurrent: "true" for a deliberate multi-rig test (TALOS-5drv.4).
