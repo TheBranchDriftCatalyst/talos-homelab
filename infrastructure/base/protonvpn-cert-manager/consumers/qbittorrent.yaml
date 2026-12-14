@@ -49,7 +49,7 @@ spec:
     netShieldLevel: 0
 
   server:
-    # Match the direct WireGuard catalog and Gluetun's boot countries.
+    # The operator applies this policy to both startup and rotation.
     countries: [CH, IS, RO]  # Switzerland, Iceland, Romania
     requireP2P: true
     strategy: Random
@@ -63,14 +63,10 @@ spec:
     minInterval: 8h
 
   tunnel:
+    persistSelection: true
     podSelector:
       matchLabels:
-      # app.kubernetes.io/name, NOT app. Verified against the live pods: the three
-      # vpn-gateway gluetun pods carry only app.kubernetes.io/name, and qbittorrent
-      # happens to carry both. Selecting on `app` matched nothing for three of four and
-      # the operator reported 'no running pod with an IP matches tunnel.podSelector'.
-      # (Note a CiliumNetworkPolicy endpointSelector is the opposite case -- there the
-      # dotted label matches nothing -- so the two must not be copied between each other.)
+        # Use the stable name label shared by the workload and selector.
         app.kubernetes.io/name: qbittorrent
     controlPort: 8000
     # Read-only, and it catches two things a pod alone cannot show: replicas>1 (N pods on
