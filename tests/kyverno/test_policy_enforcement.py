@@ -263,6 +263,39 @@ spec:
     ok, msg = admit(manifest)
     assert not ok, "an XGPUInstance with no catalyst.io/gpu-role label was ADMITTED"
     assert "gpu-role" in msg, f"denied, but not by the expected rule: {msg[:300]}"
+    assert "vpol.validate.kyverno.svc-fail" in msg, (
+        "the deny must come from the FAIL-CLOSED CEL webhook. This policy guards SPEND, so "
+        f"failurePolicy: Fail is deliberate and a fail-open webhook here is a defect: {msg[:200]}")
+
+
+def test_xgpuinstance_with_role_is_admitted(admit):
+    """The admit path, which is what proves resource.List actually executed.
+
+    The duplicate-role check lists existing XGPUInstances. Under failurePolicy: Fail a
+    failed or unresolvable list DENIES -- so an admit here is positive evidence that the
+    CEL resource.List call resolved, not merely that nothing objected.
+
+    NOT COVERED, and it cannot be from a test: the deny-on-duplicate branch needs at least
+    one XGPUInstance to already exist, and creating one provisions a real g6e-class box
+    through Crossplane at roughly $5-10/hour. A probe that spends money to assert a cost
+    guard is a bad trade. The branch is argued from the expression plus this admit path;
+    when a rig is next launched for real, re-run with a second claim of the same role.
+    """
+    manifest = """apiVersion: aws.catalyst.io/v1alpha1
+kind: XGPUInstance
+metadata:
+  name: kyverno-probe-gpu-llm
+  labels:
+    catalyst.io/gpu-role: llm
+spec:
+  instanceName: kyverno-probe-gpu-llm
+  instanceTypes: [g6e.xlarge]
+  vpcId: vpc-kyverno-probe
+"""
+    ok, obj = admit(manifest)
+    assert ok, (
+        "a correctly-labelled XGPUInstance was denied with no sibling rigs present. If "
+        f"resource.List failed to resolve, failurePolicy: Fail turns that into this: {obj}")
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +318,7 @@ PROBED = {
 MIGRATED = {
     "ingressroute-no-combined-entrypoints",
     "restrict-public-hostname-claims",
+    "single-gpu-rig",
 }
 
 # Explicitly NOT probed yet, each with the ticket that will add it. This set is the
