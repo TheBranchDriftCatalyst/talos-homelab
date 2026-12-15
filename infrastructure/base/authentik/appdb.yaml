@@ -69,6 +69,25 @@ spec:
   # three nodes.
   parameters:
     max_connections: "400"
+  #
+  # MEASURED AFTER THE CHANGE, and it is not what the comment above predicted. The embedded
+  # outpost's Go pool SIZES ITSELF FROM max_connections, so raising the ceiling raised the
+  # usage with it:
+  #     200 -> 67 + 65 per server pod, ~140 total (70% utilised)
+  #     400 -> 129 + 127 per server pod, ~273 total (68% utilised)
+  # Per-pod connections DOUBLED when the ceiling doubled. Utilisation did not move.
+  #
+  # So this is BURST ABSORPTION, NOT A FIX: absolute slack went from ~60 spare connections
+  # to ~127, which does buy tolerance for the real failure mode (a pod roll transiently
+  # holds ~78 while the old one drains), but the proportion is unchanged and raising it
+  # again would just grow the pool again. Do NOT read "400" as the problem being solved.
+  #
+  # It also makes the 2026.2 sizing advice suspect: if the pool scales with the setting,
+  # budgeting a bigger ceiling yields a bigger pool at the same utilisation, with that
+  # version's reported 1.5-3x increase landing ON TOP. Verify the scaling relationship
+  # upstream before sizing for that upgrade.
+  #
+  # The effective lever is giving the embedded outpost less to do -- see TALOS-g2fw.
   resources:
     requestsCpu: 50m
     requestsMemory: 1536Mi
