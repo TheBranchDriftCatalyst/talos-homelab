@@ -1,0 +1,67 @@
+---
+# Dedicated, NON-CHAINED VPN for Tor Browser.
+#
+# Separate key from the onion service's: they are two concurrent sessions, and one
+# ProtonVPN WireGuard key is one session -- sharing would have them steal the tunnel from
+# each other.
+#
+# WHY ITS OWN CONSUMER rather than joining the shared chain: one ProtonVPN WireGuard key is
+# ONE live session. Proton identifies a peer solely by its key and kills duplicates, so two
+# workloads on one key means whoever handshakes last steals the tunnel and the loser's
+# traffic silently stops. A dedicated consumer mints a dedicated key.
+#
+# NON-CHAINED on purpose. The shared chain is two hops for workloads that want the extra
+# indirection; Tor supplies its own multi-hop by construction, so a second tunnel in front
+# of it buys latency rather than anonymity. One hop is enough to leave the home network,
+# which is the whole requirement here.
+#
+# WHAT IT FIXES: three of four Tor directory authorities are unreachable from this network
+# on port 443 while four of four ordinary hosts on the SAME port succeed -- IP-reputation
+# blocking upstream of the cluster (TALOS-j0jn). tor sat at "Bootstrapped 5% (conn)"
+# indefinitely with no error logged. The VPN exit is not subject to that filtering.
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNConsumer
+metadata:
+  name: tor-browser
+  namespace: vpn-gateway
+spec:
+  providerRef: proton
+  credentialSecret:
+    name: protonvpn-v3
+    # BARE key name, matching the qbittorrent convention -- the sidecar's secretKeyRef
+    # reads this same key.
+    key: tor-browser
+    publishPublicKey: true
+  credential:
+    # NO inbound. An onion service never accepts an inbound connection; it builds circuits
+    # OUT to introduction points, so port forwarding would be an unused hole.
+    inbound: false
+    netShieldLevel: 0
+  server:
+    # NOT requireP2P, unlike qbittorrent -- that flag narrows the pool to P2P-permitted
+    # servers for a reason that does not apply here, and narrowing it for no gain only
+    # makes a failed selection more likely.
+    countries: [CH, IS, RO]
+    strategy: Random
+  rotation:
+    # LONGER than qbittorrent's 8h and deliberately so: every rotation tears down the
+    # tunnel, which drops every live Tor circuit and forces a fresh bootstrap. A hidden
+    # service that re-publishes its descriptor on every rotation is needlessly conspicuous
+    # and briefly unreachable each time.
+    mode: Server
+    trigger: 1
+    # 72h like the onion service: a rotation drops every live Tor circuit and forces a
+    # fresh bootstrap, which for a browser means the session visibly dies mid-use.
+    minInterval: 72h
+  tunnel:
+    persistSelection: true
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: tor-browser
+    controlPort: 8000
+    workloadRef:
+      kind: Deployment
+      name: tor-browser
+  probe:
+    enabled: true
+  deletionPolicy: Retain

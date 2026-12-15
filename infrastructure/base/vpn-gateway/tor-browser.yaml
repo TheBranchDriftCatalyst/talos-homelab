@@ -88,6 +88,54 @@ spec:
             initialDelaySeconds: 30
             periodSeconds: 10
             failureThreshold: 30
+        # DEDICATED NON-CHAINED VPN, same as the onion service and for the same reason.
+        # Tor Browser's bundled tor needs RAW TCP to its entry guards; the
+        # vpn-gateway.io/egress=proxy label alone gives only an HTTP proxy, which that tor
+        # is not configured to use -- so it reached nothing and the UI reported
+        # "Connecting to a Tor relay failed (TIMEOUT)".
+        #
+        # AND THE RELAY REALLY IS UNREACHABLE FROM HERE: a direct TCP probe to a Tor
+        # directory authority from this pod is blocked, matching the IP-reputation
+        # filtering measured upstream of the cluster (TALOS-j0jn). The sidecar's tunnel
+        # exits past it.
+        - name: gluetun
+          image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
+          securityContext:
+            capabilities: {add: [NET_ADMIN]}
+          env:
+            - name: VPN_SERVICE_PROVIDER
+              value: protonvpn
+            - name: VPN_TYPE
+              value: wireguard
+            - name: WIREGUARD_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: protonvpn-v3
+                  key: tor-browser
+            - name: DOT
+              value: "off"
+            # No port forwarding: a browser only makes outbound connections.
+            - name: VPN_PORT_FORWARDING
+              value: "off"
+            # Keeps cluster traffic off the tunnel so DNS, the API server and the kubelet's
+            # own probes still work.
+            - name: FIREWALL_OUTBOUND_SUBNETS
+              value: 10.244.0.0/16,10.96.0.0/12
+            # The Selkies web UI is served on 3000 and reached THROUGH TRAEFIK, i.e. from
+            # outside this pod -- so unlike the onion service's localhost-only nginx, this
+            # port genuinely must be open inbound or the app is unreachable.
+            - name: FIREWALL_INPUT_PORTS
+              value: "3000"
+            - name: HTTP_CONTROL_SERVER_ADDRESS
+              value: :8000
+            - name: LOG_LEVEL
+              value: info
+          volumeMounts:
+            - name: gluetun-data
+              mountPath: /gluetun
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
       volumes:
         - name: config
           persistentVolumeClaim:
@@ -96,6 +144,8 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Gi
+        - name: gluetun-data
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
