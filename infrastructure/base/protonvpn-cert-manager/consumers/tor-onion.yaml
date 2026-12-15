@@ -48,7 +48,13 @@ spec:
     trigger: 1
     minInterval: 72h
   tunnel:
-    persistSelection: true
+    # FALSE, unlike qbittorrent. Persistent selection requires a per-namespace Gluetun
+    # server-catalog mirror (the protonvpn-gluetun ConfigMap), which exists for media and
+    # vpn-gateway and not for a new namespace -- the consumer then reports
+    # ServerCatalogStale forever and refuses to place, which is a hard block dressed as a
+    # warning. Neither of these workloads needs a pinned server: one is a hidden service
+    # and the other a browser, and both supply their own multi-hop via Tor.
+    persistSelection: false
     podSelector:
       matchLabels:
         app.kubernetes.io/name: tor-onion-site

@@ -144,9 +144,21 @@ spec:
               value: :8000
             - name: LOG_LEVEL
               value: info
+          # PORT + LAYOUT COPIED FROM qbittorrent, and both halves matter to the operator,
+          # not to gluetun. The named control port is how protonvpn-cert-manager probes the
+          # tunnel; without it the consumer reports "gluetun is not running; nothing to
+          # probe" while the tunnel is up and carrying traffic. And /gluetun holds the
+          # SERVER CATALOG the operator reads, /tmp/gluetun the runtime data -- I had those
+          # two reversed, which is the other half of the same blind spot.
+          ports:
+            - name: control
+              containerPort: 8000
+              protocol: TCP
           volumeMounts:
-            - name: gluetun-data
+            - name: gluetun-servers
               mountPath: /gluetun
+            - name: gluetun-data
+              mountPath: /tmp/gluetun
           resources:
             requests: {cpu: 50m, memory: 64Mi}
             limits: {memory: 256Mi}
@@ -199,6 +211,8 @@ spec:
         - name: tor-data
           persistentVolumeClaim: {claimName: tor-onion-data}
         - name: tmp
+          emptyDir: {}
+        - name: gluetun-servers
           emptyDir: {}
         - name: gluetun-data
           emptyDir: {}
