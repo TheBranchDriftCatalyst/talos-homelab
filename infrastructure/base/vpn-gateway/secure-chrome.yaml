@@ -142,11 +142,23 @@ spec:
             # through a VPN exit that is a fair price for a readable screen, and it can be
             # revisited per-flag if video playback turns out to matter.
             - name: CHROME_CLI
+              # EXACTLY TWO FLAGS, and what is ABSENT matters more than what is here.
+              # The previous value also carried --disable-software-rasterizer and
+              # --use-gl=swiftshader, which contradict each other and everything else:
+              # --disable-gpu turns off GPU rasterization, --disable-software-rasterizer
+              # then turns off SwiftShader (the software fallback --disable-gpu relies on),
+              # and --use-gl=swiftshader asks for the thing the previous flag just killed.
+              #
+              # The result was a Chromium with NO RASTERIZER AT ALL: the desktop, taskbar
+              # and window decorations composited normally while every page painted blank
+              # white, which reads as "the browser hangs" and is nothing of the sort.
+              # Confirmed by inspecting the live process tree -- no gpu-process existed and
+              # the renderer had received only --disable-gpu-compositing.
+              #
+              # --disable-gpu alone falls back to SwiftShader on its own. Do not "help" it.
               value: >-
                 --disable-gpu
                 --disable-gpu-compositing
-                --disable-software-rasterizer
-                --use-gl=swiftshader
           # No CUSTOM_USER/PASSWORD. linuxserver's built-in basic auth is deliberately NOT
           # used -- authentik-lan on the IngressRoute is the real gate, and a second
           # credential would be one more thing to rotate and leak (TALOS-wscl).
