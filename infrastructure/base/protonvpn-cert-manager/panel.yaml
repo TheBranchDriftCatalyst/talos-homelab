@@ -44,8 +44,21 @@ metadata:
     gethomepage.dev/instance: "main"
     gethomepage.dev/name: "Catalyst VPN"
     gethomepage.dev/description: "VPN exit map, shared gateway health and rotation schedules"
-    gethomepage.dev/group: "Infrastructure"
-    gethomepage.dev/weight: "45"
+    # Group "VPN", not "Infrastructure": this board and the two apps that egress through
+    # the chain it manages (securexng, secure-chrome) are one operational unit, and the
+    # thing a reader needs to know about all three is the shared exit -- not that they
+    # happen to be cluster plumbing. Moved out of Infrastructure deliberately; see the
+    # same annotation on infrastructure/base/vpn-gateway/securexng.yaml and
+    # secure-chrome.yaml, which must carry the IDENTICAL string. The 8-group taxonomy in
+    # infrastructure/base/catalyst-nav/taxonomy.yaml has no VPN NavGroup yet -- today the
+    # group is free text from this annotation, so this works, but a navgroups/vpn object
+    # is owed before NavEntry lands or this becomes exactly the free-text drift that file
+    # exists to end.
+    gethomepage.dev/group: "VPN"
+    # 10/20/30 across the three VPN entries so the control board sorts FIRST. The old 45
+    # sorted it after SearXNG's 40, which is backwards: the board is where you go to see
+    # which exit the other two are using.
+    gethomepage.dev/weight: "10"
     gethomepage.dev/icon: "wireguard.png"
 spec:
   # websecure ONLY. A single IngressRoute carrying BOTH web and websecure is a trap here:
