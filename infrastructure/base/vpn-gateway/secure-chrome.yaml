@@ -49,6 +49,13 @@ spec:
         # shared gateway. Dropping this label silently returns the browser to LAN egress.
         vpn-gateway.io/egress: proxy
     spec:
+      # REQUIRED once the image comes from registry.talos00 rather than lscr.io. The
+      # secret already exists in this namespace and every other consumer of that registry
+      # references it; omitting it is a silent gate -- the manifest is valid, the
+      # server-side dry-run passes, and the pod ImagePullBackOffs with an error that never
+      # mentions authentication. It cost a cycle on tor-browser today.
+      imagePullSecrets:
+        - name: nexus-pull-dockercfg
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch

@@ -28,3 +28,26 @@ configMapGenerator:
   - name: lan-socks
     files:
       - lan_socks.py
+
+# ─── SECURE-CHROME BROWSER TOGGLE ────────────────────────────────────────────────────────
+# ACTIVE: real Google Chrome. Comment this block out to fall back to the upstream
+# linuxserver/chromium declared in secure-chrome.yaml. That is the whole toggle.
+#
+# WHY IT IS WORTH HAVING BOTH: Chromium CANNOT sign in to a Google account. Sign-in needs
+# OAuth credentials compiled into the binary and Google forbids redistributing them, so
+# every distro Chromium ships without the feature -- no flag or profile reaches it
+# (https://www.chromium.org/developers/how-tos/api-keys/). The Kasm image this app used to
+# run was real Chrome, so sign-in worked, then silently stopped at the migration. Gmail as
+# a WEBSITE still works under Chromium; it is browser sign-in and sync that are absent.
+#
+# Chromium remains the better choice if you want no Google binary on the cluster at all,
+# which is why this is a toggle and not a replacement.
+#
+# Built from image-chrome/. Digest resolved from what the REGISTRY serves -- docker push
+# prints a different one, and pinning that blob ImagePullBackOffs with "unexpected media
+# type".
+images:
+  - name: lscr.io/linuxserver/chromium
+    newName: registry.talos00/talos00-registry/secure-chrome
+    newTag: chrome-stable
+    digest: sha256:807a06ded9943d4c913b46800d25a5b2fc1a74bddf62e58acc93fd569b98806c
