@@ -75,9 +75,15 @@ spec:
                 "BackgroundModeEnabled": false
               }
               EOF
-          env:
-            - name: GLUETUN_SERVICE_HOST
-              value: gluetun.vpn-gateway.svc.cluster.local
+          # NO explicit GLUETUN_SERVICE_HOST. Kubernetes injects it automatically as the
+          # gluetun Service's CLUSTER IP, and that is the only form that works here:
+          # proxy-clients.yaml confines pods labelled vpn-gateway.io/egress=proxy to the
+          # gateway and does NOT permit DNS, so a *.svc.cluster.local name cannot resolve.
+          #
+          # Overriding it with the DNS name is exactly how this shipped broken -- the
+          # browser's proxy setting pointed at a name the pod could never look up, and
+          # every request died with ERR_TIMED_OUT while the policy file itself looked
+          # perfectly correct. securexng, which works, uses the injected ClusterIP.
           volumeMounts:
             - name: proxy-policy
               mountPath: /policy
