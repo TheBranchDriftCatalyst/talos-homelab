@@ -1,0 +1,59 @@
+---
+# tor.talos00. Every detail here was learned the hard way on secure-chrome a few hours ago;
+# see that file's history before changing any of it.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tor-browser
+  namespace: vpn-gateway
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: Tor Browser
+    gethomepage.dev/description: Tor Browser, egressing you -> VPN -> Tor
+    gethomepage.dev/group: VPN
+    gethomepage.dev/icon: tor-browser.png
+    gethomepage.dev/weight: "40"
+    gethomepage.dev/instance: main
+    gethomepage.dev/instance.master: "true"
+    gethomepage.dev/instance.apps: "true"
+    gethomepage.dev/href: https://tor.talos00
+    gethomepage.dev/siteMonitor: http://tor-browser.vpn-gateway.svc.cluster.local:3000
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: Host(`tor.talos00`)
+      kind: Rule
+      # NAMESPACE-QUALIFIED. Traefik resolves an unqualified middleware name in the ROUTE's
+      # OWN namespace; these live in traefik/ and authentik/. Omitting the namespace makes
+      # the router fail to BUILD, and a router that fails to build serves 404 with no error
+      # at apply time -- which is exactly how secure-chrome shipped broken.
+      middlewares:
+        - name: lan-only
+          namespace: traefik
+        - name: authentik-lan
+          namespace: authentik
+        - name: catalyst-nav
+          namespace: traefik
+      services:
+        - name: tor-browser
+          port: 3000
+---
+# Plaintext :80 -> canonical HTTPS. A SEPARATE object, never a second entryPoint on the
+# route above: ingressroute-tls-default injects tls:{} on any websecure route, which makes a
+# combined web+websecure router TLS-only and silently 404s the plaintext path.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tor-browser-redirect
+  namespace: vpn-gateway
+spec:
+  entryPoints: [web]
+  routes:
+    - match: Host(`tor.talos00`)
+      kind: Rule
+      middlewares:
+        - name: redirect-https
+          namespace: traefik
+      services:
+        - name: tor-browser
+          port: 3000

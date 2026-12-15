@@ -1,0 +1,138 @@
+---
+# ONE POD, TWO CONTAINERS, SHARING LOCALHOST -- and that co-location is the security
+# boundary, not an optimisation. torrc points the hidden service at 127.0.0.1:8080, so nginx
+# is reachable ONLY from inside this pod. There is no Service in front of it, so nothing in
+# the cluster and nothing on the LAN can reach the site except through Tor.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tor-onion-site
+  namespace: tor-onion
+  labels:
+    app.kubernetes.io/name: tor-onion-site
+spec:
+  replicas: 1
+  strategy:
+    # Recreate: the hidden service's private key lives on the PVC and IS the .onion
+    # address. Two tor daemons publishing the same key to the directory authorities at once
+    # is a good way to lose the address.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tor-onion-site
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tor-onion-site
+    spec:
+      securityContext:
+        # NO pod-wide runAsUser, because the two containers genuinely need DIFFERENT ones:
+        # the tor image runs as uid 100 and nginx-unprivileged as uid 101 (verified by
+        # running each). A single pod-level uid would break whichever one it is not.
+        # fsGroup 101 is shared so both can reach the mounted volumes.
+        runAsNonRoot: true
+        fsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # torrc is mounted read-only from a ConfigMap, but tor REQUIRES its HiddenServiceDir
+        # to be mode 0700 and will refuse to start otherwise. This stages the writable
+        # directory with the right mode before tor ever looks at it.
+        - name: prepare-onion-dir
+          image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          command: [sh, -c]
+          args:
+            - |
+              set -eu
+              mkdir -p /var/lib/tor/onion
+              chmod 0700 /var/lib/tor /var/lib/tor/onion
+              echo "onion dir staged with mode 0700"
+          securityContext:
+            # uid 100 = tor. The directory must be OWNED by the tor user, because tor
+            # requires HiddenServiceDir to be mode 0700 and refuses to start otherwise --
+            # and 0700 means group access cannot stand in for ownership.
+            runAsUser: 100
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - name: tor-data
+              mountPath: /var/lib/tor
+      containers:
+        - name: tor
+          # osminogin/tor-simple, chosen because it is actually MAINTAINED: last
+          # published 2026-12-05 with 8.4M pulls, against dperson/torproxy (2021) and
+          # goldy/tor-hidden-service (2023). For Tor specifically, staleness is the
+          # defect -- the whole point of the release cadence is closing attack surface.
+          # Digest resolved from the registry, amd64 confirmed present.
+          image: docker.io/osminogin/tor-simple:0.4.9.18@sha256:66ef601cad46f8058aaf5f5ce99844bf3ac02754696d283a71cb3e3b7caaad3d
+          args: ["-f", "/etc/tor/torrc"]
+          securityContext:
+            runAsUser: 100
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: tor-config
+              mountPath: /etc/tor
+              readOnly: true
+            - name: tor-data
+              mountPath: /var/lib/tor
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+            readOnlyRootFilesystem: true
+          ports:
+            # containerPort is documentation only here -- there is deliberately no Service.
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: site
+              mountPath: /usr/share/nginx/html/index.html
+              subPath: index.html
+              readOnly: true
+            - name: site
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 10
+      volumes:
+        - name: tor-config
+          configMap: {name: tor-onion-config}
+        - name: site
+          configMap: {name: tor-onion-site-content}
+        - name: tor-data
+          persistentVolumeClaim: {claimName: tor-onion-data}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tor-onion-data
+  namespace: tor-onion
+spec:
+  accessModes: [ReadWriteOnce]
+  # NOT local-path, on purpose. The hidden service private key IS the .onion address -- lose
+  # it and the address is gone forever, with no way to prove continuity to anyone who
+  # bookmarked it. local-path is node-pinned hostPath and Velero CANNOT back it up at all.
+  storageClassName: fatboy-nfs-appdata
+  resources:
+    requests:
+      storage: 1Gi

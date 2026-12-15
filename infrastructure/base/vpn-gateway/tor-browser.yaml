@@ -1,0 +1,123 @@
+---
+# Tor Browser, served over the Selkies WebRTC stack at tor.talos00.
+#
+# EGRESS IS YOU -> VPN -> TOR, deliberately. The vpn-gateway.io/egress=proxy label puts this
+# pod under proxy-clients.yaml, so every connection it makes -- including Tor's own links to
+# its entry guards -- leaves through the shared VPN gateway. The ISP therefore cannot see
+# that Tor is in use, and Tor's guards see Proton's exit rather than this house. The costs
+# are honest ones: a second hop of latency, and Proton can tell that someone behind that
+# exit uses Tor.
+#
+# NOTE THE PROXY SHAPE IS DIFFERENT FROM secure-chrome. Chromium reads a managed-policy JSON
+# file; Tor Browser does not, and pointing a browser-level proxy at Tor would be wrong
+# anyway -- Tor must reach its guards itself. Confinement here is purely the NetworkPolicy,
+# which is the right layer for it.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tor-browser
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: tor-browser
+spec:
+  replicas: 1
+  strategy:
+    # Two Tor Browser processes sharing one profile directory corrupt it, and the profile
+    # lives on the PVC.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: tor-browser
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tor-browser
+        vpn-gateway.io/egress: proxy
+    spec:
+      securityContext:
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: tor-browser
+          # Digest verified against what the REGISTRY serves, not what docker push printed
+          # -- this registry has reported a different digest for the same tag before, and a
+          # pin to a blob that is not the manifest ImagePullBackOffs with an opaque
+          # "unexpected media type" error.
+          image: registry.talos00/talos00-registry/tor-browser:16.0.4@sha256:8770539ac22421ad5a7ac15a56789af467ad24c50cb9701fda5acb8742e63bb3
+          env:
+            - name: PUID
+              value: "1000"
+            - name: PGID
+              value: "1000"
+            - name: TZ
+              value: America/New_York
+            - name: TITLE
+              value: Tor Browser
+            # Same software-compositing setting secure-chrome needed. Leaving GPU
+            # compositing on produced vertical green striping there; no reason to rediscover
+            # that here.
+            - name: CHROME_CLI
+              value: "--disable-gpu-compositing"
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: shm
+              mountPath: /dev/shm
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+          livenessProbe:
+            httpGet: {path: /, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
+          readinessProbe:
+            httpGet: {path: /, port: http}
+            # Generous: the first start copies ~400MB of Tor Browser into /config and then
+            # has to bootstrap a Tor circuit THROUGH the VPN, which is slower than direct.
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 30
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: tor-browser-data
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tor-browser-data
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: tor-browser
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: fatboy-nfs-appdata
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tor-browser
+  namespace: vpn-gateway
+  labels:
+    app.kubernetes.io/name: tor-browser
+spec:
+  selector:
+    app.kubernetes.io/name: tor-browser
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
