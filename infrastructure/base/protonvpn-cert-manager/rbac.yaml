@@ -203,3 +203,22 @@ subjects:
   - kind: ServiceAccount
     name: protonvpn-cert-manager
     namespace: vpn-gateway
+---
+# Scoped access to VPNChain reconciliation and status.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: vpn-chain-controller}
+rules:
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnchains]
+    verbs: [get, list, watch, update]
+  - apiGroups: [vpn.catalyst.io]
+    resources: [vpnchains/finalizers, vpnchains/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: vpn-chain-controller}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: vpn-chain-controller}
+subjects:
+  - {kind: ServiceAccount, name: protonvpn-cert-manager, namespace: vpn-gateway}

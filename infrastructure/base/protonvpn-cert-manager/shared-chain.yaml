@@ -1,0 +1,166 @@
+---
+# Dedicated WireGuard gateway. Only the Swiss entry can receive outer UDP.
+# Immutable keys and control identities are provisioned outside Git.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: shared-chain, namespace: vpn-gateway}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {namespace: vpn-gateway, name: shared-chain-inputs}
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    resourceNames: [shared-chain]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {namespace: vpn-gateway, name: shared-chain-inputs}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: shared-chain-inputs}
+subjects:
+  - {kind: ServiceAccount, name: protonvpn-cert-manager, namespace: vpn-gateway}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shared-chain
+  namespace: vpn-gateway
+  annotations:
+    vpn.catalyst.io/purpose: Only entry WireGuard traffic can leave the gateway.
+spec:
+  podSelector:
+    matchLabels: {vpn.catalyst.io/chain: shared-chain}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: vpn-gateway}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: protonvpn-cert-manager}
+      ports: [{protocol: TCP, port: 9444}]
+    - from:
+        - podSelector:
+            matchLabels: {vpn-gateway.io/egress: proxy}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to: [{ipBlock: {cidr: 89.222.97.1/32}}]
+      ports: [{protocol: UDP, port: 51820}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: shared-chain, namespace: vpn-gateway}
+spec:
+  clusterIP: None
+  selector: {vpn.catalyst.io/chain: shared-chain}
+  ports: [{name: proxy, port: 8080, targetPort: 8080}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: shared-chain, namespace: vpn-gateway}
+spec:
+  replicas: 1
+  serviceName: shared-chain
+  selector:
+    matchLabels: {vpn.catalyst.io/chain: shared-chain}
+  template:
+    metadata:
+      labels: {vpn.catalyst.io/chain: shared-chain}
+    spec:
+      serviceAccountName: shared-chain
+      imagePullSecrets: [{name: nexus-pull-dockercfg}]
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+        fsGroup: 65532
+      containers:
+        - name: gateway
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-9b437a1@sha256:899840dc9ed1cea9217870d556e467cc0afd0d11d255f62cc5de7030c2445507
+          command: [/chain-agent]
+          args: [gateway]
+          env:
+            - name: POD_UID
+              valueFrom:
+                fieldRef: {fieldPath: metadata.uid}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          ports:
+            - {name: proxy, containerPort: 8080}
+            - {name: control, containerPort: 9444}
+          readinessProbe:
+            exec: {command: [/chain-agent, ready]}
+            periodSeconds: 3
+            timeoutSeconds: 2
+          livenessProbe:
+            exec: {command: [/chain-agent, live]}
+            periodSeconds: 15
+            timeoutSeconds: 3
+          volumeMounts:
+            - {name: control, mountPath: /etc/chain/control, readOnly: true}
+            - {name: hop-1, mountPath: /etc/chain/hop-1, readOnly: true}
+            - {name: hop-2, mountPath: /etc/chain/hop-2, readOnly: true}
+      volumes:
+        - name: control
+          secret: {secretName: shared-chain-server, defaultMode: 288}
+        - name: hop-1
+          secret: {secretName: shared-proton-ch-v1, defaultMode: 288, items: [{key: wg0.conf, path: wg0.conf}]}
+        - name: hop-2
+          secret:
+            secretName: shared-proton-ro-v1
+            defaultMode: 288
+            items:
+              - {key: wg0.conf, path: wg0.conf}
+              - {key: wg1.conf, path: wg1.conf}
+              - {key: wg2.conf, path: wg2.conf}
+---
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNProvider
+metadata:
+  name: proton-ch-704
+  annotations: {vpn.catalyst.io/chain: vpn-gateway/shared-chain}
+spec:
+  provider: WireGuard
+  credentials: {namespace: vpn-gateway, name: shared-proton-ch-v1}
+---
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNProvider
+metadata:
+  name: proton-ro-pool
+  annotations: {vpn.catalyst.io/chain: vpn-gateway/shared-chain}
+spec:
+  provider: WireGuard
+  credentials: {namespace: vpn-gateway, name: shared-proton-ro-v1}
+---
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNChain
+metadata: {name: shared-chain, namespace: vpn-gateway}
+spec:
+  enabled: true
+  hops:
+    - providerRef: proton-ch-704
+    - providerRef: proton-ro-pool
+  allowedCountries: [CH, RO]
+  requireDistinctCountries: true
+  # Both peers belong to Proton. Countries and client identities differ.
+  requireDistinctOperators: false
+  verification:
+    mode: CloudflareTrace
+    dns: 10.2.0.1
+    host: www.cloudflare.com
+    port: 443
+    expectedExit: 159.26.117.0/24       # wg0.conf, RO#217
+  exitRotation:
+    interval: 5m
+    alternates:
+      - expectedExit: 185.181.100.0/24  # wg1.conf, RO#26
+      - expectedExit: 159.26.117.0/24   # wg2.conf, RO#188

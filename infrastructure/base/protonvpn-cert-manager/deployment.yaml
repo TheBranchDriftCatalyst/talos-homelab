@@ -1,7 +1,6 @@
 ---
 # Flux deploys the operator by immutable Forgejo image digest.
-# The VPNChain schema is installed by bootstrap-crds. Leave --chains off
-# until the isolated gateway and its scoped permissions are ready.
+# Enable VPNChain leases for the dedicated shared gateway.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -60,10 +59,10 @@ spec:
       containers:
         - name: operator
           # Runtime schedules persist in VPNConsumer status. Flux owns the interval.
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-3598cc9@sha256:e05da30c9341ce08abb227aa2ddb6055d1e7369bdac11ef29ac3e30af0befc9e
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-9b437a1@sha256:899840dc9ed1cea9217870d556e467cc0afd0d11d255f62cc5de7030c2445507
           # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
           # is the config-file loop, which stays as the rollback path.
-          args: [operator]
+          args: [operator, --chains]
           env:
             - name: VPN_FORWARDING_AGENTS
               value: "proton/media/qbittorrent"

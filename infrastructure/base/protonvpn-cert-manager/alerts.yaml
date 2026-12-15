@@ -114,3 +114,27 @@ spec:
               The startup file covers {{ $value | humanizePercentage }} of eligible Proton names.
               Compare startup and publication ages in Catalog health. Replace the pod
               when a newer publication includes the missing exits.
+
+        - alert: SharedVPNChainUnverified
+          expr: |
+            (protonvpn_path_verified{namespace="vpn-gateway",consumer="shared-chain",source="gateway"} == 0)
+              or absent(protonvpn_path_verified{namespace="vpn-gateway",consumer="shared-chain",source="gateway"})
+          for: 3m
+          labels: {severity: critical, component: vpn}
+          annotations:
+            summary: "Shared VPN has no verified two-hop path"
+            description: >-
+              Inspect VPNChain shared-chain, peer handshakes, DNS and exit verification.
+              This exceeds the expected interruption during a scheduled exit change.
+
+        - alert: SharedVPNChainCredentialsExpiring
+          # The v1 peer profiles and dedicated control certificates expire together.
+          # Replace this timestamp with the earliest valid-until when changing bundles.
+          expr: vector(1828836211 - time()) < 2592000
+          for: 15m
+          labels: {severity: warning, component: vpn}
+          annotations:
+            summary: "Shared VPN credentials expire within 30 days"
+            description: >-
+              Replace the shared-chain profiles and mTLS pair before 2027-12-15 02:03 UTC.
+              Follow the replacement procedure in infrastructure/base/vpn-gateway/README.md.
