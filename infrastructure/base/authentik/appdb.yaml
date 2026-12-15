@@ -43,9 +43,33 @@ spec:
   # to ~25% of the limit) and per-sort work_mem; the primary OOMKilled at ~14h uptime (exit 137)
   # taking SSO down fleet-wide for 2-4 min. 2Gi gives shared_buffers ~512Mi plus real backend room;
   # requestsMemory 512Mi -> 1Gi so QoS/scheduling reflect the ~500Mi idle floor.
+  # 200 -> 400 and 2Gi -> 4Gi TOGETHER, 2026-12-14. Raising connections without memory is
+  # exactly what caused the 2026-10-24 OOMKill above, so these two numbers move as a pair
+  # or not at all.
+  #
+  # WHY 400 RATHER THAN A SMALLER BUMP. The pool was fully exhausted at 22:46-22:49 on
+  # 2026-12-14 with FLAT traffic (17-32 req/min, one human user), taking SSO down. Steady
+  # state is ~140 with peaks to 155, so 200 left ~45 connections of headroom -- less than a
+  # single pod roll consumes, since a restarting replica transiently holds ~78 while the old
+  # one drains. The holder is the embedded outpost's Go connection pool, which 2025.12
+  # exposes NO knob for (ak dump_config offers only conn_max_age and the force-disabled
+  # use_pool), so the count cannot be tuned down from the application side.
+  #
+  # It is also sized for a KNOWN upcoming need rather than for today: authentik 2026.2 uses
+  # 1.5-3x more connections than 2025.12 (goauthentik/authentik#20714, maintainer-confirmed
+  # as a channel-layer leak; one deployment needed max_connections=500). Raising once with
+  # headroom beats a second outage during that upgrade. 2026.8 adds
+  # AUTHENTIK_POSTGRESQL__DIRECT__HOST to route LISTEN around a pooler, which is the real
+  # fix when we get there.
+  #
+  # MEMORY ARITHMETIC: 400 backends at ~2MB is ~800Mi, CNPG sets shared_buffers to ~25% of
+  # the limit (1Gi at 4Gi), plus per-sort work_mem and WAL buffers. 4Gi covers that with
+  # room; actual steady use today is 514Mi, so this is a ceiling for the bad case, not an
+  # allocation. requestsMemory 1 -> 1.5Gi keeps QoS honest without reserving the ceiling on
+  # three nodes.
   parameters:
-    max_connections: "200"
+    max_connections: "400"
   resources:
     requestsCpu: 50m
-    requestsMemory: 1Gi
-    limitsMemory: 2Gi
+    requestsMemory: 1536Mi
+    limitsMemory: 4Gi
