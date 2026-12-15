@@ -177,8 +177,19 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 32Mi}
             limits: {memory: 128Mi}
+          # EXEC AGAINST LOCALHOST, not httpGet, and the distinction is the whole design.
+          # kubelet runs an httpGet probe from OUTSIDE the pod against the pod IP, and
+          # gluetun's firewall blocks inbound on that interface -- so nginx reported
+          # ready=False while serving perfectly, and the Kustomization went
+          # HealthCheckFailed on a working site.
+          #
+          # Opening the port (FIREWALL_INPUT_PORTS) would "fix" the probe by exposing nginx
+          # on the VPN interface, which is exactly wrong for a hidden service: it is
+          # reachable ONLY via 127.0.0.1 from tor in this same pod, and that is the access
+          # path a probe should test. An exec probe tests it; an httpGet cannot.
           readinessProbe:
-            httpGet: {path: /, port: http}
+            exec:
+              command: [wget, -q, -O, /dev/null, -T, "3", "http://127.0.0.1:8080/"]
             periodSeconds: 10
       volumes:
         - name: tor-config
