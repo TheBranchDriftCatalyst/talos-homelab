@@ -63,5 +63,19 @@ spec:
       kind: Deployment
       name: tor-onion-site
   probe:
-    enabled: true
+    # DISABLED because the probe is INAPPLICABLE here, not because it is inconvenient.
+    # The active check has two modes and neither can work for this consumer:
+    #   inbound  -- needs a forwarded port and a fresh observation on 9091
+    #               /v1/forwarded-endpoint. This workload is outbound-only, so port
+    #               forwarding is deliberately off and there is no endpoint to observe.
+    #   egress   -- probes via the SHARED EGRESS PROXY, which this pod deliberately does
+    #               not use: it runs its own gluetun sidecar, and carrying the
+    #               vpn-gateway.io/egress label would block that tunnel's own handshake.
+    # With neither path available the probe reported ProbeFailed and painted the row red
+    # over a tunnel that was up and carrying traffic. Declaring it off states the truth --
+    # nothing is being measured -- rather than reporting a failure that never had a chance.
+    #
+    # TunnelHealthy, TunnelAssigned and ServerCatalogFresh still report, so the consumer is
+    # not unobserved; only the ACTIVE reachability check is off.
+    enabled: false
   deletionPolicy: Retain
