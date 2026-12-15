@@ -32,7 +32,7 @@ pytestmark = pytest.mark.disaster_recovery
 
 # ---- config (env-overridable, preserved from the Jest suite) ----
 NS = os.environ.get("VPN_NS", "vpn-gateway")
-PROXY = os.environ.get("VPN_PROXY", "http://gluetun.vpn-gateway.svc.cluster.local:8080")
+PROXY = os.environ.get("VPN_PROXY")
 HOME_WAN = os.environ.get("VPN_HOME_WAN", "108.64.138.156")  # a home-WAN egress = LEAK
 MAX_ROTATION_DOWNTIME_S = float(os.environ.get("VPN_MAX_ROTATION_S", "20"))
 MAX_RECOVERY_S = float(os.environ.get("VPN_MAX_RECOVERY_S", "90"))
@@ -97,11 +97,14 @@ def pod_ready(pod):
 
 def proxy_exit_ip(tries=3):
     """Exit IP as seen THROUGH the shared HTTP proxy (throwaway curl pod — proxy is in-cluster only)."""
+    # Clients cannot reach cluster DNS. Resolve the Service IP via the API.
+    address = dr.kubectl(f"get service gluetun -n {NS} -o jsonpath={{.spec.clusterIP}}")
+    proxy = PROXY or f"http://{address}:8080"
     for _ in range(tries):
         o = dr.kubectl(
             f"run vpndr-{int(time.time() * 1000)} -n {NS} --rm -i --restart=Never "
-            f"--image=curlimages/curl:8.10.1 --command -- "
-            f"curl -s --max-time 15 -x {PROXY} https://api.ipify.org",
+            f"--labels=vpn-gateway.io/egress=proxy --image=curlimages/curl:8.10.1 --command -- "
+            f"curl -s --max-time 15 --noproxy none -x {proxy} https://api.ipify.org",
             check=False, timeout=70)
         m = IPV4.search(o or "")
         if m:
@@ -176,16 +179,22 @@ def rotate_canary():
 
 # ---- READ-ONLY tier (always runs) ----
 def test_gateway_tunnel_up():
-    pod = first_pod("gluetun")
-    up = vpn_running(pod)
-    M.record("Gateway tunnel up", "yes" if up else "no", "yes", up)
-    assert up, f"gluetun VPN status != running (pod {pod})"
+    chain = json.loads(dr.kubectl(f"get vpnchain shared-chain -n {NS} -o json"))
+    status = chain["status"]
+    assert status["observedGeneration"] == chain["metadata"]["generation"]
+    assert status["phase"] == "Active" and status["appEgressAllowed"] and status["dnsVerified"]
+    assert [h["country"] for h in status["hops"]] == ["CH", "RO"]
+    assert all(h["lastHandshake"] and h["received"] for h in status["hops"])
+    assert _iso_ms(status["verifiedAt"]) > time.time() * 1000 - 20000
+    assert pod_ready("shared-chain-0")
 
 
 def test_proxy_egress_is_vpn_not_home_wan():
     ip = proxy_exit_ip()
     ok = is_public_ipv4(ip) and ip != HOME_WAN
     M.record("Proxy exit IP is VPN (not home WAN)", ip or "none", f"!= {HOME_WAN}", ok)
+    chain = json.loads(dr.kubectl(f"get vpnchain shared-chain -n {NS} -o json"))
+    assert ip == chain["status"]["observedExit"]
     assert ip != HOME_WAN, f"proxy exit IP is the HOME WAN — LEAK ({ip})"
     assert is_public_ipv4(ip), f"proxy exit IP not a public IPv4: {ip or '(none)'}"
 
@@ -198,47 +207,11 @@ def test_proxy_clients_have_no_tunnel(name):
     assert all(c["name"] != "gluetun" for c in template["spec"]["containers"])
 
 
-def test_every_gluetun_pod_carries_stale_route_cleanup():
-    """table-51820 cleanup must exist on every gluetun workload [TALOS-4qwy]."""
-    import json
-    deps = json.loads(dr.kubectl(f"get deploy -n {NS} -o json", check=False) or '{"items":[]}')
-    gluetun_deps = [d for d in deps["items"]
-                    if any(c.get("name") == "gluetun"
-                           for c in d["spec"]["template"]["spec"].get("containers", []))]
-    all_ok = len(gluetun_deps) > 0
-    for d in gluetun_deps:
-        spec = d["spec"]["template"]["spec"]
-        init_ok = any("51820" in json.dumps(c.get("command", ""))
-                      for c in spec.get("initContainers", []))
-        g = next(c for c in spec["containers"] if c["name"] == "gluetun")
-        prestop_ok = bool(g.get("lifecycle", {}).get("preStop"))
-        all_ok = all_ok and init_ok and prestop_ok
-    M.record("gluetun pods have stale-route cleanup",
-             f"all {len(gluetun_deps)}" if all_ok else "MISSING", "all", all_ok)
-    assert all_ok, "not every gluetun workload carries the table-51820 cleanup (init + preStop)"
-
-
-def test_no_gluetun_pod_crash_looping():
-    """bounded gluetun restart rate — a table-51820 crashloop spikes it [TALOS-4qwy]."""
-    import json
-    max_rate = float(os.environ.get("VPN_MAX_RESTART_RATE", "5"))  # restarts/day
-    pods = json.loads(dr.kubectl(f"get pods -n {NS} -o json", check=False) or '{"items":[]}')
-    worst, all_ok, seen = 0.0, True, 0
-    now_ms = time.time() * 1000
-    for p in pods["items"]:
-        cs = next((c for c in p["status"].get("containerStatuses", []) if c["name"] == "gluetun"), None)
-        if not cs:
-            continue
-        seen += 1
-        start = p["status"].get("startTime")
-        start_ms = _iso_ms(start) if start else now_ms
-        age_days = max((now_ms - start_ms) / 86400000, 1 / 24)  # floor at 1h
-        rate = cs["restartCount"] / age_days
-        all_ok = all_ok and rate < max_rate
-        worst = max(worst, rate)
-    M.record("gluetun restart rate (worst pod)", f"{worst:.2f}/day", f"< {max_rate}/day", all_ok)
-    assert seen > 0, "no gluetun containers observed"
-    assert all_ok, f"a gluetun pod exceeds {max_rate} restarts/day (worst {worst:.2f})"
+def test_only_chain_backend_is_ready():
+    result = dr.kubectl(f"get endpointslice -n {NS} -l kubernetes.io/service-name=gluetun -o json")
+    backends = [endpoint["targetRef"]["name"] for item in json.loads(result)["items"]
+                for endpoint in item["endpoints"] if endpoint["conditions"]["ready"]]
+    assert backends == ["shared-chain-0"]
 
 
 def _iso_ms(iso):

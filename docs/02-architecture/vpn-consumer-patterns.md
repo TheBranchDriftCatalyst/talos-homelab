@@ -8,14 +8,11 @@ freshness: tracks-code
 tickets:
   - TALOS-2owu
 bluf: >-
-  Two topologies — Confined Egress (gluetun in the workload's pod, kernel-enforced
-  killswitch) and Shared Exit (standalone gluetun serving a proxy port). They differ in
-  leak guarantee and inbound support, but obey one shared invariant: every gluetun
-  instance holds its own WireGuard key, because ProtonVPN kills duplicate sessions on a
-  shared key.
+  Confined Egress runs Gluetun beside qBittorrent. Shared Exit uses a proxy
+  with two nested Proton WireGuard hops. Every active hop has its own key.
 pinned: >-
-  qBittorrent uses one private tunnel. Secure Chrome, SecureXNG and
-  authenticated home LAN web clients use a second, shared tunnel.
+  qBittorrent keeps its private exit. Secure Chrome, SecureXNG and authenticated
+  LAN clients share a Swiss entry and a rotating Romanian exit.
 claims:
   # The canonical measurement behind "one WireGuard key per gluetun instance" below. It used to
   # be hand-typed in NINE places; it is one claim and SEVEN regions now. Two copies went away on
@@ -56,7 +53,7 @@ claims:
 
 - **Two patterns**, chosen per workload: **Confined Egress** (sidecar) and **Shared
   Exit** (proxy gateway).
-- **One invariant covers both**: *one WireGuard key per gluetun instance.* ProtonVPN
+- **One invariant covers both**: *one WireGuard key per active hop.* ProtonVPN
   identifies a peer solely by its key and kills duplicate sessions.
 - Pick **Confined Egress** when a leak is unacceptable or the app needs inbound
   (NAT-PMP). Pick **Shared Exit** when several clients just need a different exit IP and
@@ -84,9 +81,10 @@ Measured on `se-nl-1`:
 13×, gated cleanly on contention when the number above is current rather than decayed. The
 residual 2.3/h is genuine Proton NAT-PMP flakiness and is not worth chasing.
 
-This is a property of **gluetun instances**, not of workloads, namespaces or patterns. A
-Shared Exit pod needs exactly one key no matter how many clients use it; three sidecars
-need three keys even if they all exit in the same country.
+Count active WireGuard peers across all pods. The shared two-hop gateway
+uses two client keys regardless of how many clients connect. Its three exit
+profiles reuse one exit identity because the controller drains each lease
+before activating the next peer. The private tunnel uses a third key.
 
 Full write-up: `docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md`.
 
@@ -161,23 +159,18 @@ The dedicated tunnel serves `media/qbittorrent` for inbound port forwarding.
 
 ## Pattern B — Shared Exit (proxy gateway)
 
-gluetun runs in **its own pod** and exposes a proxy. Clients elsewhere in the cluster opt
-in by pointing at that address.
+A single gateway process nests a Romanian WireGuard exit inside a Swiss
+WireGuard entry. Only the entry is reachable on the pod network. The proxy
+dials targets and resolves names through the exit. Each hop has its own
+WireGuard identity. The exit rotates daily after the previous lease drains.
 
 ![Live VPN egress paths](vpn-egress.png)
 
-Secure Chrome and SecureXNG use the gateway HTTP proxy. Their egress policy
-allows only the gateway backend on TCP 8888. Other clients need their own
-policy if direct access must be blocked. Home LAN clients use the separate
-authenticated HTTPS listener at `vpn-gateway.talos00:443`.
-
-**No inbound.** Forwarded-port traffic arrives inside the gateway pod's namespace;
-routing it onward to a different pod would need DNAT machinery that does not exist here.
-
-**Benefits:** one gluetun and one key serve many clients; adding a client costs nothing.
-
-**Current users:** `vpn-gateway/gluetun` — exposing `socks5:1080`, `http-proxy:8080`,
-`health:9999`, `control:8000`.
+The existing `gluetun:8080` Service selects the gateway. Secure Chrome,
+SecureXNG and the two LAN listeners can reach only the proxy on TCP 8080.
+Home LAN clients use authenticated HTTPS on `vpn-gateway.talos00:443`
+or SOCKS5 on port 1080. The listeners have separate passwords. The shared
+gateway has no inbound port forwarding.
 
 ---
 
@@ -185,9 +178,9 @@ routing it onward to a different pod would need DNAT machinery that does not exi
 
 | | Confined Egress | Shared Exit |
 |---|---|---|
-| Leak guarantee | kernel-enforced, cannot be misconfigured | per-client egress policy required |
+| Leak guarantee | kernel firewall inside the pod | per-client egress policy required |
 | Inbound / NAT-PMP | yes | no |
-| Keys needed | one per workload | one per gateway |
+| Keys needed | one per workload | one per active hop |
 | Blast radius of a restart | that workload | every client |
 | Cost to add a consumer | a gluetun container + a key | nothing |
 
@@ -207,8 +200,8 @@ per consumer. It is deliberately **not** built that way:
    leak is the entire point.
 2. Inbound would need DNAT from the gateway pod to the consumer pod.
 3. One pod hosting every tunnel means one restart takes down all VPN connectivity.
-4. The operator would need `NET_ADMIN` and would manage WireGuard interfaces and policy
-   routing in the same process that holds the account password.
+4. Keeping the userspace gateway separate limits its access to its assigned
+   peer identities. Only the operator needs the Proton account password.
 
 The separation is therefore deliberate:
 
@@ -228,16 +221,14 @@ The operator manages **both** patterns; it replaces neither.
 
 ## Current state
 
-Projected from the VPNConsumer manifests in `infrastructure/base/protonvpn-cert-manager/consumers/`
-— MANIFESTS ONLY. `pattern` is a structural fact, not a label this table invents: a sidecar's
-`spec.tunnel.workloadRef` names its OWN workload, while the shared-exit gateway's names a
-DIFFERENT, dedicated gluetun Deployment it does not own.
+The [shared gateway](../../infrastructure/base/protonvpn-cert-manager/shared-chain.yaml)
+uses two dedicated WireGuard provider Secrets. The table below covers the
+remaining VPNConsumer with an in-pod tunnel.
 
 <!-- docs:gen:state-vpn-consumers -->
 
 | workload              | pattern                   | key                        |
 | --------------------- | ------------------------- | -------------------------- |
-| `vpn-gateway/gluetun` | Shared Exit (proxy)       | `protonvpn-v3/gateway`     |
 | `media/qbittorrent`   | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent` |
 
 <!-- /docs:gen:state-vpn-consumers -->
@@ -294,7 +285,7 @@ blank, no colour). The shared gateway needs no forwarded port.
 
 Authenticated administrators can change schedule status. Flux owns the spec.
 
-## Traps
+## Gluetun sidecar troubleshooting
 
 - `/v1/publicip/ip` **returns empty on this cluster.** Never gate logic on it; it silently
   disabled a watchdog entirely and false-failed every rotator Job (TALOS-1gp). Use

@@ -13,8 +13,9 @@ to the operator and stays off the LAN. The chart keeps 15 minutes in memory.
 Listener restarts reset totals. Panel restarts reset chart history.
 
 A ready pod can still have a routing problem. Compare the shared public IP
-with the manual checks below. The panel uses ipify over the Gluetun HTTP
-proxy to check the shared exit every five minutes while healthy.
+with the manual checks below. Each fresh gateway proof includes a tunneled
+DNS query, both handshakes and the public IP reported by Cloudflare over TLS.
+Compare it with the independent ipify response from both LAN listeners.
 
 ## Home LAN proxy
 
@@ -37,7 +38,7 @@ login in cleartext. Use it only on the trusted home LAN and never reuse the
 HTTPS password. The adapter binds via hostPort on talos00 (192.168.1.54).
 NetworkPolicy and the adapter restrict clients to 192.168.1.0/24.
 Only TCP CONNECT to ports 80 and 443 is supported. The adapter passes
-the destination to Gluetun over HTTP CONNECT. UDP and BIND are disabled.
+the destination to the shared gateway over HTTP CONNECT. UDP and BIND are disabled.
 
 Use a password manager for client enrollment. Keep credentials out of Git,
 shell history and URLs. For a manual check, export the public CA certificate
@@ -52,11 +53,10 @@ curl --proxy socks5h://vpn-gateway.talos00:1080 --proxy-user vpn https://api.ipi
 
 Traefik matches the exact TLS server name and permits sources on
 `192.168.1.0/24`. HAProxy terminates TLS, challenges every request and strips
-the proxy credential before forwarding to Gluetun. Web destinations must use
-DNS names and either HTTP port 80 or CONNECT port 443. The hostname filter
-does not validate the final DNS answer. Keep the gateway firewall and
-client egress policy intact. There is no LAN access to the raw Gluetun
-HTTP, SOCKS or control listeners through this route.
+the proxy credential before forwarding to the gateway. Web destinations must use
+DNS names and either HTTP port 80 or CONNECT port 443. The gateway checks the destination again after
+resolution inside the final hop. Keep the client egress policy intact.
+The internal HTTP listener is restricted to approved proxy clients.
 
 To rotate a password, edit the corresponding Login in 1Password. External
 Secrets polls every five minutes. Allow time for Kubernetes to refresh the
@@ -69,50 +69,63 @@ other protocols. The two cluster clients below have an additional egress policy.
 
 ## Shared application exit
 
-Secure Chrome and SecureXNG use the same internal HTTP proxy. The gateway
-owns the VPNConsumer, key, tunnel and 24-hour rotation. Both apps share the
-exit IP and a rotation can interrupt both. qBittorrent has its own tunnel
-and port forwarding in media.
-
-Each client reads GLUETUN_SERVICE_HOST during initialization and connects
-to the gluetun ClusterIP on 8080. Restart both clients if that Service is
-recreated with a new IP. Chrome loads a mandatory policy and SearXNG uses
-outgoing.proxies. The proxy resolves target hostnames. The client egress
-policy permits only the gateway backend TCP port 8888. Keep that policy
-installed before adding any clients. Never expose the proxy through a LAN
-or public route.
-
-A future nested chain can run behind this Service once its proxy and
-isolation checks pass. The live backend currently uses one Proton hop.
+Secure Chrome and SecureXNG use the same internal HTTP proxy. The two apps
+and both LAN listeners connect to the existing `gluetun` ClusterIP on TCP
+8080 using `GLUETUN_SERVICE_HOST`. The name is retained for compatibility.
+Keep the Service in place so the existing clients retain its IP. Only
+`shared-chain-0:8080` can receive client egress. The gateway resolves target
+names using Proton DNS through the exit.
 
 ## Architecture
 
 ```mermaid
-flowchart TB
-    svc["Service gluetun (ClusterIP)<br/>1080 to 1080 · 8080 to 8888<br/>9999 to 9999 · 8000 to 8000"]
-
-    subgraph pod["VPN gateway pod — ns vpn-gateway, one shared network namespace"]
-        direction TB
-        gluetun["gluetun (qmcgaw/gluetun:v3.41.3)<br/>WireGuard client + killswitch<br/>HTTP proxy :8888 · control :8000 · health :9999"]
-        socks["socks5-proxy<br/>SOCKS5 :1080, REQUIRE_AUTH=false"]
-        exporter["gluetun-exporter<br/>metrics :9091"]
-        tun["tun0<br/>WireGuard tunnel"]
-        gluetun --> tun
-        socks --> tun
-        exporter -->|"polls control API :8000"| gluetun
-    end
-
-    proton["ProtonVPN exit"]
-    svc --> gluetun
-    svc --> socks
-    tun --> proton
+flowchart LR
+  browsers[Secure Chrome + SecureXNG] --> svc[gluetun Service 8080]
+  lan[LAN HTTPS + SOCKS5] --> svc
+  svc --> gw[shared-chain-0]
+  gw -->|Outer WireGuard| ch[CH #704]
+  ch -->|Inner WireGuard| ro[RO #217 / #26 / #188]
+  ro --> net[Internet]
+  qb[qBittorrent] --> private[Private Gluetun]
+  private --> net
 ```
 
-- `SHADOWSOCKS` is `off`; only the HTTP proxy and the sidecar SOCKS5 proxy are live.
-- The operator selects a server from the configured gateway country pool.
-- The search and browser clients have no private WireGuard keys.
-- The internal HTTP and SOCKS listeners are cluster services. Trusted
-  in-cluster consumers bypass LAN authentication.
+The physical link permits UDP to the Swiss entry only. The gateway sends
+the inner tunnel over that entry to a Romanian peer. Both peers belong
+to Proton. The final peer changes every 24 hours from VPNChain creation.
+Connections close while the previous lease drains and the new peer proves
+its identity, country and source range. Clients must retry. An unavailable
+peer or failed check blocks proxy traffic. There is no direct fallback.
+
+The [operator bundle](../protonvpn-cert-manager/shared-chain.yaml) owns
+the gateway, policy, leases and two provider grants. Gateway profile Secrets
+`shared-proton-ch-v1` and `shared-proton-ro-v1` contain two dedicated Proton
+identities issued independently of qBittorrent. The final Secret stores
+one file per peer in rotation order. Keep peer keys, endpoint IPs and
+approved NAT prefixes aligned with the catalog and independent observations.
+
+### Replacement and recovery
+
+The v1 profiles and the dedicated `shared-chain-client` and
+`shared-chain-server` mTLS certificates expire **2027-12-15 02:03 UTC**.
+Back up the four immutable Secrets securely outside Git. Check the expiry
+alert after reissuing. Rotating the exit does not renew credentials.
+
+For replacement, issue two fresh Proton keys in dedicated, retained slots
+using credential-only VPNConsumers. Retire the temporary consumers and
+verify their claims have been released. Never reuse a live key. Create
+immutable, versioned Secret bundles outside Git. Include the country,
+operator and valid-until annotations. Verify all peers before switching.
+The mTLS pair uses an isolated CA, server SAN `gateway.chain.internal`
+and separate serverAuth and clientAuth leaf certificates.
+
+Use the operator's `deploy/chain/README.md` drain and replacement procedure.
+Disable the chain, wait for lease expiry and release, then scale the
+StatefulSet to zero via GitOps. Change the complete bundle together, then
+restore one replica and enable leases. Roll back with the same procedure
+using a known good, unexpired bundle. Verify the public IP on both
+listeners after recovery. qBittorrent keeps its own 8-hour rotation and
+forwarded port in `media`.
 
 ## Troubleshooting
 
@@ -125,7 +138,8 @@ no independent VPN tunnel.
 ```sh
 kubectl -n vpn-gateway get deploy,networkpolicy,certificate,externalsecret
 kubectl get vpnconsumer -A
-kubectl -n vpn-gateway exec deploy/gluetun -c gluetun -- wget -qO- http://localhost:8000/v1/vpn/status
+kubectl -n vpn-gateway get vpnchain shared-chain -o yaml
+kubectl -n vpn-gateway get endpointslice -l kubernetes.io/service-name=gluetun
 ```
 
 Keep `proxy-clients.yaml` in place during migrations. If the proxy is

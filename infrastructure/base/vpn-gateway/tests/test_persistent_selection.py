@@ -24,7 +24,6 @@ def resource(folder, kind, name):
     ("folder", "deployment", "consumer"),
     [
         ("applications/arr-stack/overlays/themepark", "qbittorrent", "qbittorrent"),
-        ("infrastructure/base/vpn-gateway", "gluetun", "gateway"),
     ],
 )
 def test_startup_requires_current_pod_and_exact_server(
@@ -78,40 +77,51 @@ def test_startup_requires_current_pod_and_exact_server(
     assert result("new") == 0
 
 
-def test_gateway_restores_cluster_dns_on_gluetun_restart(tmp_path):
-    pod = resource("infrastructure/base/vpn-gateway", "Deployment", "gluetun")["spec"][
-        "template"
-    ]["spec"]
-    init = next(c for c in pod["initContainers"] if c["name"] == "gluetun-catalog")
-    vpn = next(c for c in pod["containers"] if c["name"] == "gluetun")
-    assert {"name": "ndots", "value": "1"} in pod["dnsConfig"]["options"]
-    for c in (init, vpn):
-        assert c["command"] == ["/bin/sh", "-ec"]
-        assert any(
-            m["mountPath"] == "/gluetun" and m["name"] == "gluetun-servers"
-            for m in c["volumeMounts"]
-        )
-    # Exercise the rendered shell against a fake pod filesystem. Kubernetes
-    # reuses resolv.conf and emptyDir on a container-only restart.
-    assert vpn["args"][0].strip().endswith("exec /gluetun-entrypoint")
-    snapshot = init["args"][0].split("cp -f /catalog/")[0]
-    start = vpn["args"][0].replace("exec /gluetun-entrypoint", "cat /etc/resolv.conf")
-    resolv = tmp_path / "resolv.conf"
-    cluster = "nameserver 10.0.0.10\nsearch svc.cluster.local\noptions ndots:1\n"
-
-    def run(script):
-        script = script.replace("/etc/resolv.conf", "./resolv.conf").replace(
-            "/gluetun/pod-resolv.conf", "./pod-resolv.conf"
-        )
-        assert "/etc/" not in script and "/gluetun/" not in script
-        return subprocess.run(
-            ["sh", "-ec", script], cwd=tmp_path, capture_output=True, text=True
-        )
-
-    resolv.write_text(cluster)
-    assert run(start).returncode != 0
-    assert run(snapshot).returncode == 0
-    for _ in range(2):
-        result = run(start)
-        assert result.returncode == 0 and result.stdout == cluster
-        resolv.write_text("nameserver 127.0.0.1\n")
+def test_shared_chain_exit_pool_and_entry_policy():
+    folder = "infrastructure/base/protonvpn-cert-manager"
+    chain = resource(folder, "VPNChain", "shared-chain")["spec"]
+    assert chain["enabled"] and chain["requireDistinctCountries"]
+    assert chain["allowedCountries"] == ["CH", "RO"]
+    assert len(chain["hops"]) == 2
+    rotation = chain["exitRotation"]
+    assert rotation["interval"] == "24h"
+    assert len(rotation["alternates"]) == 2
+    checks = chain["verification"]
+    assert (checks["mode"], checks["host"], checks["port"]) == ("CloudflareTrace", "www.cloudflare.com", 443)
+    assert checks["dns"] == "10.2.0.1"
+    assert [c["expectedExit"] for c in [checks, *rotation["alternates"]]] == [
+        "159.26.117.0/24", "185.181.100.0/24", "159.26.117.0/24"
+    ]
+    sts = resource(folder, "StatefulSet", "shared-chain")["spec"]
+    assert sts["replicas"] == 1
+    pod = sts["template"]["spec"]
+    assert not pod["automountServiceAccountToken"]
+    assert len(pod["containers"]) == 1 and not pod.get("hostNetwork")
+    agent = pod["containers"][0]
+    assert agent["command"] == ["/chain-agent"] and agent["args"] == ["gateway"]
+    assert agent["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+    mounts = {m["mountPath"]: m["name"] for m in agent["volumeMounts"] if m["readOnly"]}
+    files = {v["name"]: v["secret"] for v in pod["volumes"]}
+    secrets = set()
+    for i, hop in enumerate(chain["hops"], 1):
+        provider = resource(folder, "VPNProvider", hop["providerRef"])
+        assert provider["metadata"]["annotations"]["vpn.catalyst.io/chain"] == "vpn-gateway/shared-chain"
+        ref = provider["spec"]["credentials"]
+        assert ref["namespace"] == "vpn-gateway"
+        secret = files[mounts[f"/etc/chain/hop-{i}"]]
+        assert secret["secretName"] == ref["name"]
+        secrets.add(ref["name"])
+        assert secret["items"] == [
+            {"key": f"wg{n}.conf", "path": f"wg{n}.conf"} for n in range(1 if i == 1 else 3)
+        ]
+    assert len(secrets) == 2
+    policy = resource(folder, "NetworkPolicy", "shared-chain")["spec"]
+    assert policy["podSelector"] == sts["selector"]
+    assert policy["egress"] == [{
+        "to": [{"ipBlock": {"cidr": "89.222.97.1/32"}}],
+        "ports": [{"protocol": "UDP", "port": 51820}],
+    }]
+    assert policy["ingress"][1] == {
+        "from": [{"podSelector": {"matchLabels": {"vpn-gateway.io/egress": "proxy"}}}],
+        "ports": [{"protocol": "TCP", "port": 8080}],
+    }

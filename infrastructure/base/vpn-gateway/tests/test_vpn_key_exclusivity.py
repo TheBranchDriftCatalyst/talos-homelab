@@ -270,15 +270,16 @@ def test_the_surge_check_can_actually_fail(defect, expected):
     assert bad == {"Deployment/surger": expected}, f"got {bad}, want {expected}"
 
 
-def test_the_fleet_is_still_big_enough_to_be_worth_checking(consumers):
-    """
-    Guard the GUARD. If the fleet ever collapses to one consumer, the duplicate check
-    passes trivially and this suite goes quietly vacuous. Fail loudly on a drop instead;
-    if consumers were removed deliberately, lower the bound ON PURPOSE.
-    """
-    slots = {slot_of(c) for c in consumers}
-    assert len(slots) == len(consumers), "a consumer is sharing a slot"
-    assert len(slots) >= 2, f"only {len(slots)} distinct slots built -- suite near-vacuous"
+def test_independent_private_and_shared_slots(consumers):
+    """Count both styles of credentials so a one-consumer fleet cannot hide collisions."""
+    bundle = list(_docs_in(_CONSUMER_DIR.parent))
+    chain = next(d for d in bundle if d["kind"] == "VPNChain" and d["metadata"]["name"] == "shared-chain")
+    providers = {d["metadata"]["name"]: d["spec"]["credentials"] for d in bundle if d["kind"] == "VPNProvider"}
+    slots = [slot_of(c)[1:] for c in consumers]
+    for hop in chain["spec"]["hops"]:
+        ref = providers[hop["providerRef"]]
+        slots.append((ref["namespace"], ref["name"], "wg0.conf"))
+    assert len(set(slots)) == len(slots) >= 3, "missing or duplicated VPN identity"
 
 
 @pytest.mark.live
@@ -329,12 +330,16 @@ def test_shared_proxy_boundary(workloads, consumers):
                   and d["metadata"]["name"] == "proxy-clients")
     assert policy["policyTypes"] == ["Egress"]
     assert policy["egress"] == [{
-        "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "gluetun"}}}],
-        "ports": [{"port": 8888, "protocol": "TCP"}],
+        "to": [{"podSelector": {"matchLabels": {"vpn.catalyst.io/chain": "shared-chain"}}}],
+        "ports": [{"port": 8080, "protocol": "TCP"}],
     }]
     labels = policy["podSelector"]["matchLabels"]
     assert labels == {"vpn-gateway.io/egress": "proxy"}
-    assert {"gateway", "qbittorrent"} <= {c["metadata"]["name"] for c in consumers}
+    assert {c["metadata"]["name"] for c in consumers} == {"qbittorrent"}
+    service = next(d["spec"] for d in workloads if d.get("kind") == "Service"
+                   and d["metadata"]["name"] == "gluetun")
+    assert service["selector"] == {"vpn.catalyst.io/chain": "shared-chain"}
+    assert service["ports"] == [{"name": "http-proxy", "port": 8080, "targetPort": 8080, "protocol": "TCP"}]
     for name, setting in [("secure-chrome", "ProxySettings"), ("securexng", "all://")]:
         pod = by_name[name]["spec"]["template"]
         assert labels.items() <= pod["metadata"]["labels"].items()
