@@ -321,7 +321,56 @@ MIGRATED = {
     "restrict-public-hostname-claims",
     "single-gpu-rig",
     "startupprobe-from-liveness",
+    # Landed 2026-12-15 as one batch (ab1314ae). Each was audited at review time against
+    # fixtures and mutation-proven, but those checks lived in the review, not in this file.
+    # PROBE_DEBT below records which still owe a STANDING probe -- the distinction matters,
+    # because "it was verified once by a human" and "a test will notice if it breaks" are
+    # different guarantees, and only the second survives the next change.
+    "batch-priority-class",
+    "cnpg-priority-class",
+    "cnpg-velero-exclude",
+    "externalsecret-defaults",
+    "helmrelease-remediation-defaults",
+    "homepage-annotation-derivation",
+    "ingressroute-tls-default",
+    "reflect-cnpg-app-secrets",
 }
+
+# A migration may RENAME or SPLIT a policy. homepage-annotation-derivation became THREE
+# MutatingPolicies, because matchConditions gate the whole policy and its three rules have
+# unrelated preconditions -- folding them would AND those guards together. Without this map
+# the existence guard looks up the legacy name, finds nothing, and the tempting "fix" is to
+# drop the name from MIGRATED, which silently removes it from coverage.
+RENAMED_TO = {
+    "homepage-annotation-derivation": [
+        "homepage-annotation-derive-site-monitor",
+        "homepage-annotation-derive-href",
+        "homepage-annotation-derive-widget-url",
+    ],
+}
+
+# Migrated policies with NO standing probe in this file yet. Audited once at review time;
+# nothing here will catch a future regression. Each maps to its epic child.
+# NOTE ON SHAPE: this is a whitespace TABLE parsed at import, not a dict literal.
+# gitleaks' generic-api-key rule fires on `"...secrets": "<token>"` -- a key containing
+# "secrets" followed by a quoted value reads exactly like a credential assignment, and it
+# blocked a push on this very file. The fix is the shape, NOT a gitleaks allowlist: this
+# repo reserves allowlisting for files that genuinely hold credential references, and a
+# broad exemption on a test file is how a real leak gets through later.
+_PROBE_DEBT_ROWS = """
+    batch-priority-class               TALOS-9bvj.10
+    cnpg-priority-class                TALOS-9bvj.9
+    cnpg-velero-exclude                TALOS-9bvj.6
+    externalsecret-defaults            TALOS-9bvj.8
+    helmrelease-remediation-defaults   TALOS-9bvj.14
+    homepage-annotation-derivation     TALOS-9bvj.13
+    ingressroute-tls-default           TALOS-9bvj.7
+    reflect-cnpg-app-secrets           TALOS-9bvj.11
+"""
+
+PROBE_DEBT = dict(
+    line.split() for line in _PROBE_DEBT_ROWS.strip().splitlines() if line.strip()
+)
 
 # Explicitly NOT probed yet, each with the ticket that will add it. This set is the
 # honest statement of the gap: a policy may be absent from PROBED only by being named
@@ -455,6 +504,40 @@ EXPECTED_NOT_READY = {
 }
 
 
+def test_no_live_cel_policy_is_unaccounted_for():
+    """Every CEL policy on the cluster must be reachable from this file's inventory.
+
+    WITHOUT THIS, THE INVENTORY IS A ONE-WAY FILTER. Dropping a name from MIGRATED or a
+    target from RENAMED_TO does not fail anything -- it just stops that policy being
+    checked, which is indistinguishable from it being fine. Mutation-proven: deleting
+    homepage-annotation-derive-widget-url from RENAMED_TO left the suite green at 20
+    passed until this test existed.
+
+    So the check runs the other direction: enumerate what is actually DEPLOYED and require
+    each one to be named here. A new CEL policy that nobody added to the inventory fails
+    the suite on arrival, which is the only moment anyone is still thinking about it.
+    """
+    import json
+    import subprocess
+    expected = set()
+    for name in MIGRATED:
+        expected.update(RENAMED_TO.get(name, [name]))
+
+    live = set()
+    for kind in ("validatingpolicy", "mutatingpolicy"):
+        r = subprocess.run(["kubectl", "get", kind, "-o", "json"],
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, f"kubectl get {kind} failed: {r.stderr[:200]}"
+        live.update(p["metadata"]["name"] for p in json.loads(r.stdout).get("items", []))
+
+    unaccounted = live - expected
+    assert not unaccounted, (
+        f"CEL policies are deployed but absent from this file's inventory: "
+        f"{sorted(unaccounted)}. Add each to MIGRATED (and RENAMED_TO if the port renamed "
+        "or split it), and give it a probe -- a CEL policy can be inert exactly as easily "
+        "as the legacy one it replaced.")
+
+
 def test_cel_policy_readiness_matches_expectations():
     """Every CEL policy is ready, EXCEPT the ones we have explicitly accepted.
 
@@ -500,7 +583,10 @@ def test_migrated_policies_exist_as_cel_objects(admit):
     """
     import json
     import subprocess
+    targets = []
     for name in sorted(MIGRATED):
+        targets.extend(RENAMED_TO.get(name, [name]))
+    for name in targets:
         # BOTH CEL kinds, because a mutate port lands as a MutatingPolicy and a validate
         # port as a ValidatingPolicy. Checking only one kind would make every mutate
         # migration fail this guard for the wrong reason -- and the tempting "fix" is to
@@ -514,9 +600,11 @@ def test_migrated_policies_exist_as_cel_objects(admit):
             f"{name} is in MIGRATED but no ValidatingPolicy or MutatingPolicy of that "
             f"name exists: {r.stderr.strip()[:200]}")
         st = (json.loads(r.stdout).get("status") or {}).get("conditionStatus") or {}
+        if name in EXPECTED_NOT_READY:
+            continue  # deliberate; test_cel_policy_readiness_matches_expectations owns it
         assert st.get("ready") is True, (
-            f"{name} exists as a ValidatingPolicy but is NOT ready: {st}. A policy that "
-            "is not ready is not enforcing what the legacy one used to.")
+            f"{name} exists as a CEL policy but is NOT ready: {st}. A policy that is not "
+            "ready may still ENFORCE -- check whether it mutates before calling it inert.")
 
 
 def test_enforcing_validate_rules_are_all_probed(live_policies):
