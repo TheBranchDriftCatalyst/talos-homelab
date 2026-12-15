@@ -1,0 +1,47 @@
+---
+# Lets the protonvpn-cert-manager operator mint this namespace's VPN key.
+#
+# WHY IT IS NEEDED AT ALL. The operator runs in vpn-gateway, but it writes the minted
+# WireGuard key into a Secret in the CONSUMER's namespace -- and its permissions are granted
+# per-namespace, not cluster-wide. So a VPNConsumer in a NEW namespace mints nothing until
+# a grant exists there. The failure is explicit in the consumer's own status, which is the
+# one piece of good luck in it:
+#
+#   Ready=False MintFailed
+#   reading the credential secret: get secret tor-onion/protonvpn-v3: secrets
+#   "protonvpn-v3" is forbidden: User "system:serviceaccount:vpn-gateway:protonvpn-cert-manager"
+#   cannot get resource "secrets" in the namespace "tor-onion"
+#
+# The pod meanwhile sits in CreateContainerConfigError waiting for a secret key that can
+# never arrive, which reads like a manifest typo rather than an RBAC gap.
+#
+# COPIED VERBATIM from the media namespace's grant (the qbittorrent consumer), minus the
+# configmaps rule: that one is resourceName-scoped to protonvpn-gluetun, which belongs to
+# the legacy ConfigMap path this consumer does not use. Granting it here would widen the
+# surface for a resource nothing in this namespace reads.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: protonvpn-cert-manager-secrets
+  namespace: tor-onion
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: protonvpn-cert-manager-secrets
+  namespace: tor-onion
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: protonvpn-cert-manager-secrets
+subjects:
+  - kind: ServiceAccount
+    name: protonvpn-cert-manager
+    namespace: vpn-gateway
