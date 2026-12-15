@@ -1,0 +1,164 @@
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj).
+#
+# THE INVARIANT (unchanged from the legacy policy): this homelab runs two backup systems
+# with a strict demarcation -- CNPG owns Postgres (barman WAL archiving to MinIO + a daily
+# ScheduledBackup), Velero owns everything else. Velero must therefore SKIP CNPG's pods and
+# PVCs: a filesystem-level snapshot of a running Postgres data directory is a torn,
+# non-point-in-time copy that is worse than no copy at all, because it looks like a backup
+# and will not restore. The mechanism is the label
+# `velero.io/exclude-from-backup: "true"`, which CNPG propagates from the Cluster's
+# `spec.inheritedMetadata` down onto every child object it creates. Restoring one of these
+# databases is ALWAYS a CNPG recovery, never a Velero restore.
+#
+# *** SAFETY: THIS LABEL REMOVES BACKUP COVERAGE. IT IS ONLY CORRECT WHERE CNPG ACTUALLY HAS
+# *** BACKUPS CONFIGURED. Excluding a cluster that CNPG does not back up does not move its
+# *** data to another system -- it leaves the data with NO coverage at all, silently, and the
+# *** failure is invisible until a restore is attempted. This is TALOS-1psu: boomtime/
+# *** books-postgres and gaming/guacamole-postgres both carried this label by hand with no
+# *** barman plugin behind it -- live unprotected data. The precondition below exists to make
+# *** that impossible: a cluster is excluded from Velero only if it demonstrably backs itself
+# *** up (declares the barman-cloud plugin, enabled). A route this precondition does not
+# *** recognise means the cluster is NOT labelled, so Velero keeps backing it up -- redundant,
+# *** harmless. Prefer a redundant backup over a silent gap.
+#
+# ADD-IF-ABSENT. The legacy policy used a `+()` strategic-merge anchor on the leaf label key
+# so a hand-set value always wins and sibling labels (inheritedMetadata.annotations, other
+# inheritedMetadata.labels) are preserved. An ApplyConfiguration/JSONPatch mutate has no such
+# anchor -- it is an unconditional set. The equivalent here, same pattern as
+# batch-priority-class-cel.yaml, is a matchCondition that keeps the WHOLE mutation from
+# firing when the label key is already present (any value), rather than trying to express
+# "add if absent" inside the patch itself.
+#
+# patchType JSONPatch, not ApplyConfiguration: CNPG Cluster is a CRD, and depending on
+# whether inheritedMetadata/labels already exist on the object, the right JSON Patch "add"
+# target differs (the parent key, the labels map, or just the leaf). A JSONPatch built from a
+# CEL ternary over has() checks handles all three shapes without relying on any
+# CRD-generated ApplyConfiguration typed-object support, and sidesteps the "may not mutate
+# atomic arrays/maps/structs" ApplyConfiguration limit entirely -- there is nothing atomic
+# about a plain labels map, but there is no upside to depending on it either.
+#
+# failurePolicy Ignore: unchanged from the legacy policy. A wedged Kyverno webhook must
+# never be able to block a Postgres cluster from being created or updated -- especially not
+# during an incident, when creating a recovery cluster is the fix.
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: cnpg-velero-exclude
+  labels:
+    app.kubernetes.io/part-of: kyverno
+  annotations:
+    policies.kyverno.io/title: Exclude self-backing CNPG clusters from Velero
+    policies.kyverno.io/category: Backup
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/subject: Cluster
+    policies.kyverno.io/description: >-
+      Adds spec.inheritedMetadata.labels[velero.io/exclude-from-backup]=true to any
+      CloudNativePG Cluster that configures the barman-cloud plugin in an ENABLED state, so
+      CNPG's pods and PVCs are skipped by Velero and Postgres restores go through CNPG
+      recovery instead. Enforces the backup demarcation centrally, including on the two
+      clusters that live in sister repos this repo cannot edit. Add-if-absent, so a hand-set
+      value always wins. Clusters with NO enabled barman plugin are deliberately left
+      unlabelled so Velero still covers them -- excluding a cluster CNPG does not back up
+      leaves it with no coverage at all (TALOS-1psu).
+spec:
+  # Mutation only -- never block a CNPG Cluster because of this.
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      # Fully qualified group/version/resource: pins the CNPG API so the match cannot
+      # silently widen if another CRD ever serves a kind named Cluster (Crossplane and
+      # Cilium both ship kinds that collide on the short name -- `kubectl get cluster`
+      # resolves to Crossplane's Cluster, not this one).
+      - apiGroups: ["postgresql.cnpg.io"]
+        apiVersions: ["v1"]
+        resources: ["clusters"]
+        # CREATE and UPDATE. The legacy rule had no explicit `operations:` (mutate rules
+        # default to CREATE/UPDATE and are never invoked on DELETE), so this is the direct
+        # equivalent, not a widening. A plugin can be added to a Cluster after creation, and
+        # that update must pick up the label too.
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    # *** THE SAFETY GATE -- read the SAFETY block above before touching this. ***
+    #
+    # Only label a cluster that demonstrably backs ITSELF up, i.e. one that declares the
+    # barman-cloud CNPG-I plugin in an enabled state. That plugin performs WAL archiving to
+    # an ObjectStore and is the prerequisite for a ScheduledBackup to have anywhere to write.
+    #
+    # `!has(p.enabled) || p.enabled != false` is the direct CEL translation of the legacy
+    # JMESPath `enabled != \`false\``: the field is optional and defaults to enabled (every
+    # live plugin stanza in this repo omits it, see catalyst-cnpg-appdb/composition.yaml), so
+    # ABSENT must count as enabled, and only an EXPLICIT `enabled: false` excludes the plugin
+    # from the match. has(object.spec.plugins) guards the two clusters that have no plugins
+    # field at all (boomtime/books-postgres, gaming/guacamole-postgres) -- without it,
+    # `.exists()` on a missing field would error rather than evaluate to false.
+    #
+    # WHY NOT LOOK UP THE ScheduledBackup DIRECTLY (a resource.Get/List call) -- it is the
+    # more literal reading of the invariant and it is unusable: a Cluster and its
+    # ScheduledBackup are applied by the same kustomization, so at the Cluster's admission
+    # the ScheduledBackup usually does not exist yet. The lookup would fail on every genuine
+    # first-apply and the cluster would never be labelled. The plugin stanza is on the object
+    # being admitted, so it is always available and needs no context, no API call and no
+    # extra read RBAC.
+    #
+    # The second half of this expression is the ADD-IF-ABSENT guard (see the file header):
+    # the whole mutation is skipped -- not just the value overwritten with the same thing --
+    # when the label key is already present under spec.inheritedMetadata.labels, so a
+    # hand-set value (including one deliberately set to something other than "true") is never
+    # touched.
+    - name: has-enabled-barman-plugin-and-label-absent
+      expression: >-
+        has(object.spec.plugins) &&
+        object.spec.plugins.exists(p,
+          p.name == 'barman-cloud.cloudnative-pg.io' && (!has(p.enabled) || p.enabled != false)) &&
+        (!has(object.spec.inheritedMetadata) ||
+         !has(object.spec.inheritedMetadata.labels) ||
+         !('velero.io/exclude-from-backup' in object.spec.inheritedMetadata.labels))
+  mutations:
+    # Three JSONPatch shapes, chosen by which ancestor is missing. lists.range()/.map() is
+    # not needed here (no indexed list to walk) -- a plain nested ternary picks exactly one
+    # ADD operation. All three branches return a single-element list of JSONPatch so the
+    # expression has one consistent type; which element is produced is the only thing that
+    # varies.
+    # "/" in the label key is escaped per JSON Pointer (RFC 6901) as "~1" in the third
+    # branch's path below. The matchCondition already proved this exact key is absent from
+    # the existing labels map, so that "add" is a true add, never an overwrite of a sibling.
+    # (CEL has no `#` comment syntax, so this note has to live outside the expression.)
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !has(object.spec.inheritedMetadata) ?
+            [JSONPatch{
+              op: "add",
+              path: "/spec/inheritedMetadata",
+              value: {"labels": {"velero.io/exclude-from-backup": "true"}}
+            }]
+          : (!has(object.spec.inheritedMetadata.labels) ?
+            [JSONPatch{
+              op: "add",
+              path: "/spec/inheritedMetadata/labels",
+              value: {"velero.io/exclude-from-backup": "true"}
+            }]
+          : [JSONPatch{
+              op: "add",
+              path: "/spec/inheritedMetadata/labels/velero.io~1exclude-from-backup",
+              value: "true"
+            }])
+---
+# REPORTS-controller RBAC. CNPG Cluster is a CUSTOM resource (finding 7 of the port brief):
+# without this grant the policy sits RBACPermissionsGranted=False / ready:false while
+# WebhookConfigured stays True, even though admission mutation itself works. Self-contained
+# in this file on purpose -- cnpg-priority-class.yaml's ClusterRole happens to aggregate the
+# same get/list/watch today, but that is a legacy file this port must not depend on staying
+# around unchanged.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports:cnpg-velero-exclude
+  labels:
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch]
