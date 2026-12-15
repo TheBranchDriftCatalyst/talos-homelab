@@ -64,6 +64,39 @@ spec:
               enabled:
                 description: Enabled permits lease renewal. Defaults to false.
                 type: boolean
+              exitRotation:
+                description: ExitRotation optionally cycles verified exit profiles
+                  after draining the previous lease.
+                properties:
+                  alternates:
+                    description: Alternates follow wg0.conf in order and share its
+                      client key and country.
+                    items:
+                      description: |-
+                        ChainExit selects an additional numbered file in the immutable exit Secret.
+                        Alternate 1 uses wg1.conf, alternate 2 uses wg2.conf and so on.
+                      properties:
+                        expectedExit:
+                          description: ExpectedExit is the independent exit check
+                            for this peer.
+                          type: string
+                      required:
+                      - expectedExit
+                      type: object
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                  interval:
+                    description: Interval is the UTC slot duration measured from chain
+                      creation.
+                    type: string
+                    x-kubernetes-validations:
+                    - message: exit rotation requires at least 5m
+                      rule: duration(self) >= duration('5m')
+                required:
+                - alternates
+                - interval
+                type: object
               hops:
                 description: Hops are ordered from the gateway to the Internet.
                 items:
@@ -97,12 +130,21 @@ spec:
                       the exit.
                     type: string
                   expectedExit:
-                    description: ExpectedExit is the required public IPv4 source at
-                      the reflector.
+                    description: |-
+                      ExpectedExit is the required public IPv4 source. CloudflareTrace
+                      requires a single canonical public IPv4 prefix of /24 or narrower.
                     type: string
                   host:
                     description: Host must resolve through that resolver and present
                       a trusted certificate.
+                    type: string
+                  mode:
+                    description: |-
+                      Mode defaults to the direct nonce reflector. CloudflareTrace checks a
+                      fresh user-agent nonce, source prefix and attested exit country over TLS.
+                    enum:
+                    - Reflector
+                    - CloudflareTrace
                     type: string
                   port:
                     default: 9999
@@ -122,6 +164,9 @@ spec:
             - hops
             - verification
             type: object
+            x-kubernetes-validations:
+            - message: rotating exits require a separate entry
+              rule: '!has(self.exitRotation) || size(self.hops) > 1'
           status:
             description: |-
               VPNChainStatus includes a durable lease fence even when the runtime is
@@ -135,6 +180,10 @@ spec:
                 description: DNSVerified indicates that the reflector resolved through
                   the final tunnel.
                 type: boolean
+              exitIndex:
+                description: ExitIndex is the zero-based profile selected in the exit
+                  Secret.
+                type: integer
               holdUntil:
                 description: HoldUntil prevents key reuse before a possibly delivered
                   grant has expired.
@@ -184,6 +233,10 @@ spec:
                   matching authenticated response.
                 format: date-time
                 type: string
+              observedExit:
+                description: ObservedExit is the source address from the last successful
+                  proof for this revision.
+                type: string
               observedGeneration:
                 description: ObservedGeneration identifies the desired spec used to
                   compute this snapshot.
@@ -204,6 +257,10 @@ spec:
               revision:
                 description: Revision binds the path to its workload, ordered sources
                   and policy version.
+                type: string
+              rotateAt:
+                description: RotateAt is the next scheduled change of exit profile.
+                format: date-time
                 type: string
               verifiedAt:
                 description: VerifiedAt records the gateway time of the successful
