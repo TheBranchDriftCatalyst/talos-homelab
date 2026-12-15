@@ -25,6 +25,16 @@ metadata:
   name: protonvpn-cert-manager-secrets
   namespace: tor-onion
 rules:
+  # THE CATALOG MIRROR. I removed this rule when first writing this file, calling it "the
+  # legacy ConfigMap path this consumer does not use". That was wrong: protonvpn-gluetun IS
+  # the gluetun server-catalog mirror the operator publishes per namespace, and the
+  # gluetun-catalog init container reads it to build the startup file. Denying it is why
+  # this namespace's coverage card reads "Unknown startup file" with no eligible-exit
+  # count. resourceNames keeps the grant to exactly that one object.
+  - apiGroups: [""]
+    resourceNames: [protonvpn-gluetun]
+    resources: [configmaps]
+    verbs: [get, update]
   - apiGroups: [""]
     resources: [secrets]
     verbs: [get, create, patch]
