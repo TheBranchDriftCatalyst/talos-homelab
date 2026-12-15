@@ -125,6 +125,22 @@ spec:
               value: "1000"
             - name: TZ
               value: America/New_York
+            # SOFTWARE RENDERING, DELIBERATELY. The first deploy carried Kasm's GPU setup
+            # over (/dev/dri + gpu.intel.com/i915) and the result was a visibly corrupted
+            # framebuffer: vertical green striping, garbled glyphs, dashed artefacts around
+            # every element. Kasm shipped its own GPU-aware pipeline; linuxserver's KasmVNC
+            # path renders into a remote framebuffer that does not survive hardware
+            # compositing here.
+            #
+            # The trade is explicit: no hardware video decode. For a browser used to BROWSE
+            # through a VPN exit that is a fair price for a readable screen, and it can be
+            # revisited per-flag if video playback turns out to matter.
+            - name: CHROME_CLI
+              value: >-
+                --disable-gpu
+                --disable-gpu-compositing
+                --disable-software-rasterizer
+                --use-gl=swiftshader
           # No CUSTOM_USER/PASSWORD. linuxserver's built-in basic auth is deliberately NOT
           # used -- authentik-lan on the IngressRoute is the real gate, and a second
           # credential would be one more thing to rotate and leak (TALOS-wscl).
@@ -140,15 +156,10 @@ spec:
               readOnly: true
             - name: shm
               mountPath: /dev/shm
-            - name: dri
-              mountPath: /dev/dri
           resources:
             requests:
               cpu: "1"
               memory: 2Gi
-            limits:
-              # Intel GPU for hardware video decode, carried over from the Kasm deployment.
-              gpu.intel.com/i915: "1"
           livenessProbe:
             httpGet: {path: /, port: http}
             periodSeconds: 20
@@ -169,10 +180,6 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Gi
-        - name: dri
-          hostPath:
-            path: /dev/dri
-            type: Directory
 ---
 apiVersion: v1
 kind: Service
