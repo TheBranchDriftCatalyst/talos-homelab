@@ -309,6 +309,7 @@ PROBED = {
     "ingressroute-no-combined-entrypoints",   # MIGRATED to ValidatingPolicy (TALOS-9bvj.19)
     "restrict-public-hostname-claims",
     "single-gpu-rig",
+    "startupprobe-from-liveness",
 }
 
 # Policies already migrated to policies.kyverno.io. They still need probes -- a CEL policy
@@ -319,6 +320,7 @@ MIGRATED = {
     "ingressroute-no-combined-entrypoints",
     "restrict-public-hostname-claims",
     "single-gpu-rig",
+    "startupprobe-from-liveness",
 }
 
 # Explicitly NOT probed yet, each with the ticket that will add it. This set is the
@@ -368,6 +370,79 @@ def test_every_live_policy_is_probed_or_explicitly_pending(live_policies):
         "their probe -- a CEL policy can be inert exactly as easily as a legacy one.")
 
 
+def _probe_pod(name, containers):
+    """Build a Pod manifest from (container-name, probe-yaml) pairs."""
+    body = "".join(
+        f"    - name: {cn}\n      image: registry.k8s.io/pause:3.9\n{probe}"
+        for cn, probe in containers)
+    return f"""apiVersion: v1
+kind: Pod
+metadata:
+  name: {name}
+  namespace: default
+spec:
+  containers:
+{body}"""
+
+
+_LIVENESS = {
+    "httpGet": "      livenessProbe:\n        httpGet: {path: /healthz, port: 8080}\n",
+    "tcpSocket": "      livenessProbe:\n        tcpSocket: {port: 5432}\n",
+    "exec": "      livenessProbe:\n        exec: {command: [sh, -c, \"true\"]}\n",
+}
+
+
+@pytest.mark.parametrize("handler", sorted(_LIVENESS))
+def test_startupprobe_injected_for_every_liveness_handler(admit, handler):
+    """startupprobe-from-liveness -- MIGRATED to a CEL MutatingPolicy (TALOS-9bvj.5).
+
+    ONE CASE PER HANDLER, and that is the whole point of this test rather than an
+    aesthetic choice. The first CEL port used an ApplyConfiguration, which CANNOT set
+    exec.command (an atomic list) -- so httpGet and tcpSocket worked while exec silently
+    did nothing, and because failurePolicy is Ignore the error was swallowed entirely.
+    A single fixture would have reported a clean pass. Parametrising over the handler set
+    is what makes a per-handler regression visible.
+
+    Worse than it sounds: the mutation fails for the WHOLE POD, so one exec container
+    suppresses injection for every container beside it. 20 containers on this cluster use
+    an exec livenessProbe, including argocd-dragonfly, authentik-cache, authentik-worker,
+    postgres and mariadb.
+    """
+    ok, obj = admit(_probe_pod(f"kyverno-probe-startup-{handler.lower()}",
+                                      [("c", _LIVENESS[handler])]))
+    assert ok, f"pod with a {handler} livenessProbe was denied: {obj}"
+    sp = obj["spec"]["containers"][0].get("startupProbe")
+    assert sp, (
+        f"no startupProbe injected for a {handler} livenessProbe. With failurePolicy: "
+        "Ignore a CEL evaluation error looks exactly like this -- silent, admitted, "
+        "unlogged.")
+    assert handler in sp, f"startupProbe has the wrong handler: {sp}"
+    assert sp.get("failureThreshold") == 60, (
+        f"startupProbe failureThreshold is {sp.get('failureThreshold')}, expected 60 "
+        "(ten minutes of startup grace)")
+
+
+def test_startupprobe_does_not_clobber_an_explicit_one(admit):
+    """The !has(startupProbe) guard. Mutation-proven: removing it turns ft 3 into 60."""
+    manifest = _probe_pod("kyverno-probe-startup-explicit", [
+        ("mine", "      livenessProbe:\n        httpGet: {path: /live, port: 9090}\n"
+                 "      startupProbe:\n        httpGet: {path: /custom, port: 9090}\n"
+                 "        failureThreshold: 3\n")])
+    ok, obj = admit(manifest)
+    assert ok, f"denied: {obj}"
+    sp = obj["spec"]["containers"][0]["startupProbe"]
+    assert sp.get("failureThreshold") == 3, (
+        "the policy OVERWROTE an explicitly-set startupProbe -- the !has() guard is gone")
+
+
+def test_startupprobe_skips_container_without_liveness(admit):
+    """A container with no livenessProbe has nothing to derive from and must be untouched."""
+    ok, obj = admit(_probe_pod("kyverno-probe-startup-none", [("bare", "")]))
+    assert ok, f"denied: {obj}"
+    assert obj["spec"]["containers"][0].get("startupProbe") is None, (
+        "a container with NO livenessProbe was given a startupProbe")
+
+
 def test_migrated_policies_exist_as_cel_objects(admit):
     """A name in MIGRATED must correspond to a real, READY policies.kyverno.io object.
 
@@ -379,11 +454,18 @@ def test_migrated_policies_exist_as_cel_objects(admit):
     import json
     import subprocess
     for name in sorted(MIGRATED):
-        r = subprocess.run(["kubectl", "get", "validatingpolicy", name, "-o", "json"],
-                           capture_output=True, text=True, timeout=30)
+        # BOTH CEL kinds, because a mutate port lands as a MutatingPolicy and a validate
+        # port as a ValidatingPolicy. Checking only one kind would make every mutate
+        # migration fail this guard for the wrong reason -- and the tempting "fix" is to
+        # drop the name from MIGRATED, which silently removes it from coverage.
+        for kind in ("validatingpolicy", "mutatingpolicy"):
+            r = subprocess.run(["kubectl", "get", kind, name, "-o", "json"],
+                               capture_output=True, text=True, timeout=30)
+            if r.returncode == 0:
+                break
         assert r.returncode == 0, (
-            f"{name} is in MIGRATED but no ValidatingPolicy of that name exists: "
-            f"{r.stderr.strip()[:200]}")
+            f"{name} is in MIGRATED but no ValidatingPolicy or MutatingPolicy of that "
+            f"name exists: {r.stderr.strip()[:200]}")
         st = (json.loads(r.stdout).get("status") or {}).get("conditionStatus") or {}
         assert st.get("ready") is True, (
             f"{name} exists as a ValidatingPolicy but is NOT ready: {st}. A policy that "
