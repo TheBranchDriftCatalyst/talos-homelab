@@ -85,8 +85,12 @@ data:
     # by anything that reaches it -- it exists to serve one hidden service and nothing else.
     SocksPort 0
     Log notice stdout
-    DataDirectory /var/lib/tor
-    HiddenServiceDir /var/lib/tor/onion
+    # A SUBDIRECTORY, not the volume root. The NFS provisioner creates the volume root
+    # owned by ROOT, and fsGroup grants group ACCESS without transferring ownership -- so
+    # tor refuses with "/var/lib/tor is not owned by this user (tor, 100) but by root (0)".
+    # The init container can create children there, and what it creates it owns.
+    DataDirectory /var/lib/tor/data
+    HiddenServiceDir /var/lib/tor/data/onion
     HiddenServicePort 80 127.0.0.1:8080
     # v3 addresses are the only ones Tor still supports; stated explicitly so a future
     # reader does not wonder whether v2 was considered.
