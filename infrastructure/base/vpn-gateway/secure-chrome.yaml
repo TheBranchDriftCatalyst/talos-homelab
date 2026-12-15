@@ -131,34 +131,20 @@ spec:
               value: "1000"
             - name: TZ
               value: America/New_York
-            # SOFTWARE RENDERING, DELIBERATELY. The first deploy carried Kasm's GPU setup
-            # over (/dev/dri + gpu.intel.com/i915) and the result was a visibly corrupted
-            # framebuffer: vertical green striping, garbled glyphs, dashed artefacts around
-            # every element. Kasm shipped its own GPU-aware pipeline; linuxserver's KasmVNC
-            # path renders into a remote framebuffer that does not survive hardware
-            # compositing here.
-            #
-            # The trade is explicit: no hardware video decode. For a browser used to BROWSE
-            # through a VPN exit that is a fair price for a readable screen, and it can be
-            # revisited per-flag if video playback turns out to matter.
-            - name: CHROME_CLI
-              # EXACTLY TWO FLAGS, and what is ABSENT matters more than what is here.
-              # The previous value also carried --disable-software-rasterizer and
-              # --use-gl=swiftshader, which contradict each other and everything else:
-              # --disable-gpu turns off GPU rasterization, --disable-software-rasterizer
-              # then turns off SwiftShader (the software fallback --disable-gpu relies on),
-              # and --use-gl=swiftshader asks for the thing the previous flag just killed.
-              #
-              # The result was a Chromium with NO RASTERIZER AT ALL: the desktop, taskbar
-              # and window decorations composited normally while every page painted blank
-              # white, which reads as "the browser hangs" and is nothing of the sort.
-              # Confirmed by inspecting the live process tree -- no gpu-process existed and
-              # the renderer had received only --disable-gpu-compositing.
-              #
-              # --disable-gpu alone falls back to SwiftShader on its own. Do not "help" it.
-              value: >-
-                --disable-gpu
-                --disable-gpu-compositing
+          # NO CHROME_CLI. The image's defaults are correct here, and every flag I added
+          # caused the bug it was meant to prevent:
+          #   --disable-software-rasterizer + --use-gl=swiftshader left Chromium with NO
+          #     rasterizer, so every page painted blank white on a working desktop
+          #   --enable-features=Vaapi* asked for acceleration while --disable-gpu-compositing
+          #     forced GL off, so it was never active
+          #
+          # The original reason for any of this was green striping, and that was a GPU-path
+          # artefact: this pod no longer requests gpu.intel.com/i915 and does not mount
+          # /dev/dri, so Chromium cannot GPU-composite even if it tried, and Selkies encodes
+          # in software (x264). The condition these flags guarded against cannot occur.
+          #
+          # If a GPU is ever given back, expect to revisit BOTH the striping AND the VAAPI
+          # encoder's resolution limit -- not to re-add these.
           # No CUSTOM_USER/PASSWORD. linuxserver's built-in basic auth is deliberately NOT
           # used -- authentik-lan on the IngressRoute is the real gate, and a second
           # credential would be one more thing to rotate and leak (TALOS-wscl).
