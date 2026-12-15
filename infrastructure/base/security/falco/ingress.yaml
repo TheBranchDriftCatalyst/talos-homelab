@@ -34,7 +34,18 @@ spec:
       middlewares:
         - name: lan-only
           namespace: traefik
-        - name: authentik
+        # authentik-lan -> the STANDALONE talos00-outpost, not the embedded one running
+        # in-process inside authentik-server. Moved 2026-12-14 (TALOS-g2fw, lever 2): the
+        # embedded outpost's Go connection pool holds ~66 Postgres connections per
+        # authentik-server pod -- attributed per-PID, 77 sockets on the `authentik` binary
+        # against 3-7 per gunicorn worker -- and 2025.12 exposes NO knob to size it. So the
+        # only lever is giving the embedded outpost less to do.
+        #
+        # SAFE FOR A *.talos00 HOST SPECIFICALLY, and only that: the standalone outpost's
+        # authentik_host_browser is https://auth.talos00, which LAN clients resolve and
+        # off-LAN clients cannot. A public host moved here would send browsers to an
+        # unreachable auth endpoint.
+        - name: authentik-lan
           namespace: authentik
       services:
         - name: falco-falcosidekick-ui
