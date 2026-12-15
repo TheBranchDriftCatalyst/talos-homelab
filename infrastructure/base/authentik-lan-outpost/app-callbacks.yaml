@@ -1141,3 +1141,29 @@ spec:
       services:
         - name: talos00-outpost
           port: 9000
+---
+# secure-chrome. Added 2026-12-15 when the app moved off a tls.passthrough IngressRouteTCP
+# onto a plain IngressRoute behind authentik-lan -- before that it had no forward-auth at
+# all, so it needed no callback route.
+#
+# WITHOUT THIS THE WHOLE FLOW 404s AT THE LAST STEP, and the failure is deceptive: login
+# succeeds, authentik issues a code, the browser is redirected back with it, and only then
+# does /outpost.goauthentik.io/callback hit Chromium instead of the outpost. Everything
+# looks correct until the final hop.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: secure-chrome-outpost-lan
+  namespace: authentik
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`securechrome.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
+      kind: Rule
+      middlewares:
+        - name: lan-only
+          namespace: traefik
+      services:
+        - name: talos00-outpost
+          port: 9000
