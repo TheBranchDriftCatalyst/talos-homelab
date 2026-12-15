@@ -3,11 +3,21 @@
 import hmac
 import io
 import json
+from urllib.parse import parse_qs
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+
+
+def prefs(port=46156, iface="tun0", address="", random=False):
+    return dict(
+        listen_port=port,
+        current_network_interface=iface,
+        current_interface_address=address,
+        random_port=random,
+    )
 
 
 @pytest.fixture
@@ -24,7 +34,7 @@ def agent(monkeypatch):
     monkeypatch.setenv("FORWARDING_KEY", "test-only")
     ns = {}
     exec(definitions, ns)
-    ns["fetch"] = lambda url: {"port": 46156, "listen_port": 46156}
+    ns["fetch"] = lambda url: {"port": 46156, **prefs()}
     ns["generation"] = MagicMock(return_value=1)
     ns["real_listening"] = ns["listening"]
     ns["listening"] = MagicMock(return_value=True)
@@ -151,19 +161,21 @@ def test_unreadable_api_is_not_zero(agent, reply):
 
 def test_zero_never_restarts_or_changes_listener(agent):
     agent["fetch"] = lambda url: {"port": 0, "ports": None, "listen_port": 40000}
-    agent["qbit_set_port"] = MagicMock()
+    agent["qbit_bind"] = MagicMock()
     agent["reconcile"]()
-    agent["qbit_set_port"].assert_not_called()
+    agent["qbit_bind"].assert_not_called()
     assert agent["ports"] == (0, 40000, False)
     assert read_endpoint(agent) == (503, {})
 
 
 def test_sync_requires_readback_and_listener(agent):
-    agent["qbit_get_port"] = MagicMock(side_effect=[40000, 40000, 40000, 46156])
-    agent["qbit_set_port"] = MagicMock()
+    agent["qbit_preferences"] = MagicMock(
+        side_effect=[prefs(40000), prefs(40000), prefs(40000), prefs()]
+    )
+    agent["qbit_bind"] = MagicMock()
     agent["observe_forwarding"] = MagicMock()
     agent["reconcile"]()
-    agent["qbit_set_port"].assert_called_once_with(46156)
+    agent["qbit_bind"].assert_called_once_with(46156)
     assert agent["ports"] == (46156, 40000, False)
     agent["listening"].return_value = False
     agent["reconcile"]()
@@ -175,14 +187,19 @@ def test_sync_requires_readback_and_listener(agent):
     "addr,state,expected",
     [
         ("0200020A", "0A", True),
-        ("00000000", "0A", True),
+        ("00000000", "0A", False),
         ("0100007F", "0A", False),
         ("0200020A", "01", False),
     ],
 )
 def test_listener_must_accept_on_tunnel(agent, addr, state, expected):
-    sockets = f"header\n 0: {addr}:B44C 00000000:0000 {state}\n"
-    with patch("builtins.open", return_value=io.StringIO(sockets)):
+    def table(path):
+        if path == "/proc/net/udp":
+            return io.StringIO("header\n 0: 0200020A:B44C 00000000:0000 07\n")
+        assert path == "/proc/net/tcp"
+        return io.StringIO(f"header\n 0: {addr}:B44C 00000000:0000 {state}\n")
+
+    with patch("builtins.open", side_effect=table):
         assert agent["real_listening"](46156) == expected
 
 
@@ -197,3 +214,150 @@ def test_public_ip_failure_does_not_change_up_metric(agent):
     text = agent["metrics"]().decode()
     assert 'city="unknown"} 1\n' in text
     assert "gluetun_forwarded_port" not in text
+
+
+@pytest.mark.parametrize(
+    "initial",
+    [
+        "",
+        "[Preferences]\nWebUI\\Port=8080\n[BitTorrent]\nSession\\Port=46156\n"
+        "Session\\Interface=eth0\nSession\\InterfaceName=eth0\nSession\\InterfaceAddress=192.0.2.1\n",
+    ],
+)
+def test_startup_pins_peers_before_app_launch(tmp_path, monkeypatch, initial):
+    path = Path(__file__).parents[1] / "base/qbittorrent/deployment.yaml"
+    init = yaml.safe_load(path.read_text())["spec"]["template"]["spec"][
+        "initContainers"
+    ]
+    script = next(c for c in init if c["name"] == "seed-webui-auth")["args"][0]
+    script = script.replace('"/config/qBittorrent"', repr(str(tmp_path)))
+    monkeypatch.setenv("QBIT_WEBUI_USER", "test-user")
+    monkeypatch.setenv("QBIT_WEBUI_PASS", "unit-test-only")
+    conf = tmp_path / "qBittorrent.conf"
+    conf.write_text(initial)
+    for _ in range(2):
+        exec(script, {})
+        text = conf.read_text()
+        assert text.count("[BitTorrent]") == text.count("[Preferences]") == 1
+        assert (
+            "[BitTorrent]\nSession\\Interface=tun0\nSession\\InterfaceName=tun0\nSession\\InterfaceAddress=\n"
+            in text
+        )
+        assert "[Preferences]\nWebUI\\Username=test-user\n" in text
+        assert "eth0" not in text and "192.0.2.1" not in text
+        if initial:
+            assert "Session\\Port=46156" in text and "WebUI\\Port=8080" in text
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        prefs(40000),
+        prefs(iface=""),
+        prefs(iface="eth0"),
+        prefs(random=True),
+        prefs(address="192.0.2.1"),
+    ],
+)
+def test_port_or_binding_drift_is_fixed_through_webui(agent, start):
+    agent["qbit_preferences"] = MagicMock(side_effect=[start, prefs()])
+    agent["observe_forwarding"] = MagicMock()
+    with patch("urllib.request.urlopen") as send:
+        agent["reconcile"]()
+    send.assert_called_once()
+    url, form = send.call_args.args
+    assert url == "http://localhost:8080/api/v2/app/setPreferences"
+    assert json.loads(parse_qs(form.decode())["json"][0]) == {
+        "listen_port": 46156,
+        "random_port": False,
+        "current_network_interface": "tun0",
+        "current_interface_address": "",
+    }
+    assert agent["ports"] == (46156, 46156, True)
+
+
+@pytest.mark.parametrize("address,next_address", [("", "10.2.0.2"), ("10.2.0.2", "")])
+def test_same_port_lost_sockets_repair_only_after_two_polls(
+    agent, address, next_address
+):
+    agent["listening"].return_value = False
+    agent["qbit_preferences"] = MagicMock(return_value=prefs(address=address))
+    agent["qbit_bind"] = MagicMock()
+    agent["observe_forwarding"] = MagicMock()
+    with (
+        patch("time.monotonic") as now,
+        patch("socket.if_nametoindex"),
+        patch("socket.socket"),
+    ):
+        now.return_value = 100
+        agent["reconcile"]()
+        agent["qbit_bind"].assert_not_called()
+        now.return_value = 130
+        agent["reconcile"]()
+        agent["qbit_bind"].assert_called_once_with(46156, next_address)
+        assert agent["ports"] == (46156, 46156, False)
+        assert read_endpoint(agent) == (503, {})
+        agent["observe_forwarding"].assert_not_called()
+        for timestamp in (160, 190, 220):
+            now.return_value = timestamp
+            agent["reconcile"]()
+        assert agent["qbit_bind"].call_count == 1
+        assert "qbittorrent_listener_rebinds_total 1" in agent["metrics"]().decode()
+        agent["listening"].return_value = True
+        now.return_value = 250
+        agent["reconcile"]()
+        assert agent["ports"] == (46156, 46156, True)
+        agent["observe_forwarding"].assert_called_once_with(46156)
+
+
+def test_same_port_healthy_rotation_does_not_touch_preferences(agent):
+    agent["qbit_bind"] = MagicMock()
+    agent["observe_forwarding"] = MagicMock()
+    for marker in (1, 2, 2):
+        agent["generation"].return_value = marker
+        agent["reconcile"]()
+    agent["qbit_bind"].assert_not_called()
+    assert agent["ports"] == (46156, 46156, True)
+
+
+@pytest.mark.parametrize(
+    "event", ["new_lease", "gap", "lease_race", "port_race", "returned"]
+)
+def test_no_rebind_on_unconfirmed_loss(agent, event):
+    agent["listening"].return_value = False
+    agent["qbit_bind"] = MagicMock()
+    agent["observe_forwarding"] = MagicMock()
+    with (
+        patch("time.monotonic") as now,
+        patch("socket.if_nametoindex"),
+        patch("socket.socket"),
+    ):
+        now.return_value = 100
+        agent["reconcile"]()
+        now.return_value = 130
+        if event == "new_lease":
+            agent["generation"].return_value = 2
+        if event == "gap":
+            now.return_value = 180
+        if event == "lease_race":
+            agent["generation"].side_effect = [1, 2]
+        if event == "port_race":
+            agent["control_port"] = MagicMock(side_effect=[46156, 46157])
+        if event == "returned":
+            agent["listening"].side_effect = [False, True, True]
+        agent["reconcile"]()
+        agent["qbit_bind"].assert_not_called()
+
+
+@pytest.mark.parametrize("udp", ["", "0100007F:B44C", "0200020A:B44D", "00000000:B44C"])
+def test_tcp_alone_does_not_prove_udp_on_the_vpn(agent, udp):
+    def table(path):
+        if path == "/proc/net/tcp":
+            return io.StringIO("header\n 0: 0200020A:B44C 00000000:0000 0A\n")
+        assert path == "/proc/net/udp"
+        return io.StringIO(
+            "header\n" + (f" 0: {udp} 00000000:0000 07\n" if udp else "")
+        )
+
+    with patch("builtins.open", side_effect=table):
+        assert not agent["real_listening"](46156)

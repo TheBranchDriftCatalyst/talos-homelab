@@ -124,23 +124,11 @@ spec:
               ip -6 rule del table 51820 2>/dev/null || true
               ip -6 rule del table 51820 2>/dev/null || true
               echo "Cleanup complete"
-        # Seed the WebUI credentials from the ESO-generated Secret
-        # `qbittorrent-webui` (see webui-credentials.yaml) BEFORE qBittorrent
-        # starts. qBittorrent rewrites qBittorrent.conf on every shutdown (and
-        # once dropped the password entirely — 2026-05-31), so this RE-ASSERTS
-        # the GitOps-owned username + PBKDF2 hash on EVERY pod start. It ALSO
-        # asserts the WebUI subnet-whitelist keys so requests from the traefik
-        # pod subnet (10.244.0.0/16) BYPASS qBittorrent's own login — Authentik
-        # forward-auth is the single sign-on, no second qBt login. (TALOS-xgrl.14)
-        # Idempotent: only the four WebUI keys we own are touched, everything
-        # else in the conf is preserved byte-for-byte; a missing conf (true
-        # first run) gets a minimal [Preferences] section.
-        #
-        # TALOS-lxz5.2 / 5.2.2: the subnet whitelist is now LOCALHOST ONLY. It used
-        # to include the whole pod CIDR (10.244.0.0/16) for a no-double-login SSO,
-        # but that pre-authenticated any request Traefik forwarded — including the
-        # (now removed) unauth /api route — so the API was reachable unauth from the
-        # internet. Only 127.0.0.1/8,::1/128 remains, for the in-pod port-sync sidecar.
+        # Pin the peer interface before qBittorrent starts. Gluetun and
+        # qBittorrent may start concurrently after the pin approval gate.
+        # Also seed WebUI credentials from qbittorrent-webui and restore the
+        # existing localhost/LAN whitelist and reverse proxy settings.
+        # qBittorrent rewrites this file on exit. Preserve unrelated keys.
         - name: seed-webui-auth
           image: python:3.15.3-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732
           # Run as the qbittorrent user (PUID/PGID 1000, arr-common-env) so
@@ -224,19 +212,27 @@ spec:
                   with open(CONF, "r", encoding="utf-8", errors="replace") as f:
                       lines = f.read().splitlines()
 
-              # Drop every existing occurrence of the keys we own (any
-              # section, any mid-state); keep all other lines untouched.
-              def ours(line):
-                  s = line.lstrip()
-                  return (s.startswith(USER_KEY + "=")
-                          or s.startswith(PASS_KEY + "=")
-                          or s.startswith(WL_EN_KEY + "=")
-                          or s.startswith(WL_KEY + "=")
-                          or s.startswith(RP_EN_KEY + "=")
-                          or s.startswith(RP_LIST_KEY + "="))
-              lines = [l for l in lines if not ours(l)]
+              # Pin peer traffic before qBittorrent starts, even if Gluetun
+              # is still creating tun0. Never bind the WebUI to the VPN.
+              def set_section(section, entries):
+                  keys = {entry.partition("=")[0] for entry in entries}
+                  lines[:] = [line for line in lines
+                              if line.partition("=")[0].strip() not in keys]
+                  for i, line in enumerate(lines):
+                      if line.strip() == section:
+                          lines[i+1:i+1] = entries
+                          return
+                  if lines and lines[-1].strip():
+                      lines.append("")
+                  lines.extend([section, *entries])
 
-              new = [
+              set_section("[BitTorrent]", [
+                  r"Session\Interface=tun0",
+                  r"Session\InterfaceName=tun0",
+                  r"Session\InterfaceAddress=",
+              ])
+
+              set_section("[Preferences]", [
                   USER_KEY + "=" + user,
                   PASS_KEY + '="' + value + '"',
                   WL_EN_KEY + "=true",
@@ -247,26 +243,14 @@ spec:
                   WL_KEY + "=127.0.0.1/8,::1/128,192.168.1.0/24",
                   RP_EN_KEY + "=true",
                   RP_LIST_KEY + "=10.244.0.0/16",
-              ]
-              out, inserted = [], False
-              for l in lines:
-                  out.append(l)
-                  if not inserted and l.strip() == "[Preferences]":
-                      out.extend(new)
-                      inserted = True
-              if not inserted:
-                  # True first run, or a conf with no [Preferences] yet.
-                  if out and out[-1].strip():
-                      out.append("")
-                  out.append("[Preferences]")
-                  out.extend(new)
+              ])
 
               # Atomic swap so a kill mid-write never leaves a torn conf.
               tmp = CONF + ".seed.tmp"
               with open(tmp, "w", encoding="utf-8") as f:
-                  f.write("\n".join(out) + "\n")
+                  f.write("\n".join(lines) + "\n")
               os.replace(tmp, CONF)
-              print("Asserted WebUI auth for user %r in %s" % (user, CONF))
+              print("Pinned tun0 and asserted WebUI auth for user %r in %s" % (user, CONF))
       containers:
         # Gluetun VPN sidecar - routes all qBittorrent traffic through VPN
         - name: gluetun
@@ -470,7 +454,8 @@ spec:
               memory: 256Mi
 
         # Port sync + metrics sidecar
-        # Syncs VPN forwarded port to qBittorrent and exports Prometheus metrics
+        # Follow Gluetun's lease through the WebUI API. Require both peer
+        # sockets on the tunnel even when a new lease reuses the same port.
         - name: port-sync
           image: python:3.15.3-alpine@sha256:f45f653bdb4fe612ace86462b88f185fbcd54d2a000bff80be87fc09e1605732
           env:
@@ -503,6 +488,7 @@ spec:
               QBIT_URL = "http://localhost:8080"
               GLUETUN_API = "http://localhost:8000"
               PORT_FILE = "/tmp/gluetun/forwarded_port"
+              TUNNEL_IFACE = "tun0"
               TUNNEL_IP = "10.2.0.2"
               POD_UID = os.environ["POD_UID"]
               KEY = os.environ["FORWARDING_KEY"].encode()
@@ -519,6 +505,10 @@ spec:
 
               forwarding = None
               ports = (None, None, False)
+              missing = None
+              last_rebind = None
+              rebinds = 0
+              REBIND_COOLDOWN = 300
 
               def fetch(url):
                   with urllib.request.urlopen(url, timeout=5) as response:
@@ -538,25 +528,39 @@ spec:
                   return port
 
               # qBittorrent allows requests from localhost via AuthSubnetWhitelist.
-              def qbit_get_port():
-                  return fetch(f"{QBIT_URL}/api/v2/app/preferences")["listen_port"]
+              def qbit_preferences():
+                  return fetch(f"{QBIT_URL}/api/v2/app/preferences")
 
-              def qbit_set_port(port):
-                  prefs = json.dumps({"listen_port": port, "random_port": False})
+              def matches(prefs, port):
+                  return (prefs["listen_port"] == port
+                          and prefs["random_port"] is False
+                          and prefs["current_network_interface"] == TUNNEL_IFACE
+                          and prefs["current_interface_address"] in ("", TUNNEL_IP))
+
+              def qbit_bind(port, address=""):
+                  prefs = json.dumps({
+                      "listen_port": port, "random_port": False,
+                      "current_network_interface": TUNNEL_IFACE,
+                      "current_interface_address": address,
+                  })
                   data = urllib.parse.urlencode({"json": prefs}).encode()
                   with urllib.request.urlopen(f"{QBIT_URL}/api/v2/app/setPreferences", data, timeout=5):
                       pass
 
-              def listening(port):
-                  with open("/proc/net/tcp") as sockets:
+              def bound(protocol, state, port):
+                  with open("/proc/net/" + protocol) as sockets:
                       next(sockets)
                       for line in sockets:
                           fields = line.split()
                           ip, local = fields[1].split(":")
-                          if fields[3] == "0A" and int(local, 16) == port:
-                              if socket.inet_ntoa(bytes.fromhex(ip)[::-1]) in (TUNNEL_IP, "0.0.0.0"):
+                          if fields[3] == state and int(local, 16) == port:
+                              if socket.inet_ntoa(bytes.fromhex(ip)[::-1]) == TUNNEL_IP:
                                   return True
                   return False
+
+              def listening(port):
+                  # TCP LISTEN and unconnected UDP (uTP/DHT) on the VPN IP.
+                  return bound("tcp", "0A", port) and bound("udp", "07", port)
 
               def generation():
                   # Gluetun rewrites the file on acquisition, even for a reused port.
@@ -589,19 +593,50 @@ spec:
                       return previous._replace(sampled=sampled)
                   return Observation(sampled, sampled, str(ip), port, marker, os.urandom(16).hex())
 
+              def repair_missing(port, prefs, previous):
+                  global missing, last_rebind, rebinds
+                  marker = generation()
+                  now = time.monotonic()
+                  lease = (marker, port)
+                  missing = (lease, now)
+                  if not previous or previous[0] != lease or now - previous[1] >= MAX_AGE:
+                      return
+                  if last_rebind is not None and now - last_rebind < REBIND_COOLDOWN:
+                      return
+                  # Confirm the VPN address is local and the lease is still current.
+                  # Keep tun0 selected throughout. Switching between interface and
+                  # explicit VPN address makes libtorrent rebuild its listening sockets
+                  # without announcing a different port or restarting either process.
+                  socket.if_nametoindex(TUNNEL_IFACE)
+                  with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                      sock.bind((TUNNEL_IP, 0))
+                  if control_port() != port or generation() != marker or listening(port):
+                      return
+                  last_rebind = now
+                  address = "" if prefs["current_interface_address"] else TUNNEL_IP
+                  qbit_bind(port, address)
+                  rebinds += 1
+                  print("Requested tunnel listener rebind after consecutive missing sockets", flush=True)
+
               def reconcile():
-                  global ports, forwarding
+                  global ports, forwarding, missing
                   want = have = None
                   ready = False
                   observation = None
+                  previous, missing = missing, None
                   try:
                       want = control_port()
-                      have = qbit_get_port()
-                      if want and have != want:
-                          qbit_set_port(want)
-                          have = qbit_get_port()
-                      ready = bool(want and have == want and listening(want))
+                      prefs = qbit_preferences()
+                      if want and not matches(prefs, want):
+                          qbit_bind(want)
+                          prefs = qbit_preferences()
+                      elif want and not listening(want):
+                          repair_missing(want, prefs, previous)
+                          prefs = qbit_preferences()
+                      have = prefs["listen_port"]
+                      ready = bool(want and matches(prefs, want) and listening(want))
                       if ready:
+                          missing = None
                           observation = observe_forwarding(want)
                   finally:
                       ports = want, have, ready
@@ -621,6 +656,7 @@ spec:
               def metrics():
                   want, have, ready = ports
                   lines = [f"qbittorrent_port_in_sync {int(ready)}"]
+                  lines.append(f"qbittorrent_listener_rebinds_total {rebinds}")
                   if want is not None:
                       lines.append(f"gluetun_forwarded_port {want}")
                   if have is not None:

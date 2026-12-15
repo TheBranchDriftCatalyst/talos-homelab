@@ -33,7 +33,15 @@ Media automation stack including indexers, download clients, and media servers f
 - **SABnzbd** - Usenet downloader
 - **qBittorrent** - Torrent downloader; the pod runs three containers — `qbittorrent`,
   a `gluetun` VPN sidecar (pinned `qmcgaw/gluetun:v3.41.3`), and a `port-sync` sidecar
-  that pushes the forwarded port into qBittorrent
+  that applies Gluetun's forwarded port through the qBittorrent WebUI API.
+  Startup pins peer traffic to `tun0`. Every 30 seconds the helper checks
+  the port, interface and actual TCP and UDP sockets on the tunnel IP.
+  Two consecutive misses on the same lease trigger an API rebind between
+  `tun0` and its explicit IPv4 address, always keeping `tun0` selected.
+  Repairs are limited to one per five minutes. Neither process restarts.
+  A missing lease or a failed external probe cannot trigger a rebind.
+  Check `qbittorrent_port_in_sync`, `qbittorrent_listener_rebinds_total`
+  and the VPNConsumer's `InboundReachable` condition separately.
 
 ### Media Servers
 
