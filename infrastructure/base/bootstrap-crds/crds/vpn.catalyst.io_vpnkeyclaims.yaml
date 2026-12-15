@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.19.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: vpnkeyclaims.vpn.catalyst.io
 spec:
   group: vpn.catalyst.io
@@ -55,8 +55,8 @@ spec:
           touches nothing. That is a compare-and-swap, which is the only primitive strong enough
           here.
 
-          WHY CLUSTER-SCOPED: a slot spans namespaces. media/qbittorrent and
-          vpn-gateway/gluetun referencing one Secret key is exactly the collision to catch, and
+          WHY CLUSTER-SCOPED: a slot spans namespaces. downloads/client and
+          vpn-system/gluetun referencing one Secret key is exactly the collision to catch, and
           a namespaced lock cannot see across the boundary.
 
           WHY NO ownerReference, WHICH IS A TRAP AND NOT AN OVERSIGHT: a cluster-scoped
@@ -91,14 +91,27 @@ spec:
               OPERATOR-AUTHORED. Nothing hand-writes one of these; the RBAC in deploy/rbac.yaml
               grants create/delete on vpnkeyclaims to the operator's ServiceAccount and to nobody
               else, and a hand-written claim can only ever lock a slot out of a legitimate consumer.
+
+              EFFECTIVELY IMMUTABLE. A consumer that moves slots gets a NEW claim under a new hashed
+              name; this one is left HELD rather than edited, because the old Secret key may still
+              be live on a running pod. See ConditionStaleKeyClaim.
             properties:
               consumerRef:
                 description: ConsumerRef is the holder.
                 properties:
                   name:
+                    description: |-
+                      Name of the owning VPNConsumer. Never an identifier for the claim itself -- that
+                      is the hashed slot name -- so both halves are compared together, plus the UID
+                      below. See Same.
                     minLength: 1
                     type: string
                   namespace:
+                    description: |-
+                      Namespace of the owning VPNConsumer. With Name it is the exact ObjectKey the
+                      startup reaper Gets to decide whether this claim still has an owner, and a
+                      NotFound there is what makes the claim an orphan and DELETES it -- so a value
+                      that does not resolve to a live consumer frees a slot that may still be in use.
                     minLength: 1
                     type: string
                   uid:
@@ -108,6 +121,13 @@ spec:
                 - name
                 - namespace
                 type: object
+              holderKind:
+                description: |-
+                  HolderKind is absent on legacy VPNConsumer locks. Chain locks are
+                  retired by their own finalizer after the last possible lease expires.
+                enum:
+                - VPNChain
+                type: string
               providerRef:
                 description: |-
                   ProviderRef is part of the slot identity: the same Secret key against two
@@ -118,12 +138,29 @@ spec:
                 description: SecretRef is the locked Secret key.
                 properties:
                   key:
+                    description: |-
+                      Key is the entry inside that Secret, and the fourth value SlotName hashes --
+                      which is why two consumers pointed at ONE Secret under different keys are two
+                      independent identities rather than a collision.
+
+                      The <key>.pub and <key>.cert siblings are deliberately NOT part of the slot: they
+                      are published public material, and a CEL rule on ConsumerSecretRef refuses a key
+                      ending in either suffix so one consumer's key name can never be another's
+                      published half.
                     minLength: 1
                     type: string
                   name:
+                    description: |-
+                      Name is the Secret holding the WireGuard private key, and the third value
+                      SlotName hashes. Two consumers differing only here are different slots and do not
+                      contend.
                     minLength: 1
                     type: string
                   namespace:
+                    description: |-
+                      Namespace is the owning VPNConsumer's OWN namespace, copied rather than chosen:
+                      ConsumerSecretRef has no namespace field at all, because a consumer may only
+                      write a Secret beside itself. Second of the four values SlotName hashes.
                     minLength: 1
                     type: string
                 required:
@@ -147,13 +184,25 @@ spec:
             type: object
           status:
             description: |-
-              VPNKeyClaimStatus is observation only. The claim's VALUE is its existence, not its
-              contents.
+              Status is observation only, and nothing depends on it. The lock is the object's
+              EXISTENCE, which is why a failed status patch here is treated as cosmetic and
+              logged at V(1) instead of failing the reconcile that was taking the lock.
             properties:
               boundAt:
+                description: |-
+                  BoundAt is when a fingerprint was first stamped onto this claim, and it is
+                  WRITE-ONCE: stampClaimFingerprint sets it only while it is nil, so it dates the
+                  slot's original binding rather than the most recent status patch. A re-mint
+                  therefore changes keyFingerprint and leaves this exactly where it was.
                 format: date-time
                 type: string
               conditions:
+                description: |-
+                  Conditions exists for symmetry with the other two kinds and is EMPTY IN PRACTICE:
+                  no code path in this operator writes a condition onto a claim. Contention is
+                  reported on the LOSING VPNConsumer instead (KeyClaimed=False, reason
+                  KeyClaimConflict), because the claim's mere existence is already the whole answer
+                  and the loser is the object somebody is actually looking at.
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.
