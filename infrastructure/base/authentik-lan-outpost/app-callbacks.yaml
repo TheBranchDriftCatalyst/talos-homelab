@@ -1178,3 +1178,26 @@ spec:
       services:
         - name: talos00-outpost
           port: 9000
+---
+# tor-browser. Same shape as secure-chrome, including the priority, which is the part that
+# is easy to omit and silently fatal: authentik-outpost-priv is a CATCH-ALL at priority
+# 1000 pointing at the EMBEDDED outpost, so without an explicit 2000 this route loses on
+# rule-length ordering and every callback is answered by the wrong outpost.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tor-browser-outpost-lan
+  namespace: authentik
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`tor.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
+      kind: Rule
+      priority: 2000
+      middlewares:
+        - name: lan-only
+          namespace: traefik
+      services:
+        - name: talos00-outpost
+          port: 9000
