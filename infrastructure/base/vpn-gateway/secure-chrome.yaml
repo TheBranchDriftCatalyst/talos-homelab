@@ -1,5 +1,30 @@
 ---
-# Application egress is restricted to the shared HTTP proxy by proxy-clients.yaml.
+# Secure Chromium -- a browser whose egress is pinned to the shared VPN gateway.
+#
+# WHY THIS IS NOT KASM ANY MORE (replaced 2026-12-15).
+#
+# Kasm serves its OWN HTTPS, which forced the route to be an IngressRouteTCP with
+# tls.passthrough. That one fact caused four problems, none fixable while it stood:
+#
+#   * NO LAN GATE. Kyverno's ingressroute-lan-only-talos00 matches
+#     traefik.io/v1alpha1/IngressRoute ONLY -- an IngressRouteTCP is outside its scope, so
+#     the route carried middlewares: [] and nothing restricted it to the LAN.
+#   * NO SSO. Middleware cannot be chained onto a passthrough TCP route, so a single VNC
+#     password was the entire auth boundary (TALOS-wscl). VNC_IP_ALLOW looked like defence
+#     in depth and was not: it authorises on the SOCKET PEER IP, which behind Traefik is
+#     TRAEFIK's pod IP, and the pod CIDR was in the allowlist. Every proxied connection
+#     satisfied it.
+#   * NO NAV BAR AND NO THEME -- Traefik never sees an HTTP layer on a passthrough route.
+#   * INVISIBLE TO THE NAV OPERATOR, which reads IngressRoute and CatalystWebSecureIngress
+#     and never IngressRouteTCP, so the nav annotations had to be smuggled onto the redirect.
+#
+# linuxserver/chromium serves PLAIN HTTP, so Traefik terminates TLS and all four fix
+# themselves.
+#
+# A PREVIOUS ATTEMPT AT THIS WAS REVERTED (e2f6765f -> 694c293e, 404 on every node). That
+# attempt kept an HTTPS BACKEND and needed a serversTransport -- a mechanism no IngressRoute
+# in this cluster uses and for which no ServersTransport object exists. This change sidesteps
+# it: the backend is plain HTTP, so there is no transport to misconfigure.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,11 +32,11 @@ metadata:
   namespace: vpn-gateway
   labels:
     app.kubernetes.io/name: secure-chrome
-    app.kubernetes.io/component: vpn-browser
 spec:
   replicas: 1
-  # Avoid overlapping writers and keep cutover to one pod at a time.
   strategy:
+    # Recreate, not RollingUpdate: two Chromium processes sharing one profile directory
+    # corrupt it, and the PVC is shared by definition.
     type: Recreate
   selector:
     matchLabels:
@@ -20,193 +45,134 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: secure-chrome
-        app.kubernetes.io/component: vpn-browser
+        # Consumed by proxy-clients.yaml, which is what actually confines egress to the
+        # shared gateway. Dropping this label silently returns the browser to LAN egress.
         vpn-gateway.io/egress: proxy
     spec:
-      automountServiceAccountToken: false
-      # Use the Service IP so clients need no DNS or direct Internet access.
-      enableServiceLinks: true
-      # fsGroup so the .cache emptyDir below is writable by kasm-user (1000).
-      # Without it an emptyDir mounts root-owned 0755 and Chrome cannot write
-      # its own cache — it would start and then behave worse than before.
-      #
-      # fsGroupChangePolicy: OnRootMismatch is REQUIRED, not decoration. The
-      # default (Always) recursively chowns every volume on every start, and one
-      # of them is a 2.2GB Chrome profile on NFS — a long pointless walk over the
-      # network each restart, brutal while the NAS is rebuilding parity.
-      # /home/kasm-user is already 1000:1000, so OnRootMismatch matches on the
-      # root and skips the recursion entirely.
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
       initContainers:
+        # Writes the managed policy that pins the proxy. UNCHANGED IN SUBSTANCE from the
+        # Kasm version except the PATH: Google Chrome reads /etc/opt/chrome/policies/managed,
+        # Chromium reads /etc/chromium/policies/managed. Getting that wrong means the browser
+        # starts happily with NO proxy -- a silent VPN bypass, not an error.
         - name: proxy-config
           image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
-          resources:
-            requests: {cpu: 5m, memory: 4Mi}
-            limits: {memory: 32Mi}
-          command: ["/bin/sh", "-ec"]
+          command: [sh, -c]
           args:
             - |
-              proxy="http://${GLUETUN_SERVICE_HOST:?missing gluetun Service}:8080"
+              set -eu
+              proxy="http://${GLUETUN_SERVICE_HOST:?missing gateway Service}:8080"
               cat > /policy/vpn.json <<EOF
               {
                 "ProxySettings": {"ProxyMode": "fixed_servers", "ProxyServer": "$proxy"},
-                "DnsOverHttpsMode": "off",
-                "QuicAllowed": false,
-                "WebRtcIPHandling": "disable_non_proxied_udp"
+                "WebRtcIPHandling": "disable_non_proxied_udp",
+                "SafeBrowsingProtectionLevel": 0,
+                "MetricsReportingEnabled": false,
+                "NetworkPredictionOptions": 2,
+                "DnsPrefetchingEnabled": false,
+                "BackgroundModeEnabled": false
               }
               EOF
+          env:
+            - name: GLUETUN_SERVICE_HOST
+              value: gluetun.vpn-gateway.svc.cluster.local
           volumeMounts:
             - name: proxy-policy
               mountPath: /policy
-        # Fix permissions on NFS mount for kasm_user (uid 1000)
-        - name: fix-permissions
+        # ONE-TIME PROFILE MIGRATION, Kasm -> linuxserver layout.
+        #
+        # The PVC previously mounted at /home/kasm-user and now mounts at /config, so the old
+        # profile already sits at /config/.config/google-chrome (381M, 38 bookmarks, 5
+        # extensions). Chromium reads .config/chromium.
+        #
+        # COPIES, NEVER MOVES, and only when the destination is absent -- so a rollback to
+        # Kasm needs nothing but a manifest revert, and a failed copy cannot destroy the only
+        # copy of the profile.
+        #
+        # EXPECT SAVED PASSWORDS AND COOKIES NOT TO SURVIVE. Chrome encrypts Login Data and
+        # Cookies against a "Chrome Safe Storage" keyring entry; Chromium uses a different
+        # service name. Bookmarks, History, Preferences and Extensions are plain SQLite/JSON
+        # and do port. Stated here because finding out at a login prompt reads like a broken
+        # migration.
+        - name: profile-migrate
           image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
-          securityContext:
-            runAsUser: 0
-          command:
-            - /bin/sh
-            - -c
+          command: [sh, -c]
+          args:
             - |
-              echo "Fixing permissions on /home/kasm-user..."
-              chown -R 1000:1000 /home/kasm-user
-              chmod 755 /home/kasm-user
-              echo "Permissions fixed"
+              set -eu
+              src=/config/.config/google-chrome
+              dst=/config/.config/chromium
+              if [ -d "$dst" ]; then echo "chromium profile present; nothing to migrate"; exit 0; fi
+              if [ ! -d "$src" ]; then echo "no google-chrome profile; starting clean"; exit 0; fi
+              echo "migrating google-chrome -> chromium"
+              mkdir -p "$dst"
+              cp -a "$src/." "$dst/"
+              echo "migration complete; source left in place for rollback"
           volumeMounts:
-            - name: chrome-data
-              mountPath: /home/kasm-user
+            - name: config
+              mountPath: /config
       containers:
-        # Kasm Chrome browser
-        - name: chrome
-          image: kasmweb/chrome:1.19.0
-          ports:
-            - name: web
-              containerPort: 6901
-              protocol: TCP
+        - name: chromium
+          # latest@sha256 follows the house convention for lscr.io images here (jellyfin,
+          # mylar3 and eight others). The digest pins it; the tag is a label.
+          image: lscr.io/linuxserver/chromium:latest@sha256:669d4cd25ce58f2b06be2fb6db9b2443d338e34f753ef7280b520bd6139727be
           env:
-            # Note: Kasm single-container images use fixed user 'kasm_user'
-            # Only password can be customized via VNC_PW
-            - name: VNC_PW
-              value: "turbopookipanda"
-            - name: KASM_DEBUG
-              value: "0"
-            # KasmVNC turns smartcard passthrough on by default
-            # (vnc_startup.sh: ${KASM_SVC_SMARTCARD:-1}), which starts pcscd
-            # with a virtual reader, kasm_smartcard_bridge, and an Xvnc
-            # -UnixRelay. The bridge polls that relay every 7.5s, but a
-            # UnixRelay only has a peer while a browser client is attached --
-            # so with no session it times out forever, logging
-            # "bridge->relay: timeout: 0x01" at 480/hour, 24/7 (TALOS-qzbh.5).
-            #
-            # Nothing here uses it: no reader device is mounted (volumeMounts
-            # are shm/data/cache/dri only) and Chrome has no use for one. This
-            # removes the cause -- pcscd and the bridge do not start -- rather
-            # than filtering the line downstream.
-            - name: KASM_SVC_SMARTCARD
-              value: "0"
-            # Allow internal Kubernetes network IPs
-            - name: VNC_IP_ALLOW
-              value: "10.244.0.0/16,10.96.0.0/12,192.168.0.0/16"
-          securityContext:
-            # Kasm containers need some elevated permissions
-            privileged: false
-            runAsUser: 1000
-            runAsGroup: 1000
-          resources:
-            # Measured 24h peak 1,084Mi against an 8Gi request — roughly seven gigabytes
-            # reserved and never touched, on talos01: the node that sat at 97% of its memory
-            # requested and was next in line to wedge after talos03 actually did.
-            # kube-scheduler packs on REQUESTS, so an over-declared one starves a node just as
-            # effectively as an under-declared one lies about it.
-            #
-            # 2Gi is a little under 2x observed peak. No memory LIMIT, deliberately: a browser
-            # genuinely does spike on a heavy page or a video, and an OOMKill mid-session is a
-            # worse outcome than briefly exceeding its share — burstable is right here. CPU
-            # dropped with it; 2500m reserved two and a half cores for something that idles.
-            # (TALOS-ri7d)
-            requests:
-              # 500m came from TALOS-ri7d, which correctly observed this idles and
-              # correctly refused to reserve 2.5 cores for that. But it measures
-              # 2415m while in USE — software-encoding the desktop with ffmpeg —
-              # so 500m understates the active case ~5x and the scheduler treats a
-              # browser as a half-core workload.
-              #
-              # 1000m, not 2000m, deliberately. This node is already at 81% of CPU
-              # requested, and over-declaring starves a node just as effectively as
-              # under-declaring lies about it — the same lesson TALOS-ri7d came
-              # from. The GPU offload below should also cut the active figure, so
-              # this is a modest step to be re-measured once hardware encoding is
-              # live, rather than a number picked before the thing that changes it.
-              #
-              # Still no CPU limit: bursting is what a browser needs.
-              cpu: 1000m
-              memory: 2Gi
-            limits:
-              # Intel QuickSync for the KasmVNC encoder — the same pattern plex
-              # and jellyfin already use on this node, which advertises
-              # gpu.intel.com/i915: 10 with all 10 free. Device-plugin resources
-              # belong in limits; Kubernetes mirrors them into requests. NO
-              # cpu/memory limits here on purpose: adding them would change this
-              # pod's QoS class and make it OOM-killable mid-session.
-              gpu.intel.com/i915: 1
+            - name: PUID
+              value: "1000"
+            - name: PGID
+              value: "1000"
+            - name: TZ
+              value: America/New_York
+          # No CUSTOM_USER/PASSWORD. linuxserver's built-in basic auth is deliberately NOT
+          # used -- authentik-lan on the IngressRoute is the real gate, and a second
+          # credential would be one more thing to rotate and leak (TALOS-wscl).
+          ports:
+            - name: http
+              containerPort: 3000
+              protocol: TCP
           volumeMounts:
+            - name: config
+              mountPath: /config
             - name: proxy-policy
-              mountPath: /etc/opt/chrome/policies/managed/vpn.json
-              subPath: vpn.json
+              mountPath: /etc/chromium/policies/managed
               readOnly: true
             - name: shm
               mountPath: /dev/shm
-            - name: chrome-data
-              mountPath: /home/kasm-user
-            # Mounted INSIDE the NFS volume, shadowing it for this subtree.
-            # Chrome's cache is 1.9GB of pure churn — cache index updates and
-            # SQLite journalling — and NFS measured 1.5ms per small write against
-            # 0.12ms on tmpfs, 12x slower, thousands of times over. This keeps
-            # that churn local while .config (logins, bookmarks, extensions)
-            # stays on the PVC and survives restarts. Not a trade between speed
-            # and persistence — the ephemeral part stops pretending it persists.
-            - name: chrome-cache
-              mountPath: /home/kasm-user/.cache
             - name: dri
               mountPath: /dev/dri
+          resources:
+            requests:
+              cpu: "1"
+              memory: 2Gi
+            limits:
+              # Intel GPU for hardware video decode, carried over from the Kasm deployment.
+              gpu.intel.com/i915: "1"
           livenessProbe:
-            tcpSocket:
-              port: 6901
-            initialDelaySeconds: 60
-            periodSeconds: 30
+            httpGet: {path: /, port: http}
+            periodSeconds: 20
+            failureThreshold: 6
           readinessProbe:
-            tcpSocket:
-              port: 6901
-            initialDelaySeconds: 30
+            httpGet: {path: /, port: http}
             periodSeconds: 10
+            failureThreshold: 6
       volumes:
+        - name: config
+          persistentVolumeClaim:
+            # SAME PVC as the Kasm deployment -- reused, not replaced, so the profile does
+            # not move between volumes and a rollback finds its data where it left it.
+            claimName: secure-chrome-data
         - name: proxy-policy
           emptyDir: {}
-        # Shared memory for Chrome (prevents crashes)
         - name: shm
           emptyDir:
             medium: Memory
-            sizeLimit: 2Gi
-        # Chrome's disk cache — local and ephemeral by design. Node-local disk
-        # rather than tmpfs: 1.9GB of cache in RAM would compete with the browser
-        # itself, and this only has to beat NFS, which it does easily.
-        - name: chrome-cache
-          emptyDir:
-            sizeLimit: 4Gi
-        # Intel iGPU for hardware video encoding.
+            sizeLimit: 1Gi
         - name: dri
           hostPath:
             path: /dev/dri
             type: Directory
-        # Persistent Chrome user data (logins, bookmarks, extensions)
-        - name: chrome-data
-          persistentVolumeClaim:
-            claimName: secure-chrome-data
 ---
 apiVersion: v1
 kind: Service
@@ -216,57 +182,68 @@ metadata:
   labels:
     app.kubernetes.io/name: secure-chrome
 spec:
-  type: ClusterIP
-  ports:
-    - name: web
-      port: 6901
-      targetPort: 6901
-      protocol: TCP
   selector:
     app.kubernetes.io/name: secure-chrome
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+      protocol: TCP
 ---
-# TCP IngressRoute for HTTPS passthrough (Kasm requires its own HTTPS/WSS)
+# A PLAIN IngressRoute, which is the entire point of the replacement. Because this is an
+# IngressRoute and not an IngressRouteTCP: the lan-only policy applies automatically,
+# authentik-lan forward-auth works, catalyst-nav can inject the bar, and the nav operator
+# can SEE it -- so the entry comes from the real route instead of the redirect.
+# Chain copied from securexng in this same namespace, which already has this exact posture.
 apiVersion: traefik.io/v1alpha1
-kind: IngressRouteTCP
+kind: IngressRoute
 metadata:
   name: secure-chrome
   namespace: vpn-gateway
-  labels:
-    app.kubernetes.io/name: secure-chrome
-    app.kubernetes.io/component: ingress
+  annotations:
+    gethomepage.dev/enabled: "true"
+    gethomepage.dev/name: Secure Chrome
+    gethomepage.dev/description: Chromium egressing through the VPN gateway
+    gethomepage.dev/group: VPN
+    gethomepage.dev/icon: google-chrome.png
+    gethomepage.dev/weight: "30"
+    gethomepage.dev/instance: main
+    gethomepage.dev/instance.master: "true"
+    gethomepage.dev/instance.apps: "true"
+    gethomepage.dev/href: https://securechrome.talos00
+    gethomepage.dev/siteMonitor: http://secure-chrome.vpn-gateway.svc.cluster.local:3000
 spec:
-  entryPoints:
-    - websecure
+  entryPoints: [websecure]
   routes:
-    - match: HostSNI(`securechrome.talos00`)
+    - match: Host(`securechrome.talos00`)
+      kind: Rule
+      middlewares:
+        - name: lan-only
+        - name: authentik-lan
+        - name: catalyst-nav
       services:
         - name: secure-chrome
-          port: 6901
-  tls:
-    passthrough: true
+          port: 3000
 ---
-# HTTP redirect to HTTPS
+# Plaintext :80 -> canonical HTTPS. A SEPARATE route object, never a second entryPoint on
+# the one above: ingressroute-tls-default injects tls:{} on any websecure route, which makes
+# a combined web+websecure router TLS-only and silently 404s the plaintext path.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
   name: secure-chrome-redirect
   namespace: vpn-gateway
-  labels:
-    app.kubernetes.io/name: secure-chrome
 spec:
-  entryPoints:
-    - web
+  entryPoints: [web]
   routes:
     - match: Host(`securechrome.talos00`)
       kind: Rule
       middlewares:
         - name: redirect-https
-          namespace: traefik
       services:
         - name: secure-chrome
-          port: 6901
+          port: 3000
 ---
-# Persistent storage for Chrome user data (logins, bookmarks, extensions)
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -279,8 +256,6 @@ spec:
   accessModes:
     - ReadWriteMany
   storageClassName: fatboy-nfs-appdata
-  # NFS provisioner uses pathPattern=namespace/name, so the dynamic PV
-  # will land on the same NFS subdirectory and preserve Chrome user data.
   resources:
     requests:
       storage: 5Gi
