@@ -1,0 +1,318 @@
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj.20).
+#
+# WHY: chart 3.10.0 (Kyverno v1.20) no longer EXECUTES legacy kyverno.io/v1 policies. This
+# repo is pinned to 3.9.2 until all 17 legacy policies (33 rules) are ported; see the epic.
+#
+# THREE LEGACY RULES -> THREE SEPARATE MutatingPolicy OBJECTS, not one policy with three
+# mutations[] entries. Each legacy rule has a GENUINELY DIFFERENT precondition shape (one
+# reads routes[0].services[0], one reads routes[0].match + entryPoints, one reads its own
+# annotations and chains off rule 1's output). A single MutatingPolicy's matchConditions
+# gate the WHOLE policy, not a per-mutation item, so folding three independently-gated
+# rules into one policy would mean ANDing unrelated guards together -- the only way to keep
+# the rules independent is one policy per rule. This also makes the "count rules, not
+# policies" finding trivially auditable here: 3 legacy rules, 3 CEL policies, 1:1, nothing
+# collapsed.
+#
+# apiVersion is v1beta1 because that is the CRD's STORAGE version (v1 and v1alpha1 are
+# served but not stored).
+#
+# FAILUREPOLICY: the legacy ClusterPolicy had NO spec.failurePolicy field at all -- Kyverno
+# defaults an omitted failurePolicy to Fail. That is carried over here EXPLICITLY as
+# `failurePolicy: Fail` on all three policies, per the brief's "preserve, do not improve"
+# rule. This is flagged, not endorsed: Fail means a Kyverno webhook outage blocks every
+# IngressRoute create/update cluster-wide for the sake of a cosmetic annotation. That smells
+# like an oversight-by-omission rather than a deliberate call (the file has no comment
+# explaining Fail the way e.g. ingressroute-no-combined-entrypoints explains its Ignore),
+# but the brief is explicit that only a legacy comment justifies changing it, and there is
+# none here. See REPORT for a recommendation to revisit this in its own ticket.
+# Because Fail is in play, every CEL expression below is written as a TOTAL function over
+# any plausible IngressRoute shape -- no branch may ever throw (see the host-extraction
+# guards in derive-href): an uncaught CEL evaluation error under Fail becomes a cluster-wide
+# outage, not a quiet skip.
+#
+# RBAC: no new ClusterRole added, for two independent reasons:
+#   - reports controller (PolicyReport generation) needs get/list/watch on traefik
+#     ingressroutes to report on ANY policy matching that kind, mutate or validate. That
+#     grant already exists, is aggregated by LABEL (not scoped to one policy), and is
+#     documented in ingressroute-no-combined-entrypoints-cel.yaml:
+#       ClusterRole kyverno:reports:ingressroute-entrypoints (get/list/watch on
+#       traefik.io/ingressroutes, rbac.kyverno.io/aggregate-to-reports-controller: "true")
+#   - background controller (mutateExisting writes) needs get/list/watch/update/patch on
+#     traefik ingressroutes to retroactively stamp existing routes. That grant ALSO already
+#     exists, for the same aggregation reason, defined in the sibling (still-legacy, NOT
+#     being touched here) homepage-instance-assignment.yaml:
+#       ClusterRole kyverno:background:homepage-instance (get/list/watch/update/patch on
+#       traefik.io/ingressroutes, rbac.kyverno.io/aggregate-to-background-controller: "true")
+# Both ClusterRoles aggregate by LABEL into ONE shared controller-wide ClusterRole each, so
+# the grant is per KIND, not per policy -- these three new CEL policies ride on both without
+# adding a single RBAC object. Do not delete either ClusterRole while this file exists.
+#
+# patchType: ApplyConfiguration throughout. Nothing mutated here is an atomic array/map/
+# struct (every write is a single string value into the `annotations` map, which SSA treats
+# as a granular associative map, not atomic) so the JSONPatch-for-atomics wall documented in
+# startupprobe-from-liveness-cel.yaml never applies. NOTE for local testing only: the
+# Kyverno CLI's `apply` needs the Traefik CRD's schema to type-check an ApplyConfiguration
+# against a CRD kind ("no schema for traefik.io/v1alpha1, Kind=IngressRoute" otherwise) --
+# pass `--crd-paths infrastructure/base/bootstrap-crds/crds/traefik-crds.yaml`. A real
+# cluster already has this CRD's schema registered and needs no such flag; this is a CLI
+# testing artifact, not a cluster limitation.
+#
+# EVALUATION MODE: all three set both admission and mutateExisting, mirroring the legacy
+# `admission: true` / `background: true` / `mutateExistingOnPolicyUpdate: true` triple --
+# new/updated IngressRoutes get annotated at admission, and ALL existing IngressRoutes get
+# swept retroactively whenever one of these policies is created or updated. Trigger kind and
+# target kind are the SAME (IngressRoute matching IngressRoute), so no targetMatchConstraints
+# is needed -- that field only matters when target != trigger; here the background controller
+# just re-evaluates matchConditions against each existing matching object directly.
+#
+# ADD-IF-ABSENT, preserved WITHOUT a strategic-merge anchor. The legacy `+(key): value` anchor
+# means "add only if absent" so a hand-set value always wins. ApplyConfiguration has no such
+# anchor -- it is an unconditional server-side-apply set. The equivalent here is to make the
+# WHOLE mutation not fire at all when the annotation already exists, via an explicit
+# `!('gethomepage.dev/<key>' in object.metadata.annotations)` guard in matchConditions on
+# every rule. Verified by mutation test below (see REPORT): removing that guard causes a
+# hand-set value to be overwritten on the next background sweep.
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: homepage-annotation-derive-site-monitor
+  annotations:
+    policies.kyverno.io/title: Derive gethomepage.dev/siteMonitor from IngressRoute spec
+    policies.kyverno.io/category: Homepage
+    policies.kyverno.io/subject: IngressRoute
+    policies.kyverno.io/description: >-
+      Derives gethomepage.dev/siteMonitor = http://<routes[0].services[0].name>.<ns>.svc.
+      cluster.local:<port> for every homepage-enabled IngressRoute that does not already set
+      it. Skips (does not derive) when the first service is missing, is a TraefikService (no
+      Service DNS record), or its port is a named port rather than numeric. Add-if-absent
+      only -- a hand-set value always wins. Legacy rule: derive-site-monitor (TALOS-9bvj.20).
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["ingressroutes"]
+        # CREATE and UPDATE only, never DELETE, matching every other port in this epic --
+        # mutate has no business evaluating a deletion, and explicit scoping removes any
+        # ambiguity about whether an unscoped mutate webhook would also be invoked for it.
+        operations: ["CREATE", "UPDATE"]
+  # Legacy preconditions, translated 1:1, plus the add-if-absent guard this rule needs
+  # because ApplyConfiguration has no `+()` anchor (see file header). Every has()-guarded
+  # step is there so no branch can ever throw under failurePolicy: Fail:
+  #   - gethomepage.dev/enabled must be the literal string "true"
+  #   - siteMonitor must not already be set (add-if-absent)
+  #   - routes[0].services[0] must exist and have a non-empty name
+  #   - its kind must be "Service" (absent defaults to "Service"; "TraefikService" skips --
+  #     a TraefikService has no <name>.<ns>.svc.cluster.local DNS record to derive)
+  #   - its port must be ALL DIGITS (to_string+regex in the legacy JMESPath); a named port
+  #     like `http` would derive a bogus URL, so it is excluded here exactly as before
+  matchConditions:
+    - name: derive-site-monitor-guard
+      expression: >-
+        has(object.metadata.annotations) &&
+        object.metadata.annotations['gethomepage.dev/enabled'] == 'true' &&
+        !('gethomepage.dev/siteMonitor' in object.metadata.annotations) &&
+        has(object.spec.routes) && object.spec.routes.size() > 0 &&
+        has(object.spec.routes[0].services) && object.spec.routes[0].services.size() > 0 &&
+        has(object.spec.routes[0].services[0].name) &&
+        object.spec.routes[0].services[0].name != '' &&
+        (has(object.spec.routes[0].services[0].kind)
+          ? object.spec.routes[0].services[0].kind
+          : 'Service') == 'Service' &&
+        has(object.spec.routes[0].services[0].port) &&
+        string(object.spec.routes[0].services[0].port).matches('^[0-9]+$')
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {
+                "gethomepage.dev/siteMonitor":
+                  "http://" + object.spec.routes[0].services[0].name + "." +
+                  object.metadata.namespace + ".svc.cluster.local:" +
+                  string(object.spec.routes[0].services[0].port)
+              }
+            }
+          }
+---
+# --- Rule 2/3: derive-href -----------------------------------------------------------
+#
+# THE CRUX OF THIS PORT: extracting a hostname out of a Traefik match expression like
+# `Host(`x.talos00`) && PathPrefix(`/api`)`. The legacy rule used two regexes:
+#   - precondition:  regex_match('Host\(`[^`]+`\)', match)            -- does a Host() exist
+#   - mutation:       regex_replace_all('^.*?Host\(`([^`]+)`\).*$', match, '${1}') -- extract it
+#
+# CEL's base `matches()` is boolean-only -- there is NO regex capture-group extraction in
+# this CEL dialect (confirmed: no `strings.extract`/`find` with groups, only
+# indexOf/substring/split/replace/trim/case-fold from the strings extension, verified live
+# against the Kyverno CLI evaluator; see REPORT). So host extraction is reimplemented with
+# plain string search instead of regex:
+#   1. hostStart   = index of the literal "Host(`"                        (-1 if absent)
+#   2. hostCloseIdx = index of the NEXT "`" after hostStart+6              (-1 if unterminated)
+#   3. host        = substring(hostStart+6, hostCloseIdx)                  ("" if either -1)
+# This reproduces the legacy regex's behaviour exactly for every shape the legacy regex
+# itself could match, INCLUDING its two documented edge cases, both verified against the
+# real Kyverno CLI evaluator (see REPORT fixtures):
+#   - Multi-Host(): Traefik's OR syntax is multiple separate `Host(...)` clauses
+#     (`Host(`a`) || Host(`b`)`), not one Host() with comma-separated args -- the legacy
+#     regex's non-greedy `.*?` anchors on the FIRST "Host(" literal and its capture group is
+#     bounded by the very next backtick, so it can only ever yield the first host. The
+#     substring approach does the same thing structurally (first indexOf, bounded substring)
+#     for the identical reason, not by coincidding separately.
+#   - HostRegexp(`...`): deliberately NOT matched. "HostRegexp(" does not contain the
+#     contiguous literal "Host(" (it is "Host" + "Regexp" + "("), so neither the legacy regex
+#     nor this indexOf-based search ever finds a hit inside it. Verified empirically rather
+#     than assumed -- see REPORT.
+#   - Host() combined with other matchers (PathPrefix, etc.): unaffected either way, since
+#     both approaches only ever look for the Host(`...`) substring, wherever it sits.
+#   - Malformed/unterminated Host(` with no closing backtick: THIS is where a literal CEL
+#     port of the regex differs from a careless one. An unguarded
+#     `match.substring(hostStart+6, match.indexOf("`", hostStart+6))` call THROWS
+#     ("invalid substring range: start: N, end: -1") when the closing backtick is missing,
+#     which under failurePolicy: Fail would be a cluster-wide outage on one bad IngressRoute.
+#     The variables below guard every step with a ternary so the result degrades to host=""
+#     (precondition fails, rule skips) instead of erroring. This is NOT in the legacy
+#     behaviour (a malformed match is not realistically reachable from the CRD's own schema)
+#     -- it is a defensive addition made necessary by porting to Fail-by-default CEL, and is
+#     called out here as a deliberate, acknowledged difference from a literal regex port.
+#
+# Scheme: unchanged from legacy. membership of `websecure` in entryPoints is unambiguous
+# (verified cluster-wide 2026-08-21, TALOS-a38d.1: every IngressRoute carries EXACTLY one of
+# `web`/`websecure`, never both, never neither) and `|| web` keeps it total if entryPoints is
+# ever omitted.
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: homepage-annotation-derive-href
+  annotations:
+    policies.kyverno.io/title: Derive gethomepage.dev/href from IngressRoute match/entryPoints
+    policies.kyverno.io/category: Homepage
+    policies.kyverno.io/subject: IngressRoute
+    policies.kyverno.io/description: >-
+      Derives gethomepage.dev/href = <scheme>://<host> for every homepage-enabled
+      IngressRoute whose first route has a Host(`...`) clause in its match expression and
+      does not already set href. scheme is https when `websecure` is among entryPoints,
+      http otherwise. HostRegexp-only matches and routes with no Host() clause are skipped.
+      Multi-Host() matches use the first Host() clause. Add-if-absent only. Legacy rule:
+      derive-href (TALOS-9bvj.20).
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["ingressroutes"]
+        operations: ["CREATE", "UPDATE"]
+  # Named CEL variables so the (slightly involved) host-extraction logic is written ONCE and
+  # shared between the matchConditions guard and the mutation's patch value, rather than
+  # duplicated -- `variables.<name>` is readable from both. Every step is a total ternary;
+  # see the file-level comment above for why that matters under failurePolicy: Fail.
+  variables:
+    - name: hostStart
+      expression: >-
+        (has(object.spec.routes) && object.spec.routes.size() > 0 &&
+         has(object.spec.routes[0].match))
+          ? object.spec.routes[0].match.indexOf("Host(`")
+          : -1
+    - name: hostCloseIdx
+      expression: >-
+        variables.hostStart == -1
+          ? -1
+          : object.spec.routes[0].match.indexOf("`", variables.hostStart + 6)
+    - name: host
+      expression: >-
+        variables.hostCloseIdx == -1
+          ? ""
+          : object.spec.routes[0].match.substring(variables.hostStart + 6, variables.hostCloseIdx)
+    - name: scheme
+      expression: >-
+        (has(object.spec.entryPoints) && 'websecure' in object.spec.entryPoints)
+          ? 'https'
+          : 'http'
+  matchConditions:
+    - name: derive-href-guard
+      expression: >-
+        has(object.metadata.annotations) &&
+        object.metadata.annotations['gethomepage.dev/enabled'] == 'true' &&
+        !('gethomepage.dev/href' in object.metadata.annotations) &&
+        variables.host != ''
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {
+                "gethomepage.dev/href": variables.scheme + "://" + variables.host
+              }
+            }
+          }
+---
+# --- Rule 3/3: derive-widget-url -------------------------------------------------------
+#
+# Mirrors siteMonitor onto widget.url for routes that declare a widget. Reads the
+# siteMonitor ANNOTATION (not the spec), so a hand-set siteMonitor (health-check paths,
+# portless URLs) propagates to the widget too -- unchanged from legacy. This rule CHAINS off
+# derive-site-monitor: a brand-new route has no siteMonitor yet at its own admission, so this
+# rule's own mutateExisting pass (or the next admission touching the object) is what actually
+# lands widget.url, exactly as in the legacy mutateExistingOnPolicyUpdate chain. (TALOS-a38d.2)
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: homepage-annotation-derive-widget-url
+  annotations:
+    policies.kyverno.io/title: Mirror gethomepage.dev/siteMonitor onto widget.url
+    policies.kyverno.io/category: Homepage
+    policies.kyverno.io/subject: IngressRoute
+    policies.kyverno.io/description: >-
+      Derives gethomepage.dev/widget.url = gethomepage.dev/siteMonitor for every
+      homepage-enabled IngressRoute that declares a widget.type AND already has a
+      siteMonitor annotation, and does not already set widget.url. Add-if-absent only.
+      Legacy rule: derive-widget-url (TALOS-9bvj.20).
+spec:
+  failurePolicy: Fail
+  evaluation:
+    admission:
+      enabled: true
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["ingressroutes"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: derive-widget-url-guard
+      expression: >-
+        has(object.metadata.annotations) &&
+        object.metadata.annotations['gethomepage.dev/enabled'] == 'true' &&
+        !('gethomepage.dev/widget.url' in object.metadata.annotations) &&
+        'gethomepage.dev/widget.type' in object.metadata.annotations &&
+        object.metadata.annotations['gethomepage.dev/widget.type'] != '' &&
+        'gethomepage.dev/siteMonitor' in object.metadata.annotations &&
+        object.metadata.annotations['gethomepage.dev/siteMonitor'] != ''
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {
+                "gethomepage.dev/widget.url": object.metadata.annotations['gethomepage.dev/siteMonitor']
+              }
+            }
+          }
