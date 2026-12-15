@@ -1,0 +1,166 @@
+---
+# RBAC for the BACKGROUND controller. This is the same grant the legacy ClusterPolicy's
+# ClusterRole (kyverno:background:cnpg-priority-class, in the sibling legacy file) carries
+# today, duplicated here under its own name rather than relied upon, because this file must
+# survive on its own once the legacy file is retired. Without get/update the policy is
+# REJECTED at admission outright: "auth check fails, additional privileges are required for
+# ... kyverno-background-controller requires permissions get,update for resource
+# postgresql.cnpg.io/v1/Cluster". list/watch/patch carried over too, matching the legacy
+# grant exactly (patch covers an SSA-style write path; list/watch let the background
+# controller enumerate the 9 standalone Clusters for the mutateExisting retrofit).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:background:cnpg-priority-class-cel
+  labels:
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch, update, patch]
+---
+# RBAC for the REPORTS controller (brief finding 7). postgresql.cnpg.io/Cluster is a CUSTOM
+# resource, not a core kind, so it is NOT covered by kyverno:reports-controller:core. The
+# legacy ClusterRole already carries this same label too (it aggregates to BOTH the
+# background AND reports controllers on one object) -- this is a DIFFERENT aggregation label
+# from the one above, granted on a DIFFERENT ClusterRole here so the two concerns stay
+# separable, and ADDITIONAL to the background grant, not a replacement for it. Without this,
+# the policy sits RBACPermissionsGranted=False / ready: false ("missing permissions:
+# get/list/watch postgresql.cnpg.io/v1, Resource=clusters") while WebhookConfigured=True.
+# Read-only: the reports controller only ever inspects the Cluster to report on it, never
+# writes it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:reports:cnpg-priority-class-cel
+  labels:
+    app.kubernetes.io/part-of: kyverno
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch]
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj).
+#
+# apiVersion is v1beta1 because that is the CRD's STORAGE version (v1 and v1alpha1 are
+# served but not stored); writing a served-but-not-stored version reads back converted and
+# every future diff against this manifest would look like drift forever.
+#
+# Every CloudNativePG cluster outranks the workloads that depend on it.
+#
+# WHY A POLICY WHEN THE COMPOSITION ALREADY DOES THIS: the CatalystCNPGAppDB composition sets
+# spec.priorityClassName on the 14 clusters it manages, which is the right home for those.
+# Nine others are standalone, and TWO OF THOSE LIVE IN SISTER REPOS this repo cannot edit
+# (boomtime/boomtime-postgres and openscad/manyfold-postgres, both ArgoCD-managed). A policy
+# is the only mechanism that can hold the invariant over those two -- exactly the argument
+# cnpg-velero-exclude makes for the backup-exclusion label, and the reason that one is a
+# policy rather than 11 copies of three lines.
+#
+# THE INCIDENT (TALOS-fxo2, 2026-11-06). A CNPG instance CANNOT route around a full node: its
+# PVC is local-path, so the PV's nodeAffinity pins the pod to one machine. 59 Velero kopia
+# maintenance Jobs held talos06's CPU (15595m of 15600m requested) and authentik-postgres-2
+# -- the PRIMARY -- sat Pending for 45 minutes with nowhere to go. authentik went down, zot
+# panicked without its OIDC provider, and 11 apps could not pull images that live in zot. One
+# backup job beating one database to a node cost about 15 apps.
+#
+# platform-data (800000000) lets a Pending instance PREEMPT lower-priority pods on its pinned
+# node, which is the only lever that helps when the pod cannot move.
+#
+# NOTE ON EFFECT: CNPG does NOT roll pods for a priorityClassName change -- it reports
+# "Cluster in healthy state" and leaves them. So this takes effect on the next pod creation,
+# which is exactly what a cold boot does. Verified 2026-11-06: 14 clusters carried the field
+# while their pods still showed priority=0. Check the POD's .spec.priority, never just the
+# Cluster's spec. (Unchanged from the legacy policy -- this is a property of CNPG, not of
+# which engine wrote the field.)
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: cnpg-priority-class
+  labels:
+    app.kubernetes.io/part-of: kyverno
+  annotations:
+    policies.kyverno.io/title: platform-data priority for every CNPG cluster
+    policies.kyverno.io/category: Scheduling
+    policies.kyverno.io/subject: Cluster
+    policies.kyverno.io/description: >-
+      Adds spec.priorityClassName=platform-data to any CloudNativePG Cluster that does not
+      already set one, so a Postgres instance pinned to a node by its local-path volume can
+      preempt lower-priority pods there instead of sitting Pending. Covers the standalone
+      clusters the CatalystCNPGAppDB composition does not manage, including two that live in
+      sister repos.
+spec:
+  # Mutation only -- never block a CNPG Cluster because of this. Unchanged from the legacy
+  # policy, per the brief: failurePolicy is a decision recorded at port time, not a default
+  # to "improve".
+  failurePolicy: Ignore
+  # Two independent toggles, both needed to reproduce the legacy admission:true /
+  # background:true / mutateExistingOnPolicyUpdate:true combination:
+  #   - admission.enabled: mutate NEW/UPDATEd Clusters at admission time (the legacy
+  #     policy's "admission: true").
+  #   - mutateExisting.enabled: retrofit the 9 already-admitted standalone Clusters when this
+  #     policy is applied/updated (the legacy policy's "mutateExistingOnPolicyUpdate: true").
+  #     REQUIRED for the retrofit -- without it the policy installs cleanly, reports
+  #     Ready=True, and mutates NOTHING existing, verified for the legacy policy on
+  #     2026-11-06: the 9 standalone clusters stayed unlabelled until that flag was added.
+  #     No targetMatchConstraints is set because trigger and target are the SAME resource
+  #     type (Cluster mutating Cluster) -- Kyverno mutates every existing Cluster that
+  #     matches matchConstraints/matchConditions below.
+  evaluation:
+    admission:
+      enabled: true
+    mutateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      # Fully qualified group+resource: pins the CNPG API so the match cannot silently widen
+      # if another CRD serves a kind named Cluster -- Crossplane does, and `kubectl get
+      # cluster` resolves to Crossplane's Cluster, not CNPG's, which is exactly the ambiguity
+      # this fully-qualified form avoids. Same reasoning as cnpg-velero-exclude.
+      - apiGroups: ["postgresql.cnpg.io"]
+        apiVersions: ["v1"]
+        resources: ["clusters"]
+        # CREATE and UPDATE, matching the legacy rule's implicit scope (no operations
+        # restriction -- a Kyverno mutate rule with no preconditions/operations runs on both
+        # by default). Unlike the Pod/Job cases elsewhere in this folder, CNPG Clusters are a
+        # normal CRD with no atomic-update restriction from the API server, so mutating
+        # priorityClassName on UPDATE is safe -- CNPG's own reconciler updates arbitrary spec
+        # fields on these objects constantly.
+        operations: ["CREATE", "UPDATE"]
+  # ADD-IF-ABSENT. The legacy `+(priorityClassName)` strategic-merge anchor on a scalar means
+  # "add only if the key is not already present" -- a hand-set value, or the composition's
+  # own value on the 14 managed clusters, always wins. An ApplyConfiguration patch has no
+  # such anchor; it is an unconditional server-side-apply set. The equivalent here is to make
+  # the whole mutation not apply at all when the field is already set, via this guard rather
+  # than in the patch -- same pattern as batch-priority-class-cel.yaml.
+  matchConditions:
+    - name: priority-class-unset
+      expression: "!has(object.spec.priorityClassName)"
+  mutations:
+    # JSONPatch, not ApplyConfiguration -- and this is a TOOLING finding, not a schema one.
+    # priorityClassName is a plain scalar string field on spec, not an atomic array/map/
+    # struct (the thing that FORCES JSONPatch elsewhere in this folder -- see
+    # startupprobe-from-liveness-cel.yaml), so the usual ApplyConfiguration-vs-atomic-list
+    # ban never applies here, and an ApplyConfiguration expression equivalent to this one
+    # DOES compile: `kubectl apply --server-side --dry-run=server` against this cluster's
+    # live kyverno-policy-validating-webhook-cfg (sideEffects: None, so it runs on dry-run)
+    # accepted an ApplyConfiguration version of this file outright, which means Kyverno's
+    # own CEL compiler resolved `Object.spec.priorityClassName` against the real CNPG
+    # Cluster CRD schema with no error.
+    #
+    # What that dry-run does NOT prove is that the mutation executes correctly, and the
+    # kyverno CLI (1.19.1) cannot answer that offline for a custom resource: ApplyConfiguration
+    # against postgresql.cnpg.io/v1 Cluster segfaults the CLI's local type converter --
+    # `sigs.k8s.io/kubectl-validate@.../openapiclient/local_crds.go:103`, nil pointer in
+    # `localCRDsClient.Paths` -- reproduced with BOTH the real 8111-line CRD (`kubectl get
+    # crd clusters.postgresql.cnpg.io -o yaml`) and a hand-trimmed minimal CRD carrying only
+    # spec.priorityClassName, which rules out a quirk in the real CRD's size/shape and points
+    # at the CLI's --crd-paths wiring for this mpol ApplyConfiguration path specifically.
+    # JSONPatch needs no type converter at all, so it sidesteps the crash entirely and -- see
+    # the report -- is the one patchType actually proven correct against local fixtures. On a
+    # plain scalar there is no cost to the swap.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/priorityClassName", value: "platform-data"}]
