@@ -443,6 +443,53 @@ def test_startupprobe_skips_container_without_liveness(admit):
         "a container with NO livenessProbe was given a startupProbe")
 
 
+# Policies that are EXPECTED to report ready: false, with the reason. An entry here is an
+# accepted exception, not a silenced one -- test_cel_policy_readiness_matches_expectations
+# fails if one of these becomes ready, OR if any policy not listed here is not ready.
+EXPECTED_NOT_READY = {
+    "reflect-cnpg-app-secrets":
+        "reports controller has no get/list/watch on secrets, and we decline to grant "
+        "cluster-wide secret read for PolicyReport coverage of a cosmetic annotation "
+        "policy. `ready` gates REPORTING, not enforcement -- the mutation is verified "
+        "working in test_cnpg_app_secret_gets_reflector_annotations.",
+}
+
+
+def test_cel_policy_readiness_matches_expectations():
+    """Every CEL policy is ready, EXCEPT the ones we have explicitly accepted.
+
+    Two-sided on purpose. A one-sided check ("the ones we expect ready are ready") lets a
+    newly-broken policy hide, and a permanently not-ready row is exactly where the next
+    real failure goes unnoticed. This also fails when an EXPECTED_NOT_READY policy BECOMES
+    ready -- because that means the reason recorded above has stopped being true, and an
+    exception nobody revisits is how a stale justification outlives its facts.
+    """
+    import json
+    import subprocess
+    unexpected_bad, unexpected_good = [], []
+    for kind in ("validatingpolicy", "mutatingpolicy"):
+        r = subprocess.run(["kubectl", "get", kind, "-o", "json"],
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, f"kubectl get {kind} failed: {r.stderr[:200]}"
+        for pol in json.loads(r.stdout).get("items", []):
+            name = pol["metadata"]["name"]
+            st = (pol.get("status") or {}).get("conditionStatus") or {}
+            ready = st.get("ready") is True
+            if name in EXPECTED_NOT_READY:
+                if ready:
+                    unexpected_good.append(name)
+            elif not ready:
+                unexpected_bad.append((name, st.get("conditions")))
+
+    assert not unexpected_bad, (
+        f"CEL policies are NOT ready and were not expected to be: {unexpected_bad}. "
+        "A not-ready policy may still enforce -- check whether it mutates before assuming "
+        "it is inert, and whether it REPORTS before assuming it is fine.")
+    assert not unexpected_good, (
+        f"{unexpected_good} is listed in EXPECTED_NOT_READY but is now READY. The recorded "
+        "reason no longer holds -- remove the entry and the justification with it.")
+
+
 def test_migrated_policies_exist_as_cel_objects(admit):
     """A name in MIGRATED must correspond to a real, READY policies.kyverno.io object.
 
