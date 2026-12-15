@@ -1,0 +1,127 @@
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj).
+#
+# WHY: chart 3.10.0 (Kyverno v1.20) no longer EXECUTES legacy kyverno.io policies. This
+# repo is pinned to 3.9.2 until all 17 are ported; see the epic.
+#
+# apiVersion is v1beta1 because that is the CRD's STORAGE version (v1 and v1alpha1 are
+# served but not stored). Writing a served-but-not-stored version works and then reads
+# back converted, which makes a diff against the manifest look like drift forever.
+#
+# THE BOILERPLATE THIS REPLACES (ported verbatim from the legacy file -- read before
+# "simplifying" anything):
+#
+# In Traefik, an IngressRoute served on the `websecure` entrypoint only gets TLS
+# TERMINATION if it declares a `tls` stanza. An EMPTY stanza is the whole signal -- it
+# means "terminate TLS using the default TLSStore", which in this cluster is
+# infrastructure/base/traefik/tlsstore.yaml (the wildcard cert). Omit it and Traefik
+# serves the route as cleartext on :443, which fails in the browser rather than in CI.
+#
+# ADD-IF-ABSENT ONLY. A hand-set value ALWAYS wins; the policy only fills a hole. `tls`
+# is exactly where per-route divergence lands (mTLS `options`, a specific `secretName`,
+# a `certResolver`), and silently flattening one of those to the default store would
+# downgrade a route's security posture without changing a line of YAML. Never convert
+# this policy to overwrite -- see fixture (b) below, which proves an existing non-empty
+# tls block survives untouched.
+#
+# THE DANGEROUS INTERACTION THIS MUST NOT REINTRODUCE: a route that lists BOTH `web` and
+# `websecure` gets tls:{} injected here, which makes the router TLS-only -- the plaintext
+# :80 path then 404s SILENTLY. That hazard is why ingressroute-no-combined-entrypoints-cel
+# denies web+websecure on one IngressRoute as a separate policy. This port only ever
+# injects tls on an entryPoints list that actually contains `websecure`; it does not
+# re-derive or second-guess the combined-entrypoints guard, it just must not widen who
+# gets tls injected beyond what the legacy policy already injected it on. See fixture (c)
+# -- a web-only route is never touched by this policy, same as the legacy CLusterPolicy.
+#
+# KIND SCOPING unchanged from legacy: this only matches traefik.io/v1alpha1 IngressRoute,
+# never IngressRouteTCP. The two routes in this repo with a non-empty tls
+# (vpn-gateway/secure-chrome.yaml, vpn-gateway/secure-webtop.yaml, both
+# `tls: {passthrough: true}`) are IngressRouteTCP and so are out of scope by KIND alone.
+#
+# ADMISSION-ONLY, deliberately. The legacy policy set `background: false` because there
+# is nothing to backfill -- every live websecure IngressRoute already carries `tls: {}`
+# literally, so a background reconcile pass would be 79 no-ops, and mutateExisting would
+# cost an extra background-controller RBAC grant (update/patch, not just get/list/watch)
+# for zero benefit. A CEL MutatingPolicy with no mutateExisting stanza is admission-time
+# only by construction, which reproduces that choice without needing to say so.
+#
+# OPERATIONS SCOPING: the legacy ClusterPolicy did not scope `operations:` at all (it
+# relied on `admission: true` / `background: false` to keep this out of the background
+# controller). Per the porting brief, operations scoping should be ADDED where the legacy
+# lacked it. CREATE and UPDATE are the only operations where `object` is the resource
+# being written; DELETE is deliberately excluded -- this is a MUTATE, not a validate, so
+# there's no "can't delete a flagged object" hazard, but there is no reason to evaluate a
+# mutation against a request with no spec to patch either.
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: ingressroute-tls-default
+  annotations:
+    policies.kyverno.io/title: Default TLS on websecure IngressRoutes
+    policies.kyverno.io/category: Traefik
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: IngressRoute
+    policies.kyverno.io/description: >-
+      Adds an empty tls stanza (terminate with the default TLSStore) to any traefik.io
+      IngressRoute whose entryPoints include websecure and which does not already declare
+      one. Add-if-absent via field-presence -- a hand-set tls block (mTLS options,
+      secretName, certResolver) always wins, and a route that already has an empty tls is
+      left alone. Admission-time only, so it needs no background-controller RBAC.
+      IngressRouteTCP is out of scope, which is what protects the two tls.passthrough
+      routes in vpn-gateway.
+spec:
+  # Mutation only -- never block an IngressRoute write because of this policy. Matches
+  # the legacy failurePolicy exactly; a wedged Kyverno webhook must not be able to stop
+  # Flux from reconciling ingress.
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["traefik.io"]
+        apiVersions: ["v1alpha1"]
+        resources: ["ingressroutes"]
+        operations: ["CREATE", "UPDATE"]
+  # Collapses the legacy policy's two `preconditions.all` entries into one matchCondition
+  # (CEL has no separate precondition stage -- matchConditions is the equivalent gate
+  # here, same as the sibling *-cel ports in this folder).
+  #
+  # Entrypoint check: `has(object.spec.entryPoints) && 'websecure' in
+  # object.spec.entryPoints` reproduces the legacy `contains(entryPoints ||
+  # to_array('web'), 'websecure')` guard. An IngressRoute with no entryPoints at all
+  # inherits Traefik's defaults and is conservatively treated as NOT websecure here,
+  # exactly as the legacy JMESPath fallback-to-['web'] treated it -- same discriminator,
+  # same shape, as ingressroute-no-combined-entrypoints-cel's `has()` guard on the same
+  # field.
+  #
+  # Add-if-absent check: `!has(object.spec.tls)` is FIELD PRESENCE, not truthiness --
+  # exactly the distinction the legacy policy's long comment insists on. CEL's `has()`
+  # macro checks whether the field was set on the object at all, so a route that already
+  # carries `tls: {}` reads has(...)==true and is correctly left alone (zero churn on the
+  # existing fleet), while a route with no tls key at all reads has(...)==false and gets
+  # the patch. This sidesteps the exact JMESPath truthiness trap the legacy comment
+  # documents (`spec.tls || 'ABSENT'` can't tell "absent" from "present and empty") --
+  # CEL's has() never had that problem, so there is nothing here to port defensively.
+  matchConditions:
+    - name: is-websecure-without-tls
+      expression: >-
+        has(object.spec.entryPoints) && 'websecure' in object.spec.entryPoints &&
+        !has(object.spec.tls)
+  mutations:
+    # JSONPatch, not ApplyConfiguration -- for the identical structural reason as the
+    # legacy policy's own long comment about patchStrategicMerge's `+(tls): {}` anchor
+    # being a silent no-op: an ApplyConfiguration (like strategic merge) diffs VALUES, and
+    # an empty map contributes no leaf to merge/apply, so it would emit nothing and the
+    # run would report "skip", not "fail" -- the nastiest possible failure mode, a policy
+    # that shows Ready and quietly does nothing. A raw JSONPatch `add` writes the literal
+    # value `{}` at the given path regardless of its contents, which is exactly the
+    # "materialise an empty object" behaviour this policy needs.
+    #
+    # The add-if-absent semantics live entirely in the matchCondition above, not here:
+    # `op: add` at a path that does not yet exist always succeeds for a non-atomic field,
+    # so it is NOT request-idempotent by itself the way `+()` strategic-merge anchors are
+    # -- the matchCondition is what makes this policy safe to fire only once per route.
+    # The parent path `/spec` is always present on an IngressRoute by construction, so the
+    # usual JSONPatch "add whose parent is missing fails" caveat does not apply here.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          [JSONPatch{op: "add", path: "/spec/tls", value: {}}]
