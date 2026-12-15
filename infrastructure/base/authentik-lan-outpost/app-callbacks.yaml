@@ -1161,6 +1161,17 @@ spec:
   routes:
     - match: Host(`securechrome.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
       kind: Rule
+      # PRIORITY 2000 IS LOAD-BEARING, and omitting it is why this route did nothing.
+      # authentik-outpost-priv is a CATCH-ALL at priority 1000 --
+      # HostRegexp(^[a-z0-9.-]+\.talos00$) && PathPrefix(/outpost.goauthentik.io/) -- and it
+      # points at the EMBEDDED outpost (authentik-server). Without an explicit priority this
+      # route falls back to rule-length ordering, loses to 1000, and every callback for this
+      # host is answered by the embedded outpost instead of talos00-outpost.
+      #
+      # Other apps survive that by existing in BOTH outposts. secure-chrome is only in
+      # talos00, so the embedded outpost 404s it -- login completes, the code is issued, and
+      # the final hop dies. Matches the 2000 that every sibling route in this file uses.
+      priority: 2000
       middlewares:
         - name: lan-only
           namespace: traefik
