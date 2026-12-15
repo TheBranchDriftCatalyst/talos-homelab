@@ -163,7 +163,18 @@ spec:
             - name: config
               mountPath: /config
             - name: proxy-policy
-              mountPath: /etc/chromium/policies/managed
+              # /etc/opt/chrome, NOT /etc/chromium. Google Chrome and Chromium read managed
+              # policy from DIFFERENT directories, and this mount is the ONLY thing that
+              # pins egress to the VPN proxy. Pointed at the wrong one, Chrome starts
+              # perfectly with NO PROXY AT ALL and every lookup dies as
+              # DNS_PROBE_STARTED -- because the egress NetworkPolicy permits no direct
+              # DNS. It fails CLOSED, which is the right direction, but it reads as a
+              # broken network rather than a missing policy file.
+              #
+              # This path tracks the IMAGE: it was /etc/opt/chrome under Kasm, moved to
+              # /etc/chromium for linuxserver/chromium, and must move back now that the
+              # image is real Chrome again. Change the browser, check this line.
+              mountPath: /etc/opt/chrome/policies/managed
               readOnly: true
             - name: shm
               mountPath: /dev/shm

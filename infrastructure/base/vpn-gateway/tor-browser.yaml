@@ -133,9 +133,22 @@ spec:
             # outside this pod -- so unlike the onion service's localhost-only nginx, this
             # port genuinely must be open inbound or the app is unreachable.
             - name: FIREWALL_INPUT_PORTS
-              value: "3000"
+              # 8000 is the CONTROL port the operator probes; gluetun firewalls it shut
+              # unless listed here, which is the other half of the amber row.
+              value: "3000,8000"
+            # ALL THREE OF THESE ARE REQUIRED for the operator to see this tunnel, and
+            # without them the consumer reports "gluetun is not running; nothing to probe"
+            # while the tunnel is up and carrying traffic -- an amber row over a working
+            # VPN. Copied from qbittorrent, which is green for exactly this reason.
+            #   0.0.0.0 -- bind all interfaces, not just loopback
+            #   auth off -- newer gluetun requires auth by default and the operator sends
+            #               none, so it gets 401 and reports the tunnel as absent
             - name: HTTP_CONTROL_SERVER_ADDRESS
-              value: :8000
+              value: 0.0.0.0:8000
+            - name: HTTP_CONTROL_SERVER_AUTH
+              value: "false"
+            - name: HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE
+              value: '{"auth":"none"}'
             - name: LOG_LEVEL
               value: info
           # PORT + LAYOUT COPIED FROM qbittorrent, and both halves matter to the operator,
