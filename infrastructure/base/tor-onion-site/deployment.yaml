@@ -159,6 +159,22 @@ spec:
                 secretKeyRef:
                   name: protonvpn-v3
                   key: tor-onion
+            # GLUETUN'S OWN HTTP PROXY -- this IS the health check, not a feature.
+            # The operator DERIVES the probe mechanism: a consumer with a forwarded port is
+            # probed InboundTCP, and one without -- every outbound-only workload -- gets
+            # EgressProxy, which sends a request through THIS consumer's own gluetun proxy
+            # on the provider's proxyPort (8888). With the proxy off there is nothing to
+            # send through, so the probe reported ProbeFailed indefinitely and painted the
+            # row as a fault over a perfectly healthy tunnel.
+            #
+            # Enabling it gives these two a REAL check -- does traffic actually leave
+            # through the tunnel -- instead of the disabled probe they had, which measured
+            # nothing at all. qbittorrent needs none of this: it forwards a port and is
+            # probed inbound instead.
+            - name: HTTPPROXY
+              value: "on"
+            - name: HTTPPROXY_LISTENING_ADDRESS
+              value: ":8888"
             - name: DOT
               value: "off"
             # NO PORT FORWARDING, unlike qbittorrent. An onion service never accepts an
@@ -173,7 +189,7 @@ spec:
             # unless the port is listed here, so the consumer reports 'gluetun is not
             # running' over a tunnel that is up and carrying traffic.
             - name: FIREWALL_INPUT_PORTS
-              value: "8000"
+              value: "8000,8888"
             # ALL THREE OF THESE ARE REQUIRED for the operator to see this tunnel, and
             # without them the consumer reports "gluetun is not running; nothing to probe"
             # while the tunnel is up and carrying traffic -- an amber row over a working
