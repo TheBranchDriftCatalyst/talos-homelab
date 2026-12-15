@@ -34,6 +34,12 @@ spec:
         app.kubernetes.io/name: tor-browser
         vpn-gateway.io/egress: proxy
     spec:
+      # REQUIRED for registry.talos00. Every other consumer of that registry in this
+      # cluster references this secret and it already exists in this namespace -- omitting
+      # it is a silent gate: the manifest is valid, the dry-run passes, and the pod
+      # ImagePullBackOffs with an error that does not mention authentication.
+      imagePullSecrets:
+        - name: nexus-pull-dockercfg
       securityContext:
         fsGroup: 1000
         fsGroupChangePolicy: OnRootMismatch
