@@ -10,6 +10,14 @@ kind: Namespace
 metadata:
   name: tor-onion
   labels:
-    # Both containers run unprivileged with ALL capabilities dropped, so baseline needs no
-    # exemption here.
-    pod-security.kubernetes.io/enforce: baseline
+    # PRIVILEGED, matching media and vpn-gateway -- the two other namespaces that run a
+    # gluetun sidecar. Baseline permits adding only NET_BIND_SERVICE, and gluetun needs
+    # NET_ADMIN to build the WireGuard interface, so a baseline namespace REJECTS the pod
+    # outright. This started as baseline, correctly, when the pod was only tor + nginx.
+    #
+    # The relaxation is namespace-wide but the exposure is not: tor and nginx each assert
+    # runAsNonRoot, drop ALL capabilities and run read-only root filesystems on themselves,
+    # so only the sidecar actually uses the headroom.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
