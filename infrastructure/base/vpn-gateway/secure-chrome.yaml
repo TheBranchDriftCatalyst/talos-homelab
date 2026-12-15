@@ -218,9 +218,17 @@ spec:
     - match: Host(`securechrome.talos00`)
       kind: Rule
       middlewares:
+        # NAMESPACE-QUALIFIED, and it is not optional: Traefik resolves an unqualified
+        # middleware name in the ROUTE's OWN namespace. These three live in traefik/ and
+        # authentik/, so without the namespace field the router fails to build with
+        # 'middleware "vpn-gateway-catalyst-nav@kubernetescrd" does not exist' and the
+        # host returns 404 -- which is exactly how this route first shipped.
         - name: lan-only
+          namespace: traefik
         - name: authentik-lan
+          namespace: authentik
         - name: catalyst-nav
+          namespace: traefik
       services:
         - name: secure-chrome
           port: 3000
@@ -239,7 +247,9 @@ spec:
     - match: Host(`securechrome.talos00`)
       kind: Rule
       middlewares:
+        # Same qualification rule as above; redirect-https lives in traefik/.
         - name: redirect-https
+          namespace: traefik
       services:
         - name: secure-chrome
           port: 3000
