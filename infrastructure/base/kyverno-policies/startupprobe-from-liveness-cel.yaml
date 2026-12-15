@@ -60,40 +60,54 @@ spec:
           has(c.livenessProbe) && !has(c.startupProbe) &&
           (has(c.livenessProbe.httpGet) || has(c.livenessProbe.tcpSocket) || has(c.livenessProbe.exec)))
   mutations:
-    # THREE LEGACY RULES COLLAPSE TO ONE. The legacy policy had a separate foreach rule per
-    # probe handler (httpGet / tcpSocket / exec) because each needed its own JSON patch.
-    # Here the handler is selected by a ternary over WHOLE objects, which is the way to do
-    # it: CEL object literals cannot include a field conditionally, so three mutations
-    # would each have to filter to their own handler -- and a pod matching only one of them
-    # would make the other two emit an empty containers list.
+    # JSONPatch, NOT ApplyConfiguration -- and this is a STRUCTURAL limit, not a style
+    # choice. The first version of this port used an apply-configuration and worked for
+    # httpGet and tcpSocket while silently doing NOTHING for exec. The reason:
     #
-    # Timings are unchanged from the legacy policy: 10s initial delay, 10s period, 10s
-    # timeout, failureThreshold 60 -- ten minutes of startup grace before the liveness
-    # probe is allowed to start killing the container.
-    - patchType: ApplyConfiguration
-      applyConfiguration:
+    #   invalid ApplyConfiguration: may not mutate atomic arrays, maps or structs:
+    #     .spec.containers[0].startupProbe.exec.command
+    #
+    # exec.command is an ATOMIC list in the Kubernetes schema, and an apply-configuration
+    # may not set one. No typed constructor fixes that -- it is the same atomic array
+    # either way. A JSONPatch sets a plain value and is unaffected.
+    #
+    # THE FAILURE WAS WORSE THAN "exec does not work": the mutation errors for the WHOLE
+    # POD, so a single exec container silently suppressed probe injection for EVERY
+    # container beside it -- and failurePolicy: Ignore swallowed the error, so admission
+    # succeeded with no probe and nothing logged. Measured on this cluster: 20 containers
+    # use an exec livenessProbe, including argocd-dragonfly, authentik-cache,
+    # authentik-worker, postgres and mariadb -- precisely the slow-starting things this
+    # policy exists to protect.
+    #
+    # The timings are unchanged from the legacy policy: 10s initial delay, 10s period,
+    # 10s timeout, failureThreshold 60 -- ten minutes of startup grace before the liveness
+    # probe may begin killing the container.
+    - patchType: JSONPatch
+      jsonPatch:
+        # lists.range() supplies the INDEX, which a JSONPatch path needs and a .filter()
+        # over containers cannot give. The filter then selects only the containers that
+        # need a probe, so an untouched container never appears in the patch list at all.
+        # An empty list is a legal no-op here, unlike an empty apply-configuration.
         expression: >-
-          Object{
-            spec: Object.spec{
-              containers: object.spec.containers.filter(c,
-                  has(c.livenessProbe) && !has(c.startupProbe) &&
-                  (has(c.livenessProbe.httpGet) || has(c.livenessProbe.tcpSocket) || has(c.livenessProbe.exec))
-                ).map(c, Object.spec.containers{
-                  name: c.name,
-                  startupProbe: has(c.livenessProbe.httpGet)
-                    ? Object.spec.containers.startupProbe{
-                        httpGet: c.livenessProbe.httpGet,
-                        initialDelaySeconds: 10, periodSeconds: 10,
-                        timeoutSeconds: 10, failureThreshold: 60}
-                    : (has(c.livenessProbe.tcpSocket)
-                      ? Object.spec.containers.startupProbe{
-                          tcpSocket: c.livenessProbe.tcpSocket,
-                          initialDelaySeconds: 10, periodSeconds: 10,
-                          timeoutSeconds: 10, failureThreshold: 60}
-                      : Object.spec.containers.startupProbe{
-                          exec: c.livenessProbe.exec,
-                          initialDelaySeconds: 10, periodSeconds: 10,
-                          timeoutSeconds: 10, failureThreshold: 60})
-                })
-            }
-          }
+          lists.range(object.spec.containers.size())
+            .filter(i,
+              has(object.spec.containers[i].livenessProbe) &&
+              !has(object.spec.containers[i].startupProbe) &&
+              (has(object.spec.containers[i].livenessProbe.httpGet) ||
+               has(object.spec.containers[i].livenessProbe.tcpSocket) ||
+               has(object.spec.containers[i].livenessProbe.exec)))
+            .map(i, JSONPatch{
+              op: "add",
+              path: "/spec/containers/" + string(i) + "/startupProbe",
+              value: has(object.spec.containers[i].livenessProbe.httpGet)
+                ? {"httpGet": dyn(object.spec.containers[i].livenessProbe.httpGet),
+                   "initialDelaySeconds": dyn(10), "periodSeconds": dyn(10),
+                   "timeoutSeconds": dyn(10), "failureThreshold": dyn(60)}
+                : (has(object.spec.containers[i].livenessProbe.tcpSocket)
+                  ? {"tcpSocket": dyn(object.spec.containers[i].livenessProbe.tcpSocket),
+                     "initialDelaySeconds": dyn(10), "periodSeconds": dyn(10),
+                     "timeoutSeconds": dyn(10), "failureThreshold": dyn(60)}
+                  : {"exec": dyn(object.spec.containers[i].livenessProbe.exec),
+                     "initialDelaySeconds": dyn(10), "periodSeconds": dyn(10),
+                     "timeoutSeconds": dyn(10), "failureThreshold": dyn(60)})
+            })
