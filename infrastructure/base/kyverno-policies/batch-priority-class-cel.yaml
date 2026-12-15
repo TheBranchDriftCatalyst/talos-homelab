@@ -1,0 +1,123 @@
+---
+# CEL replacement for the legacy ClusterPolicy of the same name (TALOS-9bvj).
+#
+# THE INCIDENT (TALOS-fxo2, 2026-11-06). 362 of 414 pods had no priorityClassName,
+# so everything sat at priority 0 and the scheduler had no way to rank a Postgres
+# primary above a backup job. 59 Velero kopia repository-maintenance Jobs held the
+# CPU on talos06 (15595m of 15600m requested -- 5 millicores free) and
+# authentik-postgres-2, the PRIMARY, sat Pending for 45 minutes. It could not go
+# anywhere else: its PVC is local-path, so the PV's nodeAffinity pins it to that
+# one machine. authentik went down, zot then panicked because it hard-exits
+# without its OIDC provider, and 11 apps could not pull images that live in zot.
+#
+# WHY A POLICY AND NOT A MANIFEST EDIT: these Jobs do not exist in git. Velero
+# generates them from its BackupRepository CRs (18 repositories x
+# keepLatestMaintenanceJobs:3 = up to 54 retained), so there is no jobTemplate
+# here to annotate. A mutate at admission is the only place to reach them.
+#
+# WHY batch-background IS NEGATIVE (-10000): it must lose to plain applications
+# too, not just to the platform tiers. Applications sit at the implicit default 0.
+#
+# preemptionPolicy on the class is Never, so these Jobs never evict anything to
+# start -- but they remain freely preemptible BY anything above them, which is the
+# whole point. A Pending platform-data pod can now evict a running kopia job on
+# its pinned node.
+#
+# SAFE TO MUTATE HERE: ns `backup` is not one of Kyverno's excluded namespaces
+# (only kube-system, kyverno, kube-public and kube-node-lease are), and these Jobs
+# are Velero-created rather than Flux-applied, so the Flux-SSA-invisibility
+# concern does not apply either.
+#
+# NO reports-controller RBAC grant needed: batch/v1 Jobs are a CORE Kubernetes
+# kind (served by kube-apiserver itself, not a CRD), already covered by
+# kyverno:reports-controller:core the way Pod/ConfigMap/Namespace are. That grant
+# is only needed for CUSTOM kinds (CRDs) -- see cnpg-priority-class.yaml /
+# single-gpu-rig-cel.yaml for the contrast.
+#
+# patchType ApplyConfiguration, not JSONPatch: priorityClassName is a plain
+# scalar string field on spec.template.spec, not an atomic array/map/struct (the
+# thing that forces JSONPatch -- see startupprobe-from-liveness-cel.yaml, which
+# hits that wall on .livenessProbe.exec.command). Nothing this policy touches is
+# a list, so the ApplyConfiguration ban on mutating atomic lists never applies.
+apiVersion: policies.kyverno.io/v1beta1
+kind: MutatingPolicy
+metadata:
+  name: batch-priority-class
+  labels:
+    app.kubernetes.io/part-of: kyverno
+  annotations:
+    policies.kyverno.io/title: Deprioritise deferrable maintenance Jobs
+    policies.kyverno.io/category: Scheduling
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Job
+    policies.kyverno.io/description: >-
+      Sets spec.template.spec.priorityClassName=batch-background on Velero's
+      repository-maintenance Jobs in the backup namespace, so they rank below
+      every real workload including plain applications. Add-if-absent, so a
+      hand-set value always wins. These Jobs caused a 45-minute database outage
+      on 2026-11-06 by winning a node ahead of a CNPG primary that was pinned
+      there by its local-path volume.
+spec:
+  # Mutation only -- a maintenance Job must never be BLOCKED by this. Unchanged
+  # from the legacy policy, per the brief: failurePolicy is a decision, not a
+  # default to "improve".
+  failurePolicy: Ignore
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        resources: ["jobs"]
+        # CREATE only. The legacy policy had admission:true / background:false,
+        # i.e. new objects only, no retrofit of existing Jobs -- matched here.
+        # It also happens to be the safe choice independent of that: a Job's
+        # pod template is immutable after creation (the API server accepts
+        # only a handful of top-level Job fields on UPDATE), so a mutation
+        # targeting spec.template.spec on UPDATE would get the WHOLE REQUEST
+        # rejected, the same failure mode the brief calls out for Pods.
+        operations: ["CREATE"]
+    # The legacy rule scoped to namespace `backup` by inclusion (match, not
+    # exclude), so the equivalent here is an explicit In list rather than the
+    # NotIn-the-control-plane-namespaces pattern used by cluster-wide policies.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [backup]
+  # Both halves of the legacy rule's safety case collapse into one matchCondition:
+  #
+  # 1. NAME MUST CONTAIN "kopia". Legacy used `preconditions.all` with operator
+  #    AnyIn and wildcard value ["*kopia*"] against the Job's name -- a substring
+  #    match, not a set-membership check. object.metadata.name.contains("kopia")
+  #    is the literal CEL translation. This is the guard that keeps the hourly
+  #    etcd-backup CronJob's Jobs OUT of scope -- found by audit 2026-11-06 after
+  #    an earlier, unscoped version of this rule demoted the etcd backup itself
+  #    (a safety mechanism, and the thing that makes a bad move recoverable) to
+  #    the lowest, never-preempting priority in the fleet. Velero's maintenance
+  #    Jobs are all named <app>-<repo>-kopia-maintain-job-<ts>, so this is both
+  #    precise and self-documenting. A new Velero job TYPE would not be covered
+  #    -- that is the deliberate trade: demote only what can be named, rather
+  #    than everything in the namespace.
+  # 2. ADD-IF-ABSENT. The legacy `+(priorityClassName)` strategic-merge anchor on
+  #    a scalar means "add only if the key is not already present" -- a
+  #    hand-set value always wins. An ApplyConfiguration patch has no such
+  #    anchor; it is an unconditional server-side-apply set. The equivalent here
+  #    is to make the whole mutation not apply at all when the field is already
+  #    set, via the guard in the matchCondition rather than in the patch.
+  matchConditions:
+    - name: unset-kopia-maintenance-job
+      expression: >-
+        object.metadata.name.contains("kopia") &&
+        !has(object.spec.template.spec.priorityClassName)
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            spec: Object.spec{
+              template: Object.spec.template{
+                spec: Object.spec.template.spec{
+                  priorityClassName: "batch-background"
+                }
+              }
+            }
+          }
