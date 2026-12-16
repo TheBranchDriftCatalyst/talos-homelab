@@ -1,0 +1,49 @@
+---
+# Closes the unauthenticated gluetun control API. GET /v1/vpn/settings on :8000
+# returned the ProtonVPN WireGuard PRIVATE KEY in cleartext to ANY pod in the cluster
+# -- proven from unrelated namespaces by two independent audits and reproduced by hand
+# (:8000 rc=200 before this policy, rc=000 after). PUT /v1/vpn/status on the same port
+# let any pod stop the tunnel.
+#
+# The operator is the only legitimate consumer; removing its rule turns the VPN panel
+# consumer row amber and breaks the EgressProxy probe.
+#
+# Plain NetworkPolicy, NOT CiliumNetworkPolicy: Cilium endpointSelectors have matched
+# NOTHING against the dotted app.kubernetes.io/name label in this cluster before, and a
+# policy that selects nothing is indistinguishable from one that works.
+#
+# qbittorrent has NO HTTPPROXY, so there is no :8888 rule -- its open ports are
+# 8000 (control), 8080 (WebUI) and 9091 (metrics).
+#
+# THE WEBUI AND METRICS RULES ARE LOAD-BEARING. The `media` namespace had no
+# NetworkPolicy of any kind, so selecting this pod makes it default-deny ingress.
+# Omitting traefik breaks the WebUI; omitting monitoring silently breaks the
+# qbittorrent-vpn ServiceMonitor and the dashboards go no-data.
+#
+# Inbound BitTorrent on the forwarded port is unaffected: it arrives via tun0 inside
+# the pod netns, not across the CNI datapath, and is bound to the tunnel address
+# rather than the pod IP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: qbittorrent-control
+  namespace: media
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: qbittorrent
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: vpn-gateway}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: protonvpn-cert-manager}}
+      ports:
+        - {protocol: TCP, port: 8000}
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+      ports:
+        - {protocol: TCP, port: 9091}

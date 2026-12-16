@@ -1,0 +1,38 @@
+---
+# Closes the unauthenticated gluetun control API. GET /v1/vpn/settings on :8000
+# returned the ProtonVPN WireGuard PRIVATE KEY in cleartext to ANY pod in the cluster
+# -- proven from unrelated namespaces by two independent audits and reproduced by hand
+# (:8000 rc=200 before this policy, rc=000 after). PUT /v1/vpn/status on the same port
+# let any pod stop the tunnel.
+#
+# The operator is the only legitimate consumer; removing its rule turns the VPN panel
+# consumer row amber and breaks the EgressProxy probe.
+#
+# Plain NetworkPolicy, NOT CiliumNetworkPolicy: Cilium endpointSelectors have matched
+# NOTHING against the dotted app.kubernetes.io/name label in this cluster before, and a
+# policy that selects nothing is indistinguishable from one that works.
+#
+# tor-browser additionally serves its Selkies desktop on :3000, which had NO auth of
+# its own -- authentication is entirely the Traefik lan-only + forward-auth chain, and
+# going straight to the pod IP bypassed it. An audit got HTTP 200 on :3000 from an
+# unrelated namespace, i.e. a live browser session hijackable cluster-wide.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tor-browser-control
+  namespace: vpn-gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tor-browser
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: protonvpn-cert-manager}}
+      ports:
+        - {protocol: TCP, port: 8000}
+        - {protocol: TCP, port: 8888}
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+      ports:
+        - {protocol: TCP, port: 3000}
