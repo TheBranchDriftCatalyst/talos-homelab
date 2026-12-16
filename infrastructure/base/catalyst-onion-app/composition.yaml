@@ -1,0 +1,128 @@
+---
+# Composition for CatalystOnionApp. Renders composed objects through provider-kubernetes
+# (kubernetes.m.crossplane.io/v1alpha1 Object -- the NAMESPACED group, required because a v2
+# namespaced composite may only compose namespaced resources). This step (Task 3) emits only
+# the two ConfigMaps -- torrc and the authorized-clients list. The tor Deployment, VPN
+# sidecar wiring, and NetworkPolicy are later tasks.
+#
+# What this composite deliberately never emits (see test_composition_never_emits):
+#   - Namespace: an ArgoCD prune deletes it and cascades to other controllers' objects.
+#   - PersistentVolumeClaim: the identity PVC is the one unrecoverable object in the graph --
+#     the .onion address is derived from a key that cannot be reissued -- and
+#     provider-kubernetes defaults to a Delete-capable management policy. It stays with
+#     the consumer; spec.identity.claimName is required with no default (see xrd.yaml).
+#   - VPNConsumer: operator-owned, and a duplicate key silently steals another workload's
+#     tunnel.
+#   - Secret: the provider wiring deliberately grants no rights to them.
+#   - Job: a Job spec is immutable, so a composed Job wedges permanently on the first spec
+#     change -- Crossplane has no BeforeHookCreation.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: catalyst-onion-app
+  labels:
+    catalyst.io/composition: catalyst-onion-app
+spec:
+  compositeTypeRef:
+    apiVersion: net.catalyst.io/v1alpha1
+    kind: CatalystOnionApp
+  mode: Pipeline
+  pipeline:
+    - step: patch-and-transform
+      functionRef:
+        name: function-patch-and-transform
+      input:
+        apiVersion: pt.fn.crossplane.io/v1beta1
+        kind: Resources
+        resources:
+
+          # ---- 1. torrc ConfigMap ---------------------------------------------------
+          - name: torrc
+            base:
+              apiVersion: kubernetes.m.crossplane.io/v1alpha1
+              kind: Object
+              spec:
+                managementPolicies: ['*']
+                readiness: {policy: SuccessfulCreate}
+                forProvider:
+                  manifest:
+                    apiVersion: v1
+                    kind: ConfigMap
+                    metadata:
+                      labels:
+                        catalyst.io/composition: catalyst-onion-app
+                        catalyst.io/managed-by: crossplane
+                    data:
+                      torrc: |
+                        # No SOCKS port. This daemon serves one hidden service; leaving SOCKS
+                        # open would make it a proxy for anything that reaches the pod.
+                        SocksPort 0
+                        Log notice stdout
+                        # A SUBDIRECTORY, never the mount root. The NFS provisioner creates the
+                        # root owned by ROOT and fsGroup grants group access WITHOUT
+                        # transferring ownership, so tor refuses: "not owned by this user
+                        # (tor, 100) but by root (0)". What the init container creates, it owns.
+                        DataDirectory /var/lib/tor/data
+                        HiddenServiceDir /var/lib/tor/data/onion
+                        HiddenServicePort 80 BACKEND_SERVICE:BACKEND_PORT
+                        HiddenServiceVersion 3
+                        HiddenServiceEnableIntroDoSDefense 1
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string: {type: Format, fmt: "%s-torrc"}
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.namespace
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
+              - type: CombineFromComposite
+                combine:
+                  variables:
+                    - fromFieldPath: spec.backend.service
+                    - fromFieldPath: spec.backend.port
+                    - fromFieldPath: spec.identity.subPath
+                  strategy: string
+                  string:
+                    fmt: |
+                      SocksPort 0
+                      Log notice stdout
+                      DataDirectory /var/lib/tor/data
+                      HiddenServiceDir /var/lib/tor/data/%[3]s
+                      HiddenServicePort 80 %[1]s:%[2]d
+                      HiddenServiceVersion 3
+                      HiddenServiceEnableIntroDoSDefense 1
+                toFieldPath: spec.forProvider.manifest.data.torrc
+
+          # ---- 2. authorized-clients ConfigMap ---------------------------------------
+          - name: onion-clients
+            base:
+              apiVersion: kubernetes.m.crossplane.io/v1alpha1
+              kind: Object
+              spec:
+                managementPolicies: ['*']
+                readiness: {policy: SuccessfulCreate}
+                forProvider:
+                  manifest:
+                    apiVersion: v1
+                    kind: ConfigMap
+                    metadata:
+                      labels:
+                        catalyst.io/composition: catalyst-onion-app
+                        catalyst.io/managed-by: crossplane
+                    # EMITTED IN BOTH MODES, empty under Public. The state of
+                    # authorized_clients/ is then explicit in git rather than being the
+                    # absence of a file -- the difference between a deliberately public
+                    # service and one that went public because something was missed.
+                    data: {}
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string: {type: Format, fmt: "%s-onion-clients"}
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.namespace
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
