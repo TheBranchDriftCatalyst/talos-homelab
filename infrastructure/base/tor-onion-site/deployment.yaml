@@ -301,6 +301,21 @@ kind: PersistentVolumeClaim
 metadata:
   name: tor-onion-data
   namespace: tor-onion
+  annotations:
+    # NEVER PRUNE THIS. It holds hs_ed25519_secret_key, from which the .onion address is
+    # DERIVED -- lose it and the address is gone permanently, with no way to reissue it or
+    # prove continuity to anyone who bookmarked it.
+    #
+    # This lands ALONE, in its own commit, BEFORE the CatalystOnionApp migration begins,
+    # because the annotation only takes effect once Flux has reconciled it. A guard that
+    # ships in the same commit as the change it protects has not protected anything yet --
+    # the lesson from converting the live CNPG clusters to composites.
+    #
+    # The migration deliberately never hands this PVC to Crossplane: provider-kubernetes
+    # defaults to a Delete-capable management policy, and adoption of a hand-written object
+    # is unproven anywhere in this repo. spec.identity.claimName on CatalystOnionApp is
+    # required with no default precisely so the consumer keeps owning it.
+    kustomize.toolkit.fluxcd.io/prune: disabled
 spec:
   accessModes: [ReadWriteOnce]
   # NOT local-path, on purpose. The hidden service private key IS the .onion address -- lose
