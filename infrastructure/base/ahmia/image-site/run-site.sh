@@ -69,7 +69,13 @@ echo "re-hosted assets verified for $PUBLIC_HOST"
 
 # migrate runs on EVERY start and is idempotent: the SQLite file lives on a mounted
 # volume, so a fresh volume needs the schema and an existing one is a no-op.
-python3 manage.py migrate --noinput
+# --run-syncdb IS REQUIRED, not belt-and-braces. The `ahmia` app ships NO migrations
+# package, so a plain `migrate` creates only Django's own tables (sessions) and silently
+# skips ahmia_bannedwebsite / ahmia_hiddenwebsite. The app starts, the homepage renders,
+# search works -- and then EVERY result click 500s on
+# `OperationalError: no such table: ahmia_bannedwebsite`, because onion_redirect records
+# the click through that model. Nothing in the startup log hints at it.
+python3 manage.py migrate --run-syncdb --noinput
 
 # 3 workers, not the CPU-scaled default: every request is a blocking Elasticsearch
 # query, so these are IO-bound and a large worker count only multiplies idle memory.

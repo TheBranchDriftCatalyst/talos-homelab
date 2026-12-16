@@ -86,6 +86,22 @@ s = sub(
     "DB_PATH",
 )
 
+# 5b. SECURITY HEADERS the app does not send. Django emits X-Frame-Options, nosniff,
+#     Referrer-Policy and COOP, but NO Content-Security-Policy -- so if the crawled
+#     content ever escaped Django's autoescaping (an upstream |safe, or an escaping bug),
+#     nothing would contain it. This page renders attacker-controlled titles and
+#     descriptions from arbitrary .onion sites, which is precisely the case CSP exists
+#     for. Everything it needs is same-origin; the only inline is a 4-line focus() in
+#     index_tor.html, hence 'unsafe-inline' for scripts only.
+s = sub(
+    "SECRET_KEY = config('SECRET_KEY')  # no default: refuse to boot without one",
+    "SECRET_KEY = config('SECRET_KEY')  # no default: refuse to boot without one\n"
+    "SECURE_CONTENT_TYPE_NOSNIFF = True\n"
+    "SECURE_REFERRER_POLICY = 'same-origin'\n"
+    "SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'",
+    "security-settings",
+)
+
 # 5. whitenoise, immediately after SecurityMiddleware as its docs require.
 s = sub(
     "'django.middleware.security.SecurityMiddleware',",
@@ -207,8 +223,17 @@ _c += ("\n/* catalyst-nav.css overrides --text for a dark theme; restore Ahmia's
        "\n   text colour on its light pages. body.main (the dark homepage) sets its own. */"
        "\nbody:not(.main) .outer { color: #211f24; }\n")
 _css.write_text(_c)
-assert 'body:not(.main) .outer' in _css.read_text(), 'styles.css: contrast fix not written'
-print('styles.css: scoped contrast fix appended')
+# Our ambient theme layers (catalyst-fx bloom/horizon) are built for DARK surfaces and
+# wash a magenta/teal gradient across Ahmia's light results pages. Suppressed only where
+# that clash occurs -- the dark homepage keeps them.
+_css2 = pathlib.Path('/app/ahmia/static/css/styles.css')
+_c2 = _css2.read_text()
+_c2 += ("\nbody:not(.main) .catalyst-fx__bloom,"
+        "\nbody:not(.main) .catalyst-fx__horizon { display: none !important; }\n")
+_css2.write_text(_c2)
+assert 'catalyst-fx__bloom' in _css2.read_text(), 'styles.css: fx suppression not written'
+assert 'body:not(.main) .outer' in _css2.read_text(), 'styles.css: contrast fix not written'
+print('styles.css: scoped contrast fix + ambient-FX suppression appended')
 
 jq = pathlib.Path('/app/ahmia/static/js/jquery.min.js')
 j = jq.read_text(errors='surrogateescape')
