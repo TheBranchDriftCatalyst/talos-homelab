@@ -30,6 +30,13 @@ spec:
             spec:
               type: object
               required: [backend, identity, vpn, clientAuth]
+              # CEL lives at spec level because `self` is the object the rule attaches to,
+              # so cross-field rules cannot sit on a leaf. Same placement as the sibling XRD.
+              x-kubernetes-validations:
+                - rule: "self.clientAuth.mode != 'Authorized' || (has(self.clientAuth.clients) && size(self.clientAuth.clients) > 0)"
+                  message: "clientAuth.mode=Authorized requires at least one entry in clientAuth.clients; an empty authorized_clients/ makes tor publish a descriptor any client can decrypt, so the service would be PUBLIC while this manifest claims otherwise"
+                - rule: "self.clientAuth.mode != 'Public' || !has(self.clientAuth.clients)"
+                  message: "clientAuth.mode=Public must not list clients; a committed key list that gates nothing reads as a control and is not one"
               properties:
                 backend:
                   type: object

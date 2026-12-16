@@ -89,3 +89,20 @@ def test_client_auth_mode_has_no_default(spec_props):
     by default, with no event or error marking the moment it happened."""
     mode = spec_props["clientAuth"]["properties"]["mode"]
     assert "default" not in mode
+
+
+def test_cel_rules_close_the_silent_public_hole(spec_schema):
+    """Authorized-with-no-clients and Public-with-clients are both LIES about the gate.
+    The first publishes a descriptor anyone can decrypt while the manifest says
+    otherwise; the second commits a key list that gates nothing. Both must be rejected
+    at admission, because neither has a runtime symptom."""
+    rules = spec_schema.get("x-kubernetes-validations", [])
+    exprs = " ".join(r["rule"] for r in rules)
+    assert "Authorized" in exprs and "size(self.clientAuth.clients)" in exprs
+    assert "Public" in exprs
+    assert all(r.get("message") for r in rules), "every rule needs an operator-facing message"
+
+
+@pytest.fixture(scope="module")
+def spec_schema(xrd):
+    return xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
