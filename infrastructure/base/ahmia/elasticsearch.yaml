@@ -74,9 +74,27 @@ spec:
             - name: http
               containerPort: 9200
           readinessProbe:
-            httpGet:
-              path: "/_cluster/health?local=true"
-              port: 9200
+            # EXEC, NOT httpGet, and the reason is the whole bug this replaced. ES 8 has
+            # xpack.security.enabled above, so EVERY REST path -- /_cluster/health and /
+            # alike -- answers 401 to an unauthenticated caller. There is no anonymous
+            # endpoint to point an httpGet at. The original httpGet probe therefore could
+            # never pass: ES sat at status green, fully started, reporting 0/1 Ready
+            # forever, with nothing in its log to suggest a problem.
+            #
+            # AND THE DAMAGE WAS NOT CONFINED TO THE PROBE. A not-Ready pod is absent from
+            # its Service's endpoints, so the index-bootstrap Job -- which authenticates
+            # correctly -- sat in "waiting for elasticsearch..." against a Service with no
+            # ready backend. One unauthenticated probe presented as two unrelated hangs.
+            #
+            # The credential goes in on STDIN via --config, never in argv, so it does not
+            # appear in the container's process list on every 10s probe cycle.
+            exec:
+              command:
+                - sh
+                - -c
+                - >-
+                  echo "user = elastic:$ELASTIC_PASSWORD" |
+                  curl -sf --config - "http://127.0.0.1:9200/_cluster/health?local=true"
             initialDelaySeconds: 30
             periodSeconds: 10
             failureThreshold: 30
