@@ -1,0 +1,33 @@
+---
+# Ahmia (Tor crawler + index + search UI), deployed by ArgoCD from the private fork at
+# Forgejo panda/ahmia. Replaces infrastructure/base/ahmia/, which Flux owned.
+#
+# NOT vpn-gateway. That namespace already exists and holds the ProtonVPN operator,
+# tor-browser, secure-chrome and searxng. This is a second, separate namespace -- the
+# names are one hyphen apart and they are not interchangeable.
+#
+# DECLARED HERE, NOT IN THE APP REPO. A Kustomization (or ArgoCD Application) whose build
+# includes a Namespace DELETES that namespace when pruned, and the delete cascades to
+# everything inside it -- including resources owned by other controllers. That is how the
+# freshly migrated Zot stack was destroyed during the Nexus decommission. Keeping the
+# Namespace in this central, Flux-owned list means an ArgoCD prune can empty the namespace
+# but can never remove it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vpn
+  labels:
+    # PRIVILEGED, matching media, vpn-gateway, tor-onion and the outgoing ahmia namespace
+    # -- every namespace that runs a gluetun sidecar. gluetun needs NET_ADMIN to build the
+    # WireGuard interface, and baseline permits adding only NET_BIND_SERVICE, so a baseline
+    # namespace REJECTS the crawler pod at admission rather than degrading it.
+    #
+    # The relaxation is namespace-wide; the exposure is not. The crawler, torfleet and
+    # Elasticsearch each drop capabilities on themselves, so only the sidecar uses the
+    # headroom -- with the one exception of Elasticsearch's vm.max_map_count initContainer,
+    # which is privileged and root and PERMANENTLY MUTATES THE NODE. That is tracked for
+    # removal via machine.sysctls in Talos machine config; until then it is the single
+    # reason this namespace's privileged label is load-bearing beyond gluetun.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
