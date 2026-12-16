@@ -1,0 +1,137 @@
+---
+# Ahmia search frontend -- the web UI over the crawler's index.
+#
+# A PLAIN DEPLOYMENT, NOT A CONTAINER IN THE CRAWLER POD. The frontend only reads
+# Elasticsearch; it does not crawl and needs no Tor circuit to render a search page.
+# Putting it in the gluetun netns would tie the UI's availability to the VPN tunnel and
+# inherit that pod's DNS constraints -- the crawler there cannot resolve a cluster name
+# without DNS_KEEP_NAMESERVER -- for no benefit whatsoever.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ahmia-site-data
+  namespace: ahmia
+spec:
+  accessModes: [ReadWriteOnce]
+  # local-path: this SQLite file is Django's own tables plus the onion-submission
+  # queue, not the search index. Small, and nothing here is irreplaceable.
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ahmia-site
+  namespace: ahmia
+spec:
+  selector:
+    app: ahmia-site
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ahmia-site
+  namespace: ahmia
+spec:
+  replicas: 1
+  # Recreate, not RollingUpdate: the SQLite PVC is ReadWriteOnce, so a second pod would
+  # sit Pending on a volume the outgoing pod still holds.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ahmia-site
+  template:
+    metadata:
+      labels:
+        # Both spellings on purpose. `app` is what Cilium endpointSelectors and the
+        # CatalystWebSecureIngress NetworkPolicy match on; the dotted form is the
+        # convention everything else reads. A Cilium selector matches NOTHING on the
+        # dotted label alone.
+        app: ahmia-site
+        app.kubernetes.io/name: ahmia-site
+    spec:
+      imagePullSecrets:
+        - name: nexus-pull-dockercfg
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: site
+          image: registry.talos00/talos00-registry/ahmia-site:7d52a56@sha256:b19dc587c11a1741c8f8813622ddf41cfbc381b57667ad2812cd8f776fed2114
+          env:
+            # Trailing slash and plain http: ES listens without TLS inside this
+            # namespace (see elasticsearch.yaml for why that is scoped and deliberate).
+            - name: ES_URL
+              value: http://ahmia-es:9200/
+            - name: ES_USERNAME
+              value: elastic
+            - name: ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ahmia-es-credentials
+                  key: password
+            # MUST BE EMPTY, and it is load-bearing. views.py passes ca_certs= to
+            # Elasticsearch() unconditionally and elasticsearch-py 8 REJECTS TLS options
+            # on an http:// URL; the image patches the default to None so an empty value
+            # here resolves to no TLS options at all.
+            - name: ES_CA_CERTS
+              value: ""
+            - name: SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ahmia-site-secret-key
+                  key: secret-key
+            # Django answers HTTP 400 DisallowedHost for any Host not listed, so this is
+            # what makes the app reachable through the ingress at all.
+            - name: ALLOWED_HOSTS
+              value: ahmia.talos00
+          ports:
+            - name: http
+              containerPort: 8000
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # The eight banned_terms_*.map files settings.py imports. The image ships
+            # NONE of them, so this mount is what lets the app start -- and
+            # run-site.sh refuses to start if they are mounted but hold zero terms.
+            - name: filter-terms
+              mountPath: /etc/nginx
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8000
+              # THE HOST HEADER IS REQUIRED. kubelet probes by pod IP, which is not in
+              # ALLOWED_HOSTS, so Django would answer 400 to every probe and the pod
+              # would never go Ready -- with a perfectly healthy app behind it. Exactly
+              # the failure mode the Elasticsearch probe in this namespace already hit.
+              httpHeaders:
+                - name: Host
+                  value: ahmia.talos00
+            initialDelaySeconds: 15
+            periodSeconds: 10
+            failureThreshold: 12
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: ahmia-site-data
+        - name: filter-terms
+          configMap:
+            name: ahmia-filter-terms

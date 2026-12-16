@@ -1,0 +1,146 @@
+# Ahmia search frontend (ahmia-site), built from upstream source.
+#
+# WHY THIS IS NOT IN THE CRAWLER POD. The frontend only ever reads Elasticsearch --
+# it does not crawl, and it needs no Tor circuit to render a search page. Putting it
+# in the gluetun netns would couple the UI's availability to the VPN tunnel and drag
+# it into that pod's DNS and firewall constraints for no benefit. It is a plain
+# Deployment with ordinary cluster DNS.
+#
+# PINNED, NEVER FLOATING, same rule as image-crawler and image-tor-browser: an
+# unpinned ref makes the image silently change under a rebuild.
+FROM python:3.12-slim-trixie
+
+ARG AHMIA_SITE_REF=7d52a56
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install --no-install-recommends -y git ca-certificates curl; \
+    apt-get clean; \
+    find /var/lib/apt/lists -mindepth 1 -delete
+
+WORKDIR /app
+RUN set -eux; \
+    git clone https://github.com/ahmia/ahmia-site.git .; \
+    git checkout "${AHMIA_SITE_REF}"; \
+    git rev-parse HEAD > /app/.ahmia-site-ref
+
+# gunicorn is how upstream serves this (conf/gunicorn/). whitenoise replaces the
+# nginx half of upstream's nginx+gunicorn pair: Traefik is our ingress and does not
+# serve files off this pod's disk, and Django itself refuses to serve static with
+# DEBUG=False.
+RUN pip install --no-cache-dir -r requirements.txt gunicorn==23.0.0 whitenoise==6.8.2
+
+# ===================== SETTINGS PATCHES, EACH ONE ASSERTED =====================
+# Written in python with explicit assertions rather than sed, because sed EXITS 0
+# WHEN ITS PATTERN DOES NOT MATCH. A silently-unapplied patch here does not fail the
+# build -- it ships an image whose SECRET_KEY is upstream's published literal, or
+# whose ES client cannot talk to a plaintext Elasticsearch. Every replacement below
+# asserts its anchor matched exactly once, so an upstream refactor breaks the BUILD
+# instead of breaking production quietly.
+RUN python3 - <<'PATCH'
+import re, pathlib
+p = pathlib.Path('/app/ahmia/settings.py')
+s = p.read_text()
+
+def sub(old, new, label):
+    n = s.count(old)
+    assert n == 1, f"PATCH {label}: anchor matched {n} times, expected 1"
+    return s.replace(old, new)
+
+# 1. SECRET_KEY. Upstream ships a literal 'django-insecure-...' committed to a public
+#    repo; anyone can forge session cookies with it. Must come from the environment,
+#    and must FAIL CLOSED rather than fall back to the published value.
+s = sub(
+    "SECRET_KEY = 'django-insecure-_2r8zw$f^8)j1n8o*3va^9wt784fqtn%^t1!4*lr2!s#1k7zyh'",
+    "SECRET_KEY = config('SECRET_KEY')  # no default: refuse to boot without one",
+    "SECRET_KEY",
+)
+
+# 2. ALLOWED_HOSTS. Upstream's list is ahmia.fi and their own onion. Django returns
+#    HTTP 400 DisallowedHost for anything else, so without this the site 400s on
+#    every request through our ingress -- with a working app behind it.
+s = sub(
+    "ALLOWED_HOSTS = [\n    '127.0.0.1',",
+    "ALLOWED_HOSTS = [h for h in config('ALLOWED_HOSTS', default='').split(',') if h] + [\n    '127.0.0.1',",
+    "ALLOWED_HOSTS",
+)
+
+# 3. ES CA cert. views.py passes ca_certs= to Elasticsearch() UNCONDITIONALLY, and
+#    elasticsearch-py 8 rejects TLS options on an http:// URL. Our ES listens on
+#    plaintext inside the namespace, so an unset ES_CA_CERTS must become None, not ''.
+s = sub(
+    "ELASTICSEARCH_CA_CERTS = config('ES_CA_CERTS', default='/etc/elasticsearch/certs/http_ca.crt')",
+    "ELASTICSEARCH_CA_CERTS = config('ES_CA_CERTS', default='') or None",
+    "ES_CA_CERTS",
+)
+
+# 4. SQLite path. Upstream's "onionAddDatabase" is RELATIVE, so it lands wherever the
+#    process happens to start -- inside the read-only image layer. Move it onto the
+#    mounted volume.
+s = sub(
+    '"NAME": "onionAddDatabase",',
+    '"NAME": config("DB_PATH", default="/data/onionAddDatabase"),',
+    "DB_PATH",
+)
+
+# 5. whitenoise, immediately after SecurityMiddleware as its docs require.
+s = sub(
+    "'django.middleware.security.SecurityMiddleware',",
+    "'django.middleware.security.SecurityMiddleware',\n    'whitenoise.middleware.WhiteNoiseMiddleware',",
+    "whitenoise",
+)
+
+p.write_text(s)
+print("all 5 settings patches applied")
+PATCH
+
+# PROVE the patches are in the file that will actually run, not merely that the
+# script above exited 0. Greps the RESULT; a missing line fails the build.
+RUN set -eux; \
+    grep -q "SECRET_KEY = config('SECRET_KEY')" /app/ahmia/settings.py; \
+    grep -q "ALLOWED_HOSTS = \[h for h in config('ALLOWED_HOSTS'" /app/ahmia/settings.py; \
+    grep -q "config('ES_CA_CERTS', default='') or None" /app/ahmia/settings.py; \
+    grep -q 'config("DB_PATH"' /app/ahmia/settings.py; \
+    grep -q 'whitenoise.middleware.WhiteNoiseMiddleware' /app/ahmia/settings.py; \
+    test ! -s /dev/null || true; \
+    echo "settings patch verification PASSED"; \
+    grep -c "django-insecure-_2r8zw" /app/ahmia/settings.py && \
+      { echo "FATAL: upstream insecure SECRET_KEY literal still present"; exit 1; } || true
+
+# collectstatic needs a SECRET_KEY to import settings, so a throwaway one is supplied
+# for the build step only. It never reaches the image: the runtime value arrives from
+# the Secret, and SECRET_KEY has no default so a missing one is a hard boot failure.
+#
+# THE FILTER MAPS ARE CREATED EMPTY HERE AND THEN DELETED, DELIBERATELY.
+# settings.py opens eight /etc/nginx/banned_terms_*.map files AT IMPORT TIME, so
+# collectstatic cannot even import settings without them -- but collectstatic does not
+# need their CONTENTS. They are removed again at the end of this layer so the image
+# does NOT ship empty filter lists.
+#
+# That deletion is the safety control. An image containing empty maps would start
+# happily with all content filtering silently disabled, which on a .onion search UI is
+# the exact failure Ahmia's filter exists to prevent. With them absent, the pod cannot
+# start unless the real maps are mounted, and run-site.sh refuses to start if they are
+# present but contain no terms. Fail closed, loudly, in both directions.
+RUN set -eux; \
+    mkdir -p /data /etc/nginx; \
+    for c in AI_CSAM COM_groups contact_offending_related CSAM_known_content \
+             CSAM_site_navigation CSAM_harm_framing CSAM_affiliative_framing CSAM_general; do \
+      : > "/etc/nginx/banned_terms_$c.map"; \
+    done; \
+    SECRET_KEY=build-time-only-not-a-runtime-value \
+    ES_CA_CERTS='' \
+    python3 manage.py collectstatic --noinput; \
+    test -d /app/ahmia/staticfiles; \
+    rm -f /etc/nginx/banned_terms_*.map; \
+    test -z "$(ls -A /etc/nginx 2>/dev/null | grep banned_terms || true)"; \
+    echo "static collected; empty filter maps removed from image"
+
+COPY --chmod=755 run-site.sh /usr/local/bin/run-site.sh
+
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin ahmia \
+    && chown -R ahmia:ahmia /data
+USER ahmia
+
+EXPOSE 8000
+ENTRYPOINT ["/usr/local/bin/run-site.sh"]

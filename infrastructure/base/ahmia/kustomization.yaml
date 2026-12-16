@@ -14,3 +14,22 @@ resources:
   - elasticsearch.yaml
   - index-bootstrap.yaml
   - deployment.yaml
+  - site-secret.yaml
+  - site.yaml
+  - websecure-ingress.yaml
+
+# The eight banned_terms_*.map files ahmia-site imports at startup. Generated rather
+# than hand-written so editing a list rolls the Deployment: the default name suffix hash
+# changes with the content, which a plain ConfigMap would not do -- and a subPath-free
+# directory mount would otherwise leave the running pod on stale terms indefinitely.
+configMapGenerator:
+  - name: ahmia-filter-terms
+    files:
+      - filter-terms/banned_terms_AI_CSAM.map
+      - filter-terms/banned_terms_COM_groups.map
+      - filter-terms/banned_terms_contact_offending_related.map
+      - filter-terms/banned_terms_CSAM_known_content.map
+      - filter-terms/banned_terms_CSAM_site_navigation.map
+      - filter-terms/banned_terms_CSAM_harm_framing.map
+      - filter-terms/banned_terms_CSAM_affiliative_framing.map
+      - filter-terms/banned_terms_CSAM_general.map

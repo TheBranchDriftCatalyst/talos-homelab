@@ -1,0 +1,51 @@
+---
+# Ahmia search UI exposed via CatalystWebSecureIngress.
+#
+# One claim renders the websecure + web-redirect IngressRoute pair AND a NetworkPolicy
+# locking ingress to Traefik. The `homepage` block below is what puts it in the catalyst
+# navbar: build_nav.py requires BOTH a catalyst* middleware in the chain AND the
+# gethomepage.dev annotations, so the catalyst-nav middleware and this block are a pair.
+#
+# NOT the migrated `nav:` block. The XRD offers one, but ZERO claims in this repo use it
+# and the live cluster has 0 NavEntry CRs against 84 IngressRoutes carrying
+# gethomepage.dev annotations -- the annotation path is the mechanism that is actually
+# running, so a new app follows it rather than being the first to exercise the other.
+apiVersion: net.catalyst.io/v1alpha1
+kind: CatalystWebSecureIngress
+metadata:
+  name: ahmia
+  namespace: ahmia
+spec:
+  host: ahmia.talos00
+  backend:
+    service: ahmia-site
+    port: 80
+    selector:
+      app: ahmia-site
+  middlewares:
+    # LAN-only FIRST, before auth. A search interface over crawled .onion content has no
+    # business being reachable from outside the house even behind a login.
+    - {name: lan-only, namespace: traefik}
+    # The EMBEDDED outpost (`authentik`), deliberately NOT `authentik-lan`. The LAN
+    # outpost is a staged migration (TALOS-22nn) where each app needs a PAIRED edit in
+    # authentik-lan-outpost/app-callbacks.yaml; switching the middleware without it
+    # splits the auth check and the callback across two outposts advertising different
+    # browser hosts, and the flow 400s or loops. A new app joins the 59 already on the
+    # embedded outpost instead of joining that migration by accident.
+    #
+    # Requires the proxy provider + Application registered in
+    # authentik/talos-private-blueprint.yaml, including the outpost `providers:` union.
+    - {name: authentik, namespace: authentik}
+    # Consolidated catalyst navbar, LAST so both gates run before the body injector
+    # touches the response.
+    - {name: catalyst-nav, namespace: traefik}
+
+  homepage:
+    name: Ahmia
+    description: "Tor .onion search over the local crawled index"
+    # Sits with its siblings: Tor Browser and the hosted onion site are already here.
+    group: VPN
+    # tor.png, VERIFIED to resolve (200). Note tor-browser.png -- which the existing
+    # Tor Browser entry uses -- 404s in dashboard-icons.
+    icon: tor.png
+    weight: 40
