@@ -135,7 +135,7 @@ RUN set -eux; \
 # .replace() returns the string unchanged on no match, so an upstream edit to either
 # file would otherwise ship an image that silently sends users to ahmia.fi.
 RUN python3 - "$AHMIA_PUBLIC_HOST" <<'REHOST'
-import pathlib, sys
+import pathlib, re, sys
 host = sys.argv[1]
 esc  = host.replace('.', r'\\.')
 
@@ -162,6 +162,54 @@ osd.write_text(new)
 #    obfuscated code: these obfuscators rotate their string array against a checksum, so
 #    altering an entry risks an infinite loop at load. Removing the whole block leaves
 #    genuine jQuery 2.1.4 untouched.
+# 4. THE SAME @-moz-document RULE AGAIN, base64'd into a data: stylesheet in the
+#    TEMPLATES -- templates/core.html (which 9 pages extend) and templates/help.html.
+#    It is loaded AFTER styles.css so it wins the cascade, meaning the styles.css
+#    allowlist patch above does NOT neutralise it. Firefox-only, and Tor Browser IS
+#    Firefox, which is the dominant client for an onion search engine.
+#
+#    DO NOT simply delete the <link>. Decoded, it ends with `#warning{display:none}`
+#    OUTSIDE the @-moz-document block, and that is the ONLY rule hiding the hardcoded
+#    <div id="warning"> ("A man-in-the-middle fake clone detected!") in core.html --
+#    styles.css styles that div as a VISIBLE yellow callout and never hides it. Deleting
+#    the link would therefore show the scam banner in EVERY browser. So the href is
+#    replaced with a plain, unencoded stylesheet preserving only the hide rule.
+for _t in ('core.html', 'help.html'):
+    _p = pathlib.Path(f'/app/ahmia/templates/{_t}')
+    _s = _p.read_text()
+    _m = re.search(r'href="data:text/css;base64,[A-Za-z0-9+/=]+"', _s)
+    assert _m, f'{_t}: base64 data: stylesheet not found (upstream may have changed it)'
+    _s = _s[:_m.start()] + 'href="data:text/css,%23warning%7Bdisplay%3Anone%7D"' + _s[_m.end():]
+    _p.write_text(_s)
+    _after = _p.read_text()
+    assert 'text/css;base64' not in _after, f'{_t}: base64 CSS still present'
+    assert '%23warning%7Bdisplay%3Anone%7D' in _after, f'{_t}: replacement stylesheet missing'
+    print(f'{_t}: replaced base64 MITM stylesheet, kept #warning hide rule')
+
+# 5. CONTRAST. catalyst-nav.css (injected by our Traefik theme middleware) redefines
+#    --text: #e4e4e7 on :root for a DARK theme. Ahmia's own `body { background: var(--bg);
+#    color: var(--text) }` then resolves to near-white text (#e4e4e7) on its near-white
+#    --bg (#f6f5f7) -- measured contrast 1.17:1 against a WCAG AA floor of 4.5, on 100
+#    elements of a search results page.
+#
+#    The homepage is NOT affected because styles.css:196 `body.main` sets its colours
+#    explicitly, which is why this looked fine on the landing page and broken only once
+#    you searched.
+#
+#    Scoped to Ahmia's own .outer wrapper rather than body, and excluded on body.main.
+#    Setting it on `body` instead ALSO recolours the Catalyst navbar, which inherits its
+#    colour from the page rather than declaring its own -- verified live: fixing Ahmia at
+#    body level dropped the nav from 14.93:1 to 1.16:1. On .outer the nav is untouched.
+_css = pathlib.Path('/app/ahmia/static/css/styles.css')
+_c = _css.read_text()
+assert 'body.main {' in _c, 'styles.css: body.main anchor missing; re-check the scoping assumption'
+_c += ("\n/* catalyst-nav.css overrides --text for a dark theme; restore Ahmia's own"
+       "\n   text colour on its light pages. body.main (the dark homepage) sets its own. */"
+       "\nbody:not(.main) .outer { color: #211f24; }\n")
+_css.write_text(_c)
+assert 'body:not(.main) .outer' in _css.read_text(), 'styles.css: contrast fix not written'
+print('styles.css: scoped contrast fix appended')
+
 jq = pathlib.Path('/app/ahmia/static/js/jquery.min.js')
 j = jq.read_text(errors='surrogateescape')
 shim = j.find('var _0x')
