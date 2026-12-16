@@ -7,6 +7,13 @@
 # hand-written object by provider-kubernetes is unproven anywhere in this repo, and the
 # provider defaults to a Delete-capable management policy -- so the one unrecoverable
 # object stays with the consumer. spec.identity.claimName is required with no default.
+#
+# THE CLAIM NAME IS THE NAME OF EVERY COMPOSED OBJECT. metadata.name becomes the
+# Deployment's name, `<name>-control` the NetworkPolicy's, `<name>-torrc` and
+# `<name>-onion-clients` the ConfigMaps' -- all in the claim's own namespace, with no
+# per-instance suffix. So a CatalystOnionApp named `tor-onion-site` in namespace
+# `tor-onion` COLLIDES with the hand-written reference site, whose identity key cannot be
+# reissued. Pick a different name for the migrated claim.
 apiVersion: apiextensions.crossplane.io/v2
 kind: CompositeResourceDefinition
 metadata:
@@ -73,6 +80,20 @@ spec:
                       type: string
                       default: onion
                       maxLength: 63
+                      minLength: 1
+                      # THE PATTERN IS THE WHOLE GUARD, and it was missing while claimName
+                      # and backend.service both had one. This value is interpolated
+                      # straight into HiddenServiceDir /var/lib/tor/data/<subPath> and into
+                      # the init container's mkdir, so without a pattern:
+                      #   subPath: ".."  -> HiddenServiceDir /var/lib/tor/data/.. == the
+                      #                     NFS MOUNT ROOT, the exact root-owned directory
+                      #                     the description below warns about;
+                      #   subPath: ""    -> HiddenServiceDir == DataDirectory, which tor
+                      #                     also refuses;
+                      #   subPath: "a/b" -> a nested path the chmod 0700 never reaches.
+                      # A single DNS-label segment is the only safe shape, and it is the
+                      # same expression claimName uses.
+                      pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
                       description: >-
                         HiddenServiceDir, as a CHILD of the mount. Never the mount root --
                         the NFS provisioner creates that owned by root and fsGroup grants
