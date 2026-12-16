@@ -68,3 +68,24 @@ def test_forbidden_field_absent_anywhere_in_spec(forbidden, spec_props):
     namespaced claim reach something cluster-scoped. See the spec's absence table."""
     blob = yaml.safe_dump(spec_props)
     assert f"{forbidden}:" not in blob, f"{forbidden} must not be settable"
+
+
+def test_vpn_cannot_become_a_disableable_flag(spec_props):
+    """Measured on this network: a pod with no tunnel leaves tor sitting at
+    'Bootstrapped 5% (conn)' with NO error logged. If `vpn` ever became a boolean
+    (or gained a default), a consumer could set/default it to false and the composite
+    would silently build a hidden service that never publishes -- no crash, no event,
+    just a descriptor that never reaches a directory authority."""
+    vpn = spec_props["vpn"]
+    assert vpn["type"] == "object"
+    assert vpn["required"] == ["secretRef"]
+    assert "default" not in vpn
+
+
+def test_client_auth_mode_has_no_default(spec_props):
+    """The public-or-private choice has to be written down. A `default: Public` on
+    `mode` would satisfy every other assertion in this file -- required-key membership,
+    the forbidden-field scan -- while quietly making every under-specified claim public
+    by default, with no event or error marking the moment it happened."""
+    mode = spec_props["clientAuth"]["properties"]["mode"]
+    assert "default" not in mode
