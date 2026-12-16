@@ -45,54 +45,27 @@ if [ "$TERMS" -eq 0 ]; then
   fi
 fi
 
-# ============ RE-HOST UPSTREAM'S ANTI-PHISHING ASSETS ============
-# Two upstream assets hardcode ahmia.fi and actively steer users OFF this instance.
-# Both are correct for the real deployment and wrong for a legitimate self-host.
-#
-#  1. static/opensearch_html.xml advertises a BROWSER SEARCH ENGINE whose template is
-#     https://ahmia.fi/search/. The page links it with <link rel="search">, so browsers
-#     auto-discover "Ahmia Search" and thereafter send queries to the public site. This
-#     is the one that reads as "it keeps redirecting me to the .fi page" -- nothing is
-#     redirecting; the browser is doing exactly what the page advertised.
-#
-#  2. css/styles.css carries an @-moz-document rule matching every URL NOT in
-#     (ahmia.fi, localhost, 127.0.0.1, their two onions). On a match it HIDES
-#     #ahmiaMainContent entirely, prefixes every link with "[SCAM] " and renders
-#     "You are using a man-in-the-middle fake clone site -- Visit https://ahmia.fi/".
-#     Firefox-only, so it looks fine in Chrome and the page is blank in Firefox.
-#
-# Patched at RUNTIME, not build time, so ALLOWED_HOSTS stays the single source of truth
-# for this host -- changing the hostname needs no image rebuild. Both patches ASSERT,
-# because a silently-missed rewrite here leaves users being sent to ahmia.fi while
-# everything reports healthy.
+# ======== VERIFY THE RE-HOSTED ASSETS MATCH THIS HOST (read-only) ========
+# The rewrite itself happens at BUILD time (see Dockerfile): /app/ahmia/staticfiles is
+# root-owned and the container runs as uid 10001, so a runtime rewrite dies with
+# PermissionError -- and making the app able to rewrite its own served assets is a
+# worse trade than baking the host in. This check exists so the baked value and
+# ALLOWED_HOSTS cannot silently drift: if they do, the page advertises a browser search
+# engine for the WRONG host and users get sent there with nothing reporting a fault.
 PUBLIC_HOST="${ALLOWED_HOSTS%%,*}"
-if [ -n "$PUBLIC_HOST" ]; then
-  python3 - "$PUBLIC_HOST" << 'REHOST'
-import pathlib, re, sys
-host = sys.argv[1]
-esc  = host.replace('.', r'\\.')
-
-osd = pathlib.Path('/app/ahmia/staticfiles/opensearch_html.xml')
-t = osd.read_text()
-new = t.replace('https://ahmia.fi/search/', f'https://{host}/search/')
-assert f'https://{host}/search/' in new, 'opensearch: rewrite did not apply'
-assert 'https://ahmia.fi/search/' not in new, 'opensearch: ahmia.fi template still present'
-osd.write_text(new)
-
-css = pathlib.Path('/app/ahmia/staticfiles/css/styles.css')
-c = css.read_text()
-needle = '(?!https?://ahmia'
-if f'https?://{esc}' not in c:
-    i = c.index(needle)
-    c = c[:i+3] + f'https?://{esc}|' + c[i+3:]
-    css.write_text(c)
-assert f'https?://{esc}' in css.read_text(), 'styles.css: host not added to allowlist'
-print(f're-hosted upstream assets onto {host}')
-REHOST
-else
-  echo "FATAL: ALLOWED_HOSTS is empty; cannot re-host upstream ahmia.fi assets" >&2
+OSD=/app/ahmia/staticfiles/opensearch_html.xml
+if ! grep -q "https://$PUBLIC_HOST/search/" "$OSD" 2> /dev/null; then
+  echo "FATAL: opensearch descriptor does not advertise $PUBLIC_HOST." >&2
+  echo "       It currently says: $(grep -o 'template=\"[^\"]*\"' "$OSD" 2> /dev/null)" >&2
+  echo "       Rebuild the image with --build-arg AHMIA_PUBLIC_HOST=$PUBLIC_HOST." >&2
   exit 1
 fi
+if grep -q 'ahmia\.fi/search/' "$OSD" 2> /dev/null; then
+  echo "FATAL: opensearch descriptor still advertises ahmia.fi -- browsers would send" >&2
+  echo "       every query to the public site. Rebuild the image." >&2
+  exit 1
+fi
+echo "re-hosted assets verified for $PUBLIC_HOST"
 
 # migrate runs on EVERY start and is idempotent: the SQLite file lives on a mounted
 # volume, so a fresh volume needs the schema and an existing one is a no-op.

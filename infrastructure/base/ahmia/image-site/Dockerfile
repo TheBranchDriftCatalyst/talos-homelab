@@ -11,6 +11,9 @@
 FROM python:3.12-slim-trixie
 
 ARG AHMIA_SITE_REF=7d52a56
+# The hostname this instance is served on. Baked into upstream's two ahmia.fi-hardcoded
+# static assets below; run-site.sh verifies at startup that it still matches ALLOWED_HOSTS.
+ARG AHMIA_PUBLIC_HOST=ahmia.talos00
 
 RUN set -eux; \
     apt-get update; \
@@ -110,6 +113,50 @@ RUN set -eux; \
 # collectstatic needs a SECRET_KEY to import settings, so a throwaway one is supplied
 # for the build step only. It never reaches the image: the runtime value arrives from
 # the Secret, and SECRET_KEY has no default so a missing one is a hard boot failure.
+# ============ RE-HOST UPSTREAM'S ANTI-PHISHING ASSETS ============
+# Two upstream assets hardcode ahmia.fi and actively steer users off a legitimate
+# self-host. Both are correct for the real deployment and wrong here.
+#
+#  1. static/opensearch_html.xml advertises a BROWSER SEARCH ENGINE whose template is
+#     https://ahmia.fi/search/, and the page links it with <link rel="search">. Browsers
+#     auto-discover "Ahmia Search" and thereafter send queries to the public site. That
+#     presents as "it keeps redirecting me to the .fi page" -- nothing redirects; the
+#     browser is doing exactly what the page advertised.
+#
+#  2. css/styles.css carries an @-moz-document rule matching every URL NOT in
+#     (ahmia.fi, localhost, 127.0.0.1, their two onions). On a match it sets
+#     #ahmiaMainContent display:none, prefixes EVERY link with "[SCAM] " and renders
+#     "You are using a man-in-the-middle fake clone site -- Visit https://ahmia.fi/".
+#     Firefox-only, so the page looks fine in Chrome and is blank in Firefox -- which is
+#     how it survived verification by curl and the Django test client, neither of which
+#     evaluates CSS.
+#
+# Patched BEFORE collectstatic so the collected copy carries the fix, and asserted:
+# .replace() returns the string unchanged on no match, so an upstream edit to either
+# file would otherwise ship an image that silently sends users to ahmia.fi.
+RUN python3 - "$AHMIA_PUBLIC_HOST" <<'REHOST'
+import pathlib, sys
+host = sys.argv[1]
+esc  = host.replace('.', r'\\.')
+
+osd = pathlib.Path('/app/ahmia/static/opensearch_html.xml')
+t = osd.read_text()
+new = t.replace('https://ahmia.fi/search/', f'https://{host}/search/')
+assert f'https://{host}/search/' in new, 'opensearch: rewrite did not apply'
+assert 'https://ahmia.fi/search/' not in new, 'opensearch: ahmia.fi template still present'
+osd.write_text(new)
+
+css = pathlib.Path('/app/ahmia/static/css/styles.css')
+c = css.read_text()
+needle = '(?!https?://ahmia'
+assert needle in c, 'styles.css: @-moz-document allowlist anchor not found'
+i = c.index(needle)
+c = c[:i+3] + f'https?://{esc}|' + c[i+3:]
+css.write_text(c)
+assert f'https?://{esc}' in css.read_text(), 'styles.css: host not added to allowlist'
+print(f'rehosted upstream assets onto {host}')
+REHOST
+
 #
 # THE FILTER MAPS ARE CREATED EMPTY HERE AND THEN DELETED, DELIBERATELY.
 # settings.py opens eight /etc/nginx/banned_terms_*.map files AT IMPORT TIME, so
@@ -135,6 +182,7 @@ RUN set -eux; \
     rm -f /etc/nginx/banned_terms_*.map; \
     test -z "$(ls -A /etc/nginx 2>/dev/null | grep banned_terms || true)"; \
     echo "static collected; empty filter maps removed from image"
+
 
 COPY --chmod=755 run-site.sh /usr/local/bin/run-site.sh
 
