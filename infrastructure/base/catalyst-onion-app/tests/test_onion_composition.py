@@ -714,8 +714,11 @@ def test_prepare_onion_dir_follows_the_patched_subpath(init_containers, resource
     authorized_clients/ beside an empty one tor reads, i.e. a public onion with evidence
     of a gate. ONE source of truth."""
     script = "\n".join(init_containers["prepare-onion-dir"]["args"])
-    assert "$ONION_SUBPATH" in script, "the subdirectory must come from the claim"
-    assert "/onion" not in script, "a hardcoded subdirectory decouples this from torrc"
+    # COMMENTS STRIPPED. A comment may legitimately quote a path tor printed; only the
+    # executable lines can actually hardcode one.
+    code = "\n".join(l for l in script.splitlines() if not l.strip().startswith("#"))
+    assert "$ONION_SUBPATH" in code, "the subdirectory must come from the claim"
+    assert "/onion" not in code, "a hardcoded subdirectory decouples this from torrc"
 
     env = init_containers["prepare-onion-dir"]["env"]
     assert [e["name"] for e in env] == ["ONION_SUBPATH"]
