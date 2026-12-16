@@ -1,9 +1,9 @@
 ---
 # Composition for CatalystOnionApp. Renders composed objects through provider-kubernetes
 # (kubernetes.m.crossplane.io/v1alpha1 Object -- the NAMESPACED group, required because a v2
-# namespaced composite may only compose namespaced resources). This step (Task 3) emits only
-# the two ConfigMaps -- torrc and the authorized-clients list. The tor Deployment, VPN
-# sidecar wiring, and NetworkPolicy are later tasks.
+# namespaced composite may only compose namespaced resources). Emits four composed objects:
+# the torrc and authorized-clients ConfigMaps, the gluetun+tor Deployment, and the
+# NetworkPolicy that closes the gluetun control-API key disclosure.
 #
 # What this composite deliberately never emits (see test_composition_never_emits):
 #   - Namespace: an ArgoCD prune deletes it and cascades to other controllers' objects.
@@ -218,6 +218,15 @@ spec:
                                 # gluetun rewrites resolv.conf to 1.1.1.1 otherwise and no
                                 # *.svc name resolves at all.
                                 - {name: DNS_KEEP_NAMESERVER, value: "on"}
+                                # MANDATORY -- carried forward from Task 4. The XRD declares
+                                # spec.vpn.secretRef required with no default; without this,
+                                # gluetun gets no WireGuard key and can never authenticate to
+                                # ProtonVPN. name/key are patched below from the composite.
+                                - name: WIREGUARD_PRIVATE_KEY
+                                  valueFrom:
+                                    secretKeyRef:
+                                      name: PLACEHOLDER
+                                      key: PLACEHOLDER
                               volumeMounts:
                                 - {name: gluetun-servers, mountPath: /gluetun}
                             - name: tor
@@ -277,3 +286,58 @@ spec:
                 transforms:
                   - type: string
                     string: {type: Format, fmt: "%s-onion-clients"}
+              # gluetun is containers[0]; WIREGUARD_PRIVATE_KEY is env[6], the last entry
+              # added above. Carried forward from Task 4 -- see the env entry's comment.
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.vpn.secretRef.name
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.containers[0].env[6].valueFrom.secretKeyRef.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.vpn.secretRef.key
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.containers[0].env[6].valueFrom.secretKeyRef.key
+
+          # ---- 4. NetworkPolicy -- closes the gluetun control-API key disclosure ----
+          - name: control-policy
+            base:
+              apiVersion: kubernetes.m.crossplane.io/v1alpha1
+              kind: Object
+              spec:
+                managementPolicies: ['*']
+                readiness: {policy: SuccessfulCreate}
+                forProvider:
+                  manifest:
+                    # PLAIN NetworkPolicy, never CiliumNetworkPolicy. Cilium
+                    # endpointSelectors have matched NOTHING against the dotted
+                    # app.kubernetes.io/name label in this cluster, and a policy that
+                    # selects nothing is indistinguishable from one that works.
+                    apiVersion: networking.k8s.io/v1
+                    kind: NetworkPolicy
+                    metadata:
+                      labels:
+                        catalyst.io/composition: catalyst-onion-app
+                        catalyst.io/managed-by: crossplane
+                    spec:
+                      policyTypes: [Ingress]
+                      ingress:
+                        # Closes a real disclosure: with HTTP_CONTROL_SERVER_AUTH=false an
+                        # unauthenticated GET /v1/vpn/settings returns the WireGuard PRIVATE
+                        # KEY in cleartext to any pod in the cluster, and :8888 is an open
+                        # anonymising proxy. RBAC cannot protect a value a process hands out
+                        # over HTTP. Only the operator may reach these.
+                        - from:
+                            - namespaceSelector:
+                                matchLabels: {kubernetes.io/metadata.name: vpn-gateway}
+                              podSelector:
+                                matchLabels: {app.kubernetes.io/name: protonvpn-cert-manager}
+                          ports:
+                            - {protocol: TCP, port: 8000}
+                            - {protocol: TCP, port: 8888}
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: metadata.name
+                transforms:
+                  - type: string
+                    string: {type: Format, fmt: "%s-control"}
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.namespace
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
