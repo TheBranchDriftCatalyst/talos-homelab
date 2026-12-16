@@ -340,6 +340,65 @@ git add infrastructure/base/argocd/applications && git commit -m "feat: add my-a
 # Push commits to app repo main branch for updates
 ```
 
+### Adding an Application That Needs Platform Services
+
+The workflow above is the simple case: an app whose only Flux-side artifact is the
+Application object. An app that consumes **platform services** — a VPN egress, SSO, a
+private registry, a privileged namespace — needs several Flux-side objects as well, and
+they do **not** live together. They live with the subsystem that owns them.
+
+**Worked example: `ahmia`** (Tor crawler + index + search UI, ArgoCD → namespace `vpn`,
+app manifests in the private fork `panda/ahmia`). Its talos-homelab footprint is eight
+files across five directories:
+
+| file | subsystem that owns it | why it cannot move to the app repo |
+|---|---|---|
+| `namespaces/vpn.yaml` (+ that dir's `kustomization.yaml`) | namespaces | An ArgoCD Application whose build contains a Namespace **deletes it on prune**, and the delete cascades to everything inside — including other controllers' resources. That is how the migrated Zot stack was destroyed during the Nexus decommission. Declared centrally, where `prune: false`, so an ArgoCD prune can empty the namespace but never remove it. |
+| `protonvpn-cert-manager/consumers/ahmia.yaml` (+ that dir's `kustomization.yaml`) | protonvpn-cert-manager | A `VPNConsumer` is a CR served by an operator in `vpn-gateway`; it is what mints the WireGuard key the app's gluetun sidecar consumes. Infrastructure that happens to name an app. |
+| `protonvpn-cert-manager/gluetun-catalog.yaml` | protonvpn-cert-manager | The operator's Role is `get, update` on `resourceNames: [protonvpn-gluetun]` with **no `create`**, so Flux must declare the empty ConfigMap shell per namespace. The operator only publishes bytes into it. |
+| `argocd/applications/ahmia.yaml` (+ that dir's `kustomization.yaml`) | argocd | An app repo cannot register its own Application — something already trusted has to point at it. |
+| `authentik/talos-private-blueprint.yaml` | authentik | One shared blueprint carries ~60 proxy providers **and the outpost `providers:` union**. Splitting one app out means that union is written from two places, and its `!Find` already has an ordering race that silently drops entries. |
+
+**The grouping axis is the subsystem, not the app.** Pulling the `ahmia` entries out into a
+per-app directory would fragment four well-organised directories to assemble one — you
+would no longer be able to read "all VPN consumers" or "all ArgoCD Applications" in one
+place. The footprint is already corralled; it is corralled by owner. This table is the
+index that makes it discoverable without moving anything.
+
+#### The checklist, and why it is a checklist
+
+Every item below fails **silently** when omitted — nothing errors, and the layers you would
+normally check all report success. All six were hit in sequence bringing `ahmia` up on
+2026-12-16:
+
+1. **Namespace with the right PSA label.** `baseline` permits adding only
+   `NET_BIND_SERVICE`; a gluetun sidecar needs `NET_ADMIN`, so a baseline namespace
+   **rejects the pod at admission** rather than degrading it.
+2. **Operator RBAC in the new namespace.** Grants are per-namespace. Symptom:
+   `secrets "…" is forbidden` in the consumer status while the pod sits in
+   `CreateContainerConfigError` waiting for a key that can never arrive — which reads like
+   a manifest typo.
+3. **The namespace added to the operator's own namespace list** (for protonvpn, the
+   `GLUETUN_CATALOG_NAMESPACES` env). The operator iterates that **literal list**; it does
+   not derive namespaces from the CRs. An unlisted namespace gets no catalog and the pod
+   cannot start.
+4. **The catalog ConfigMap shell**, per the table above. Necessary _in addition to_ item 3.
+   Symptom: the init container hangs at `Init:0/1` — and because the pod is
+   `PodInitializing`, `kubectl logs` on that container refuses with `BadRequest`, so the
+   one place that would explain it is unreadable while it is happening. Diagnose by listing
+   the namespace's ConfigMaps.
+5. **Pull secret _and_ `imagePullSecrets`.** Either alone fails identically, with an error
+   that never mentions auth.
+6. **A line in the consuming `kustomization.yaml`.** Every `resources:` list in this repo is
+   hand-maintained and **not globbed**. A file without a line in it is inert and silent.
+
+> Two traps that are not on the list because they are not Flux-side, but which cost the most
+> time on 2026-12-16: an ArgoCD **`PostSync`** hook runs _after_ every resource is healthy, so
+> a bootstrap job ordered that way loses the race to the workload it is bootstrapping — use
+> **sync waves** instead; and `runAsNonRoot` with no numeric `runAsUser` is refused outright
+> for an image that names its user, surfacing as `CreateContainerConfigError`, the same
+> symptom as a missing secret key.
+
 ### Emergency Manual Override
 
 ```bash
