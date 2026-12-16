@@ -1,0 +1,101 @@
+---
+# Elasticsearch 8 for the Ahmia index.
+#
+# ES 8 SPECIFICALLY, not OpenSearch: ahmia-index's README states "Elasticsearch 8", and
+# OpenSearch forked from ES 7.x, so its mappings and the client the crawler ships are not
+# guaranteed to agree. Reusing the cluster's existing OpenSearch was considered and would
+# need the mappings patched; that is a migration to do deliberately, not a shortcut to
+# take while standing the crawler up.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ahmia-es
+  namespace: ahmia
+spec:
+  selector:
+    app.kubernetes.io/name: ahmia-es
+  ports:
+    - name: http
+      port: 9200
+      targetPort: 9200
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: ahmia-es
+  namespace: ahmia
+  labels:
+    app.kubernetes.io/name: ahmia-es
+spec:
+  serviceName: ahmia-es
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ahmia-es
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ahmia-es
+    spec:
+      initContainers:
+        # ES refuses to start when vm.max_map_count is below 262144, and the message it
+        # prints is a bootstrap check failure rather than anything naming the sysctl.
+        - name: sysctl
+          image: busybox:1.37.0
+          command: ["sh", "-c", "sysctl -w vm.max_map_count=262144"]
+          securityContext:
+            privileged: true
+            runAsUser: 0
+      containers:
+        - name: elasticsearch
+          image: docker.elastic.co/elasticsearch/elasticsearch:8.14.0
+          env:
+            - name: discovery.type
+              value: single-node
+            # TLS OFF, deliberately and narrowly. ES 8 enables it by default, which would
+            # require minting and distributing a CA for a service that listens only on a
+            # ClusterIP, is reachable solely from this namespace, and holds a re-crawlable
+            # public-web index. The password still applies.
+            - name: xpack.security.enabled
+              value: "true"
+            - name: xpack.security.http.ssl.enabled
+              value: "false"
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: ahmia-es-credentials
+                  key: password
+            # Heap must stay at or below half the container limit -- ES uses roughly as
+            # much off-heap again for Lucene, and sizing heap to the limit OOMKills under
+            # a large merge.
+            - name: ES_JAVA_OPTS
+              value: -Xms1g -Xmx1g
+          ports:
+            - name: http
+              containerPort: 9200
+          readinessProbe:
+            httpGet:
+              path: "/_cluster/health?local=true"
+              port: 9200
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 30
+          volumeMounts:
+            - name: data
+              mountPath: /usr/share/elasticsearch/data
+          resources:
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {memory: 3Gi}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        # local-path, NOT the NFS appdata class. Lucene on NFS is a known-bad pairing --
+        # it depends on file locking and fsync semantics NFS does not reliably provide.
+        # Velero cannot see local-path, and that is acceptable HERE and only here: the
+        # index is re-derivable by re-crawling. The tor-onion hidden-service key is the
+        # opposite case and lives on NFS for exactly that reason.
+        storageClassName: local-path
+        resources:
+          requests: {storage: 50Gi}

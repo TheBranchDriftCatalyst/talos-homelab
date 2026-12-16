@@ -1,0 +1,53 @@
+---
+# Lets the protonvpn-cert-manager operator serve this namespace.
+#
+# WHY IT IS NEEDED AT ALL: the operator runs in vpn-gateway but writes the minted
+# WireGuard key into the CONSUMER's namespace, and its grants are per-namespace rather
+# than cluster-wide. A VPNConsumer in a new namespace mints nothing until a Role exists
+# there, and the failure surfaces in the consumer status as:
+#
+#   Ready=False MintFailed
+#   secrets "protonvpn-v3" is forbidden: User
+#   "system:serviceaccount:vpn-gateway:protonvpn-cert-manager" cannot get resource
+#   "secrets" in the namespace "<ns>"
+#
+# while the POD meanwhile sits in CreateContainerConfigError waiting for a secret key
+# that can never arrive -- which reads like a manifest typo, not an RBAC gap.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: protonvpn-cert-manager-secrets
+  namespace: ahmia
+rules:
+  # THE CATALOG MIRROR, and this is the rule that gets dropped. It was omitted from the
+  # tor-onion Role on the reasoning that it was "the legacy ConfigMap path this consumer
+  # does not use" -- which was wrong. protonvpn-gluetun IS the gluetun server-catalog
+  # mirror the operator publishes per namespace, and the gluetun-catalog init container
+  # decompresses it to produce the startup file. Without it the coverage card reads
+  # "Unknown startup file" with no eligible-exit count, AND the pod cannot start at all,
+  # because the ConfigMap it reads is empty.
+  - apiGroups: [""]
+    resourceNames: [protonvpn-gluetun]
+    resources: [configmaps]
+    verbs: [get, update]
+  # No resourceNames on secrets: `create` cannot match a name that does not exist yet.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, create, patch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: protonvpn-cert-manager-secrets
+  namespace: ahmia
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: protonvpn-cert-manager-secrets
+subjects:
+  - kind: ServiceAccount
+    name: protonvpn-cert-manager
+    namespace: vpn-gateway

@@ -1,0 +1,35 @@
+---
+# Ahmia Tor crawler + Elasticsearch index.
+#
+# THIS FILE IS NOT ENOUGH ON ITS OWN. infrastructure/base is not globbed, and
+# clusters/catalyst-cluster/flux-system/kustomization.yaml lists every sibling BY HAND.
+# A Kustomization dropped here without a line there is inert AND SILENT: not an error
+# anywhere, nothing reports it, and `flux get kustomizations` simply never shows it.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: ahmia
+  namespace: flux-system
+spec:
+  interval: 30m
+  timeout: 10m
+  path: ./infrastructure/base/ahmia
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    - name: namespaces
+    # external-secrets, because BOTH the registry pull secret and the generated
+    # Elasticsearch password are ExternalSecrets. Without the CRDs present the whole
+    # Kustomization fails to apply, not just the secrets.
+    - name: external-secrets
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: ahmia-crawler
+      namespace: ahmia
+    - apiVersion: apps/v1
+      kind: StatefulSet
+      name: ahmia-es
+      namespace: ahmia

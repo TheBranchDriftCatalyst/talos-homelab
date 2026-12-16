@@ -1,0 +1,60 @@
+---
+# Dedicated, NON-CHAINED VPN for the Ahmia crawler.
+#
+# Its own key, because one ProtonVPN WireGuard key is ONE live session: Proton identifies
+# a peer solely by its key and kills duplicates, so sharing means whoever handshakes last
+# steals the tunnel and the loser's traffic silently stops.
+#
+# NON-CHAINED on purpose. Tor already supplies multi-hop by construction, so a second
+# tunnel in front of it buys latency rather than anonymity. One hop to leave the home
+# network is the whole requirement -- and that requirement is real: Tor directory
+# authorities are IP-blocked upstream of this cluster (TALOS-j0jn), so without the tunnel
+# the fleet cannot bootstrap a single circuit.
+apiVersion: vpn.catalyst.io/v1alpha1
+kind: VPNConsumer
+metadata:
+  name: ahmia
+  namespace: ahmia
+spec:
+  providerRef: proton
+  credentialSecret:
+    name: protonvpn-v3
+    key: ahmia
+    publishPublicKey: true
+  credential:
+    # Outbound-only: a crawler initiates every connection and accepts none, so a
+    # forwarded port would be an unused hole.
+    inbound: false
+    netShieldLevel: 0
+  server:
+    # No requireP2P, unlike qbittorrent -- that flag narrows the pool for a reason that
+    # does not apply here, making a failed selection likelier for no gain.
+    countries: [CH, IS, RO]
+    strategy: Random
+  rotation:
+    # 8h, NOT the "very high" rate first requested, and the reason is worth keeping:
+    # onion services never see the client's IP, so a rotating exit buys nothing against
+    # .onion-side blocking, while every rotation tears down the tunnel and kills all 25
+    # live Tor circuits mid-crawl. The VPN here is for ISP-level unlinkability and a
+    # second hop; crawl diversity comes from the FLEET SIZE instead, which is why that
+    # went to 25. Revisit only if clearnet crawling is added, where exit IP matters.
+    mode: Server
+    trigger: 1
+    minInterval: 8h
+  tunnel:
+    persistSelection: false
+    podSelector:
+      matchLabels:
+        app.kubernetes.io/name: ahmia-crawler
+    controlPort: 8000
+    workloadRef:
+      kind: Deployment
+      name: ahmia-crawler
+  probe:
+    # Enabled, and it has a real path: the mechanism is DERIVED, and a consumer with no
+    # forwarded port gets EgressProxy, which sends a request through THIS consumer's own
+    # gluetun HTTP proxy. That requires HTTPPROXY=on at :8888 with 8888 in
+    # FIREWALL_INPUT_PORTS on the sidecar -- without those the probe reports ProbeFailed
+    # indefinitely over a perfectly healthy tunnel.
+    enabled: true
+  deletionPolicy: Retain
