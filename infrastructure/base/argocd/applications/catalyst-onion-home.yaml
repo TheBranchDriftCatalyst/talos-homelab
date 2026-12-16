@@ -1,0 +1,37 @@
+---
+# The content of the Catalyst Tor hidden service, migrated out of the hand-written
+# infrastructure/base/tor-onion-site/ and re-expressed as a CatalystOnionApp claim.
+#
+# AUTOMATED SYNC IS DELIBERATELY ABSENT ON FIRST LANDING. The onion's identity key cannot
+# be reissued, so the first sync is driven by hand, diffed first, and verified against the
+# address before anything is allowed to run unattended. automated{} gets added in a
+# follow-up commit once the new pod has reported the same hostname.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: catalyst-onion-home
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: catalyst-onion-home
+spec:
+  project: default
+  source:
+    # In-cluster Forgejo. The existing forgejo-repo-creds is a PREFIX credential on
+    # .../panda, so a new repo under that path needs no new Secret.
+    repoURL: http://forgejo.forgejo.svc.cluster.local:3000/panda/catalyst-onion-home.git
+    targetRevision: main
+    path: k8s/tor-onion
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tor-onion
+  syncPolicy:
+    # No automated block yet -- see the note above.
+    syncOptions:
+      # The namespace is declared centrally in infrastructure/base/namespaces/ and carries
+      # PSA privileged, which gluetun needs for NET_ADMIN. This is a net in case of a
+      # rebuild, never the source of truth: an Application whose BUILD contains a Namespace
+      # deletes it on prune and the delete cascades to everything inside.
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - ServerSideApply=true
