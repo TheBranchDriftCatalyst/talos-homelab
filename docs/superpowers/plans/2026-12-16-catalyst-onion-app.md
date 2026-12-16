@@ -256,7 +256,7 @@ spec:
 - [ ] **Step 4: Run test to verify it passes**
 
 Run: `python3 -m pytest infrastructure/base/catalyst-onion-app/tests/test_onion_xrd_contract.py -v`
-Expected: PASS — 5 passed, 11 parametrized cases included.
+Expected: PASS — 14 passed (3 plain tests plus 11 parametrized absence cases).
 
 - [ ] **Step 5: Commit**
 
