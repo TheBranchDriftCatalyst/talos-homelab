@@ -19,6 +19,17 @@ spec:
   ttlSecondsAfterFinished: 3600
   backoffLimit: 6
   template:
+    metadata:
+      labels:
+        # CILIUM STRIPS job-name, SO THE NETWORKPOLICY CANNOT SELECT ON IT.
+        # cilium-config's label filter is
+        #   !.*controller-uid.* !.*pod-template-hash.* !.*batch\.kubernetes\.io.* !job-name ...
+        # so EVERY automatic Job label is excluded from the Cilium identity. The only
+        # label left on this pod was topology.kubernetes.io/zone. A podSelector on
+        # job-name therefore matches NOTHING -- it is not a narrow rule, it is an
+        # absent one -- and the Job hung 45 minutes on "waiting for elasticsearch..."
+        # against an ES it was being denied. Identical in appearance to a working rule.
+        app.kubernetes.io/name: ahmia-index-bootstrap
     spec:
       restartPolicy: OnFailure
       containers:

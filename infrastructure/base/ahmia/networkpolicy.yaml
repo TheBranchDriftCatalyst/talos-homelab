@@ -80,8 +80,16 @@ spec:
         # must be selected by job-name. Omitting it makes the Job hang forever on
         # "waiting for elasticsearch..." the next time it runs, which is exactly how
         # this namespace already lost an hour once.
+        # BOTH selectors. job-name is what Kubernetes sets, but Cilium's label filter
+        # excludes it (!job-name, !.*batch\.kubernetes\.io.*), so that half matches
+        # nothing here and is kept only for portability to a cluster without that filter.
+        # app.kubernetes.io/name is set explicitly on the Job's pod template and is the
+        # half that actually works.
         - podSelector:
             matchLabels:
               job-name: ahmia-index-bootstrap
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ahmia-index-bootstrap
       ports:
         - {protocol: TCP, port: 9200}
