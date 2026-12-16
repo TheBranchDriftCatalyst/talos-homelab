@@ -25,7 +25,13 @@ spec:
     server: https://kubernetes.default.svc
     namespace: tor-onion
   syncPolicy:
-    # No automated block yet -- see the note above.
+    # ENABLED only after the first hand-driven sync proved the address survived: the new
+    # pod reported the same .onion, the same key fingerprint, and the same PVC uid as
+    # before the cutover. Automating before that evidence existed would have meant trusting
+    # an unreissuable identity to a controller nobody had watched work.
+    automated:
+      prune: true
+      selfHeal: true
     syncOptions:
       # The namespace is declared centrally in infrastructure/base/namespaces/ and carries
       # PSA privileged, which gluetun needs for NET_ADMIN. This is a net in case of a
