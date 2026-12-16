@@ -22,6 +22,18 @@ spec:
       app.kubernetes.io/name: tor-onion-site
   template:
     metadata:
+      annotations:
+        # THE ONLY THING STANDING BETWEEN US AND LOSING THIS .onion ADDRESS, besides the
+        # 1Password copy. velero-weekly-full runs includedNamespaces ['*'] with
+        # defaultVolumesToFsBackup: false -- which IS the annotation-opt-in path -- and
+        # node-agent runs on all five nodes. So this one line buys weekly filesystem backup
+        # of the identity volume with NO schedule edit.
+        #
+        # It was absent for the life of this component while the PVC comment below claimed
+        # NFS was chosen SO THAT Velero could capture it. The storage class was right and
+        # the wiring was never done, so Velero captured zero bytes and reported success --
+        # the gap only surfaced when someone went looking for the backup that did not exist.
+        backup.velero.io/backup-volumes: tor-data
       labels:
         app.kubernetes.io/name: tor-onion-site
     spec:
