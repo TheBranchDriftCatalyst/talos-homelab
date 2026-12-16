@@ -363,7 +363,14 @@ spec:
                                   # chmod the DataDirectory and the HiddenServiceDir, never
                                   # the mount root: the NFS root is root-owned and fsGroup
                                   # grants access without ownership, so chmod on it fails.
-                                  chmod 0700 /var/lib/tor/data "$D"
+                                  # authorized_clients TOO, not just the HiddenServiceDir:
+                                  # measured, tor logs "Fixing permissions on directory
+                                  # /var/lib/tor/data/onion/authorized_clients" and repairs
+                                  # it itself. It is a warn rather than an err, so it never
+                                  # fails anything -- but staging the modes is this
+                                  # container's entire job, and a mode tor has to fix is one
+                                  # this container got wrong.
+                                  chmod 0700 /var/lib/tor/data "$D" "$D/authorized_clients"
                                   # COPY EVERY KEY OR DIE. `cp ... || true` turns a failed
                                   # copy under mode=Authorized into an empty
                                   # authorized_clients/, which is a PUBLIC onion -- silently,
