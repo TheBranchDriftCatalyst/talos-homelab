@@ -107,18 +107,29 @@ spec:
                     - fromFieldPath: spec.backend.port
                     - fromFieldPath: spec.identity.subPath
                   strategy: string
+                  # NOTHING BELOW `fmt:` IS A COMMENT. It is a BLOCK SCALAR handed verbatim
+                  # to Go's Sprintf, so a `#` line explaining the template lands in the
+                  # rendered torrc AND its own `%` characters are read as format verbs --
+                  # measured: an explanatory line here rendered as
+                  # `# ... Go's %!d(string=onion) renders the error string
+                  # %!!(MISSING)d(float64=8080) INTO THE TORRC`. Every explanation stays up
+                  # here, where YAML really does strip it.
+                  #
+                  # THE PORT VERB IS %[2]v, NEVER %[2]d. Crossplane hands this function its
+                  # composite over a protobuf Struct, whose only numeric type is double, so
+                  # spec.backend.port -- an `integer` in the XRD -- arrives as a float64 and
+                  # Go's %d declines to convert it. Measured on a live claim, the ConfigMap
+                  # the cluster held read
+                  #   HiddenServicePort 80 onion-smoke-backend:%!d(float64=8080)
+                  # which tor cannot parse, so the hidden service had no backend at all.
+                  # Every offline render of this template produced a clean 8080, because
+                  # Python's str.format converts what Go's %d refuses to.
                   string:
                     fmt: |
                       SocksPort 0
                       Log notice stdout
                       DataDirectory /var/lib/tor/data
                       HiddenServiceDir /var/lib/tor/data/%[3]s
-                      # %[2]v, NOT %[2]d. Crossplane hands the function its composite
-                      # over protobuf Struct, whose only numeric type is double, so an
-                      # integer spec field arrives as a float64 and Go's %d renders the
-                      # error string %!d(float64=8080) INTO THE TORRC. Measured on a live
-                      # claim: `HiddenServicePort 80 onion-smoke-backend:%!d(float64=8080)`,
-                      # which tor cannot parse. %v prints 8080.
                       HiddenServicePort 80 %[1]s:%[2]v
                       HiddenServiceVersion 3
                       HiddenServiceEnableIntroDoSDefense 1

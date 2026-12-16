@@ -132,6 +132,30 @@ def test_the_port_verb_survives_crossplanes_number_type(resources):
     )
 
 
+def test_the_torrc_template_carries_no_stray_format_verbs(resources):
+    """`fmt:` is a BLOCK SCALAR handed verbatim to Go's Sprintf -- a `#` line inside it is
+    not a YAML comment, it is torrc text, and its `%` characters are format verbs. An
+    explanatory comment placed there rendered as
+
+        # ... Go's %!d(string=onion) renders the error string %!!(MISSING)d(float64=8080)
+
+    in the live ConfigMap. The drift test above strips `#` lines before comparing, so it
+    passed over exactly this. Every `%` in the template must open an INDEXED verb: Go
+    resumes unindexed verbs from the argument after the last indexed one, so a single bare
+    %d both mangles itself and can consume an argument a later verb needed."""
+    patch = next(p for p in resources["torrc"]["patches"] if p["type"] == "CombineFromComposite")
+    go_fmt = patch["combine"]["string"]["fmt"]
+    assert "#" not in go_fmt, (
+        "a `#` line inside fmt: is torrc text, not a comment -- put it above `string:`"
+    )
+    stray = re.findall(r"%(?!\[\d\][a-z])(.{0,12})", go_fmt)
+    assert not stray, f"unindexed or malformed format verb(s) in the template: {stray}"
+    n_verbs = len(re.findall(r"%\[\d\][a-z]", go_fmt))
+    assert n_verbs == len(patch["combine"]["variables"]), (
+        f"{n_verbs} verbs for {len(patch['combine']['variables'])} variables"
+    )
+
+
 # The directives whose ABSENCE has no runtime symptom: tor starts happily without any of
 # them and the service looks fine. Asserted against the RENDERED patch, because that is
 # the text that reaches /etc/tor/torrc -- the base-reading assertions above are overwritten
