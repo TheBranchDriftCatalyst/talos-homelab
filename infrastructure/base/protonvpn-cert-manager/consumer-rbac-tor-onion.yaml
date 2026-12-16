@@ -1,4 +1,18 @@
 ---
+# MOVED HERE FROM infrastructure/base/tor-onion-site/ during the CatalystOnionApp migration,
+# and the move had to happen BEFORE that directory was deleted. This Role is what lets the
+# operator in vpn-gateway write the minted WireGuard key into the tor-onion namespace;
+# delete it and the consumer reports
+#
+#   Ready=False MintFailed ... secrets "protonvpn-v3" is forbidden
+#
+# while the pod sits in CreateContainerConfigError waiting for a key that can never arrive
+# -- which reads like a manifest typo rather than an RBAC gap.
+#
+# It lives with the OPERATOR rather than with the app because it grants an
+# infrastructure controller rights in an application's namespace. That is Flux's business,
+# not something an ArgoCD-synced app repo should be able to mint for itself.
+
 # Lets the protonvpn-cert-manager operator mint this namespace's VPN key.
 #
 # WHY IT IS NEEDED AT ALL. The operator runs in vpn-gateway, but it writes the minted
