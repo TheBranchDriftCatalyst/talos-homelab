@@ -126,3 +126,154 @@ spec:
               - type: FromCompositeFieldPath
                 fromFieldPath: metadata.namespace
                 toFieldPath: spec.forProvider.manifest.metadata.namespace
+
+          # ---- 3. Deployment -- gluetun + tor ----------------------------------------
+          - name: deployment
+            base:
+              apiVersion: kubernetes.m.crossplane.io/v1alpha1
+              kind: Object
+              spec:
+                managementPolicies: ['*']
+                readiness: {policy: SuccessfulCreate}
+                forProvider:
+                  manifest:
+                    apiVersion: apps/v1
+                    kind: Deployment
+                    metadata:
+                      labels:
+                        catalyst.io/composition: catalyst-onion-app
+                        catalyst.io/managed-by: crossplane
+                    spec:
+                      replicas: 1
+                      # RECREATE, never RollingUpdate. Two tor daemons publishing one
+                      # identity key is the single thing that must never happen, and a
+                      # rolling update would briefly do exactly that.
+                      strategy: {type: Recreate}
+                      template:
+                        metadata:
+                          annotations:
+                            # NOT OPTIONAL. velero-weekly-full runs includedNamespaces ['*']
+                            # with defaultVolumesToFsBackup false -- which IS the
+                            # annotation-opt-in path -- and node-agent runs on all five
+                            # nodes. This one line buys weekly backup of the only
+                            # unrecoverable object in the stack, with no schedule edit.
+                            backup.velero.io/backup-volumes: tor-data
+                        spec:
+                          automountServiceAccountToken: false
+                          securityContext:
+                            fsGroup: 101
+                            seccompProfile: {type: RuntimeDefault}
+                          initContainers:
+                            # NAME IS LOAD-BEARING. The ProtonVPN operator finds this
+                            # receipt by this exact name and reads its termination message
+                            # as the catalog digest. Rename it and the coverage card reads
+                            # "Unknown startup file" with no eligible-exit count.
+                            - name: gluetun-catalog
+                              image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+                              command: [sh, -ec]
+                              args:
+                                - |
+                                  gzip -dc /catalog/servers.json.gz > /gluetun/servers.json
+                                  echo "catalog staged" > /dev/termination-log
+                              securityContext:
+                                runAsUser: 100
+                                runAsGroup: 101
+                                runAsNonRoot: true
+                                allowPrivilegeEscalation: false
+                                capabilities: {drop: [ALL]}
+                              volumeMounts:
+                                - {name: catalog-input, mountPath: /catalog, readOnly: true}
+                                - {name: gluetun-servers, mountPath: /gluetun}
+                            - name: prepare-onion-dir
+                              image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+                              command: [sh, -ec]
+                              args:
+                                - |
+                                  D=/var/lib/tor/data
+                                  mkdir -p "$D/onion/authorized_clients"
+                                  chmod 0700 "$D" "$D/onion"
+                                  cp /clients/*.auth "$D/onion/authorized_clients/" 2>/dev/null || true
+                                  echo "onion dir staged 0700"
+                              securityContext:
+                                runAsUser: 100
+                                runAsGroup: 101
+                                runAsNonRoot: true
+                                allowPrivilegeEscalation: false
+                                capabilities: {drop: [ALL]}
+                              volumeMounts:
+                                - {name: tor-data, mountPath: /var/lib/tor}
+                                - {name: onion-clients, mountPath: /clients, readOnly: true}
+                          containers:
+                            - name: gluetun
+                              image: qmcgaw/gluetun:v3.41.3@sha256:fa19cc76b2af13d57a8d3dc3066f2ada061b1c761b8aecf989b3877c0486e027
+                              securityContext:
+                                capabilities: {add: [NET_ADMIN]}
+                              env:
+                                - {name: VPN_SERVICE_PROVIDER, value: custom}
+                                - {name: VPN_TYPE, value: wireguard}
+                                - {name: HTTPPROXY, value: "on"}
+                                - {name: FIREWALL_INPUT_PORTS, value: "8000,8888"}
+                                - {name: FIREWALL_OUTBOUND_SUBNETS, value: "10.244.0.0/16,10.96.0.0/12"}
+                                # MANDATORY the moment HiddenServicePort names a Service.
+                                # gluetun rewrites resolv.conf to 1.1.1.1 otherwise and no
+                                # *.svc name resolves at all.
+                                - {name: DNS_KEEP_NAMESERVER, value: "on"}
+                              volumeMounts:
+                                - {name: gluetun-servers, mountPath: /gluetun}
+                            - name: tor
+                              image: docker.io/osminogin/tor-simple:0.4.9.18@sha256:66ef601cad46f8058aaf5f5ce99844bf3ac02754696d283a71cb3e3b7caaad3d
+                              # BOTH command and args. The image declares only Cmd, so args
+                              # alone make the kubelet exec "-f /etc/tor/torrc" as the
+                              # entrypoint and the container dies immediately.
+                              command: ["tor"]
+                              args: ["-f", "/etc/tor/torrc"]
+                              securityContext:
+                                runAsUser: 100
+                                runAsGroup: 101
+                                runAsNonRoot: true
+                                allowPrivilegeEscalation: false
+                                readOnlyRootFilesystem: true
+                                capabilities: {drop: [ALL]}
+                              volumeMounts:
+                                - {name: tor-data, mountPath: /var/lib/tor}
+                                - {name: torrc, mountPath: /etc/tor/torrc, subPath: torrc, readOnly: true}
+                              resources:
+                                requests: {cpu: 20m, memory: 64Mi}
+                                limits: {memory: 256Mi}
+                          # FIVE volumes, in this EXACT order. The composition's containers
+                          # above mount five names, and the order is LOAD-BEARING: the three
+                          # patches below address these entries BY INDEX, not by name, so
+                          # reordering this list without updating the patches silently
+                          # rewrites the wrong volume's claimName/configMap.name while the
+                          # one that needed it is left on its PLACEHOLDER.
+                          volumes:
+                            - {name: gluetun-servers, emptyDir: {}}
+                            - {name: catalog-input, configMap: {name: protonvpn-gluetun}}
+                            - name: tor-data
+                              persistentVolumeClaim: {claimName: PLACEHOLDER}
+                            - name: torrc
+                              configMap: {name: PLACEHOLDER}
+                            - name: onion-clients
+                              configMap: {name: PLACEHOLDER}
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: metadata.name
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.namespace
+                toFieldPath: spec.forProvider.manifest.metadata.namespace
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.identity.claimName
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.volumes[2].persistentVolumeClaim.claimName
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.volumes[3].configMap.name
+                transforms:
+                  - type: string
+                    string: {type: Format, fmt: "%s-torrc"}
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.volumes[4].configMap.name
+                transforms:
+                  - type: string
+                    string: {type: Format, fmt: "%s-onion-clients"}
