@@ -188,14 +188,34 @@ spec:
                   key: password
             - name: DEPTH_LIMIT
               value: "3"
+            # MAKE SCRAPY'S OWN MEMORY GUARD REAL. Upstream sets MEMUSAGE_LIMIT_MB=35000 --
+            # seventeen times this container's cgroup ceiling -- so the graceful shutdown can
+            # NEVER fire and the kernel OOMKills instead. That is not theoretical: this
+            # container has already been killed once (restarts=1, lastState.terminated.reason
+            # = OOMKilled). An OOMKill restarts the crawler container only, but crawl-loop.sh
+            # then waits out the full fleet bootstrap again before it can resume.
+            #
+            # Scrapy reads SCRAPY_-prefixed env as settings overrides at project priority,
+            # which beats settings.py -- so this needs no image change. Set BELOW the cgroup
+            # limit (3Gi) so Scrapy closes the spider cleanly and flushes its item buffer
+            # instead of losing it to SIGKILL.
+            - name: SCRAPY_MEMUSAGE_ENABLED
+              value: "1"
+            - name: SCRAPY_MEMUSAGE_WARNING_MB
+              value: "1792"
+            - name: SCRAPY_MEMUSAGE_LIMIT_MB
+              value: "2304"
+            # 200 concurrent x 5 MiB DOWNLOAD_MAXSIZE cannot fit in any of these ceilings.
+            - name: SCRAPY_CONCURRENT_REQUESTS
+              value: "32"
             - name: CRAWL_INTERVAL
               value: "3600"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
           resources:
-            requests: {cpu: 250m, memory: 512Mi}
-            limits: {memory: 2Gi}
+            requests: {cpu: 250m, memory: 1Gi}
+            limits: {memory: 3Gi}
       volumes:
         - name: catalog-input
           configMap:
