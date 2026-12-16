@@ -1,0 +1,26 @@
+---
+# Cluster-wide sysctls. Applied to EVERY node via the global patches list.
+#
+# vm.max_map_count=262144 is Elasticsearch's hard requirement -- it refuses to start below
+# it ("max virtual memory areas vm.max_map_count [65530] is too low"), because Lucene mmaps
+# every segment file and the default 65530 maps is far too few for a real index.
+#
+# WHY IT BELONGS HERE RATHER THAN IN A POD. The Ahmia Elasticsearch StatefulSet carries a
+# privileged: true, root, `sysctl -w` initContainer -- the ONLY privileged container in that
+# whole stack -- and `sysctl -w` does not scope to the pod. It PERMANENTLY MUTATES THE NODE
+# and the setting outlives the pod, applying to everything else scheduled there afterwards.
+#
+# MEASURED 2026-12-16, which is why this patch exists:
+#   talos06 (where ahmia-es-0 runs)  262144   <- the initContainer did this
+#   talos00 / 01 / 02-gpu / 05       65530    <- untouched default
+# So the node mutation is real, it is invisible from the cluster API, and it silently
+# follows the pod: reschedule ES and a second node is mutated by a container nobody looked
+# at. Setting it declaratively here makes the node state legible in git and lets that
+# initContainer be deleted outright.
+#
+# Raising it cluster-wide is cheap and safe: max_map_count is a CEILING on per-process
+# mmap count, not an allocation. Nothing is reserved, no memory is consumed by the higher
+# limit, and 262144 is the value Elastic itself ships in its production docs.
+machine:
+  sysctls:
+    vm.max_map_count: "262144"
