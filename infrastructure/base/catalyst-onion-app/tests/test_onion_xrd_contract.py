@@ -58,16 +58,53 @@ def test_identity_claim_name_has_no_default(spec_props):
     assert "default" not in identity["properties"]["claimName"]
 
 
-@pytest.mark.parametrize(
-    "forbidden",
-    ["onionAddress", "hostname", "regenerate", "rotate", "reset",
-     "storageClassName", "storage", "accessModes", "vpnConsumer", "runAsUser", "fsGroup"],
-)
-def test_forbidden_field_absent_anywhere_in_spec(forbidden, spec_props):
+_FORBIDDEN_FIELDS = ["onionAddress", "hostname", "regenerate", "rotate", "reset",
+                     "storageClassName", "storage", "accessModes", "vpnConsumer",
+                     "runAsUser", "fsGroup"]
+
+
+def _property_names(schema):
+    """Every property NAME declared anywhere in the schema, at any depth, under spec OR
+    status OR any future sibling. Structural rather than a yaml.safe_dump substring scan:
+    prose in a `description` can contain "storage:" and a key can be quoted, so the text
+    scan both over- and under-reports."""
+    names = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for name, child in (node.get("properties") or {}).items():
+                names.add(name)
+                walk(child)
+            for key in ("items", "additionalProperties", "not"):
+                if isinstance(node.get(key), dict):
+                    walk(node[key])
+            for key in ("allOf", "anyOf", "oneOf"):
+                for child in node.get(key) or []:
+                    walk(child)
+        return names
+
+    return walk(schema)
+
+
+@pytest.mark.parametrize("forbidden", _FORBIDDEN_FIELDS)
+def test_forbidden_field_absent_anywhere_in_the_schema(forbidden, full_schema):
     """Each of these is a way to lose or lie about the .onion address, or to let a
-    namespaced claim reach something cluster-scoped. See the spec's absence table."""
-    blob = yaml.safe_dump(spec_props)
-    assert f"{forbidden}:" not in blob, f"{forbidden} must not be settable"
+    namespaced claim reach something cluster-scoped. See the spec's absence table.
+
+    SCANS THE WHOLE SCHEMA, not just spec. The previous scan read spec.properties only, so
+    adding `status: {properties: {onionAddress: ...}}` -- the field D6 exists to forbid, in
+    the one place an .onion address would actually be published from -- passed every test
+    in this file."""
+    assert forbidden not in _property_names(full_schema), f"{forbidden} must not be declared"
+
+
+def test_the_xrd_publishes_no_status_of_its_own(full_schema):
+    """D6, stated directly. A composite that reports the .onion address copies the one
+    value that can never be reissued into the API, etcd, every `kubectl get -o yaml`, and
+    every backup of all three -- for an address whose whole purpose is not being published
+    by the thing that serves it. The absence is the feature, and it has no runtime symptom
+    when it stops being true, so it is pinned here."""
+    assert "status" not in (full_schema.get("properties") or {})
 
 
 def test_vpn_cannot_become_a_disableable_flag(spec_props):
@@ -106,3 +143,21 @@ def test_cel_rules_close_the_silent_public_hole(spec_schema):
 @pytest.fixture(scope="module")
 def spec_schema(xrd):
     return xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
+
+
+@pytest.fixture(scope="module")
+def full_schema(xrd):
+    return xrd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]
+
+
+def test_sub_path_is_constrained_to_one_dns_label(spec_props):
+    """subPath shipped with maxLength: 63 and NO pattern, while claimName and
+    backend.service -- the two fields beside it -- both had one. It is interpolated
+    straight into `HiddenServiceDir /var/lib/tor/data/<subPath>`, so the pattern is the
+    only thing between a claim and a HiddenServiceDir pointing at the root-owned NFS mount
+    root, which is the exact "not owned by this user (tor, 100) but by root (0)" failure
+    the field's own description warns about. The traversal cases are exercised against the
+    rendered torrc in test_onion_composition.py."""
+    sub = spec_props["identity"]["properties"]["subPath"]
+    assert sub["pattern"] == spec_props["identity"]["properties"]["claimName"]["pattern"]
+    assert sub["minLength"] == 1
