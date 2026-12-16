@@ -100,6 +100,29 @@ spec:
             # Same software-compositing setting secure-chrome needed. Leaving GPU
             # compositing on produced vertical green striping there; no reason to rediscover
             # that here.
+            # THE BLACK-SCREEN FIX. Selkies was capturing at the client's full DEVICE
+            # pixel resolution -- a Retina client reports 4080x2320 -- and encoding it at
+            # 60fps in SOFTWARE, because /dev/dri does not exist in this container so there
+            # is no hardware encoder to fall back to. The logs say so plainly:
+            #   [X11] Configuring Output: 4080x2320 @ 60.00 FPS
+            #   [X11] Zero-copy capture (DRI3) unavailable: software encoding was requested
+            #   [X11] Encoder: software H264 (x264) 4:2:0 8-bit, 4 threads
+            # That is 9.5 megapixels at 60fps through x264 on four threads. The stream
+            # starts, cannot keep up, and the client gives up -- START_VIDEO followed by
+            # STOP_VIDEO, and a black canvas with a working sidebar, because the sidebar is
+            # plain HTTP and only the video path is overloaded.
+            #
+            # use_css_scaling sends CSS pixels instead of device pixels (2040x1160 for the
+            # same window, a 4x cut) and the canvas is stretched client-side. The framerate
+            # takes initial 30 with an 8-60 range, so it is adjustable from the dashboard
+            # rather than locked. Together: roughly 8x less to encode.
+            #
+            # Option names read from `selkies --help` INSIDE the running container, not
+            # from documentation -- three image assumptions went wrong earlier today.
+            - name: SELKIES_USE_CSS_SCALING
+              value: "true"
+            - name: SELKIES_FRAMERATE
+              value: "30,8-60"
             - name: CHROME_CLI
               value: "--disable-gpu-compositing"
           ports:
