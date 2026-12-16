@@ -1,0 +1,87 @@
+---
+# Ingress lockdown for the crawler pod.
+#
+# WHY THIS EXISTS -- the gluetun control server on :8000 binds 0.0.0.0, runs with
+# HTTP_CONTROL_SERVER_AUTH=false, and 8000 is in FIREWALL_INPUT_PORTS. Until this
+# policy, GET /v1/vpn/settings returned the ProtonVPN WireGuard PRIVATE KEY in
+# cleartext to ANY pod in the cluster. Two independent audits proved it from
+# unrelated namespaces by comparing a truncated sha256 of the API-served key against
+# the minted Secret -- they matched. The same port serves PUT /v1/vpn/status, so any
+# pod could also stop the tunnel.
+#
+# AND :8888 WAS AN OPEN EGRESS PROXY. HTTPPROXY=on with no credentials meant any
+# workload could launder arbitrary traffic through this ProtonVPN exit -- attributing
+# someone else's behaviour to our tunnel and burning its reputation.
+#
+# THE OPERATOR'S CAREFUL RBAC DID NOT HELP, which is the lesson worth keeping. The
+# protonvpn-cert-manager Role deliberately has no `list` and no `watch` on secrets so
+# an informer cannot force a cluster-wide grant -- and all of that was bypassed by an
+# unauthenticated HTTP GET on the pod network. RBAC does not protect a value a process
+# hands out over HTTP.
+#
+# PLAIN NetworkPolicy, NOT CiliumNetworkPolicy, deliberately. Cilium endpointSelectors
+# have historically matched NOTHING against the dotted app.kubernetes.io/name label in
+# this cluster, and a policy that selects nothing is indistinguishable from a working
+# one. Plain NetworkPolicy is verified enforcing in this namespace already (the
+# ahmia-site policy from CatalystWebSecureIngress). Confirm with `cilium-dbg endpoint
+# list` that policy-enabled flips -- the object existing proves nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ahmia-crawler-control
+  namespace: ahmia
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ahmia-crawler
+  policyTypes: [Ingress]
+  ingress:
+    # The operator is the ONLY legitimate consumer. It polls the control API for
+    # tunnel status and forwarded port, and its EgressProxy probe dials :8888 --
+    # which is why the port stays open rather than being closed outright. Removing
+    # this rule turns the VPN panel's consumer row amber.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: vpn-gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: protonvpn-cert-manager
+      ports:
+        - {protocol: TCP, port: 8000}
+        - {protocol: TCP, port: 8888}
+---
+# Elasticsearch: reachable only by the three workloads that actually use it.
+#
+# elasticsearch.yaml justifies running without TLS on the grounds that ES "is
+# reachable solely from this namespace". That was FALSE AS DEPLOYED -- there was no
+# policy, and an audit reached :9200 from the authentik namespace (401, so the
+# service answered). This policy is what makes that comment true. The password still
+# applies either way; what was missing was the network premise it rests on.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ahmia-es-ingress
+  namespace: ahmia
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ahmia-es
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ahmia-crawler
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ahmia-site
+        # The bootstrap Job carries NO app label -- only batch/job labels -- so it
+        # must be selected by job-name. Omitting it makes the Job hang forever on
+        # "waiting for elasticsearch..." the next time it runs, which is exactly how
+        # this namespace already lost an hour once.
+        - podSelector:
+            matchLabels:
+              job-name: ahmia-index-bootstrap
+      ports:
+        - {protocol: TCP, port: 9200}
