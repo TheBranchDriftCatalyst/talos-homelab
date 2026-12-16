@@ -43,6 +43,16 @@ spec:
               IDX="onions-$(date -u +%Y-%m)"
               echo "ensuring index $IDX"
 
+              # UPSTREAM'S MAPPING, NOT A BARE CREATE. Shipping only shards/replicas lets
+              # Elasticsearch dynamic-map every field, which makes `domain` a TEXT field --
+              # and ahmia-site collapses search results on `domain`, so every query dies
+              # with "collapse is not supported for the field [domain] of the type [text]".
+              # Nothing about the index looks wrong: it accepts writes and the doc count
+              # climbs; only the FRONTEND is broken, which is why this was not caught until
+              # the UI was built. mappings_tor.json also carries is_banned -- the moderation
+              # flag pipelines.py explicitly preserves -- and the english/shingle analyzers
+              # the relevance ranking expects.
+              #
               # -o /dev/null -w %{http_code} so an existing index (400
               # resource_already_exists_exception) is a no-op rather than a failure. The
               # Job must be safe to re-run every month.
@@ -50,7 +60,7 @@ spec:
                 -u "elastic:$ES_PASSWORD" \
                 -H 'Content-Type: application/json' \
                 "http://ahmia-es:9200/$IDX" \
-                -d '{"settings":{"number_of_shards":1,"number_of_replicas":0}}')
+                -d @/mappings/mappings_tor.json)
               echo "create $IDX -> $CODE"
               case "$CODE" in
                 200|201) echo "created" ;;
@@ -65,6 +75,14 @@ spec:
                 -d "{\"actions\":[{\"add\":{\"index\":\"$IDX\",\"alias\":\"latest-tor\"}}]}"
               echo
               echo "bootstrap complete for $IDX"
+          volumeMounts:
+            - name: mappings
+              mountPath: /mappings
+              readOnly: true
           securityContext:
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+      volumes:
+        - name: mappings
+          configMap:
+            name: ahmia-index-mappings
