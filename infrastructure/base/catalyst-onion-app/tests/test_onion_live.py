@@ -228,6 +228,29 @@ def test_live_authorized_clients_configmap_carries_the_claims_keys():
     assert len(data) == len(client_auth["clients"])
 
 
+def test_live_torrc_points_at_the_backend_the_claim_names():
+    """The template is rendered by Crossplane, not by this suite, and the two do not agree:
+    Crossplane passes the composite over a protobuf Struct whose only numeric type is
+    double, so %[2]d on spec.backend.port wrote
+
+        HiddenServicePort 80 onion-smoke-backend:%!d(float64=8080)
+
+    into the ConfigMap the cluster actually held -- a torrc tor cannot parse -- while every
+    offline render of the same template produced a clean 8080, because Python's str.format
+    converts what Go's %d refuses to. Only the rendered-in-cluster text settles it."""
+    claim = json.loads(_kubectl("get", "catalystonionapps.net.catalyst.io", CLAIM,
+                                "-n", NS, "-o", "json"))["spec"]
+    torrc = json.loads(_kubectl("get", "configmap", f"{CLAIM}-torrc", "-n", NS,
+                                "-o", "json"))["data"]["torrc"]
+
+    expect = f"HiddenServicePort 80 {claim['backend']['service']}:{claim['backend']['port']}"
+    assert expect in torrc, f"expected {expect!r}, torrc reads:\n{torrc}"
+    assert "%!" not in torrc, f"a Go format verb failed to render:\n{torrc}"
+
+    sub_path = claim["identity"].get("subPath", "onion")
+    assert f"HiddenServiceDir /var/lib/tor/data/{sub_path}" in torrc
+
+
 def test_composite_owns_no_pvc_and_no_namespace(composed):
     """The decision the whole design rests on, checked against the live API."""
     kinds = {o["spec"]["forProvider"]["manifest"]["kind"] for o in composed}

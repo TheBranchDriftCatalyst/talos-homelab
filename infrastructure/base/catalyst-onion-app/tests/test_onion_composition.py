@@ -87,7 +87,7 @@ def _render_torrc(resources, service, port, sub_path):
     variables = [v["fromFieldPath"] for v in patch["combine"]["variables"]]
     assert variables == ["spec.backend.service", "spec.backend.port", "spec.identity.subPath"]
     go_fmt = patch["combine"]["string"]["fmt"]
-    py_fmt = re.sub(r"%\[(\d)\][sd]", lambda m: "{%d}" % (int(m.group(1)) - 1), go_fmt)
+    py_fmt = re.sub(r"%\[(\d)\][sdv]", lambda m: "{%d}" % (int(m.group(1)) - 1), go_fmt)
     return py_fmt.format(service, port, sub_path)
 
 
@@ -109,6 +109,27 @@ def test_torrc_combine_patch_renders_subdir_and_hidden_service_port(resources):
     assert hs_dir != data_dir
     assert hs_dir.startswith(data_dir + "/"), "HiddenServiceDir must be strictly below DataDirectory"
     assert "HiddenServicePort 80 ahmia-site:8000" in rendered
+
+
+def test_the_port_verb_survives_crossplanes_number_type(resources):
+    """MEASURED ON A LIVE CLAIM, and invisible to every offline render in this file.
+    Crossplane hands the function its composite over a protobuf Struct, whose only numeric
+    type is double, so spec.backend.port -- an `integer` in the XRD -- arrives as a
+    float64. Go's %d on a float64 does not convert; it writes the error string into the
+    value, and the ConfigMap the cluster actually held read
+
+        HiddenServicePort 80 onion-smoke-backend:%!d(float64=8080)
+
+    which tor cannot parse. Python's str.format converts happily, so rendering the
+    template here proves nothing about the verb -- the verb itself is the assertion."""
+    patch = next(p for p in resources["torrc"]["patches"] if p["type"] == "CombineFromComposite")
+    go_fmt = patch["combine"]["string"]["fmt"]
+    port_var = patch["combine"]["variables"].index({"fromFieldPath": "spec.backend.port"}) + 1
+    verbs = dict(re.findall(r"%\[(\d)\](\w)", go_fmt))
+    assert verbs[str(port_var)] == "v", (
+        f"spec.backend.port is rendered with %[{port_var}]{verbs[str(port_var)]}; "
+        "%d writes %!d(float64=...) into the torrc"
+    )
 
 
 # The directives whose ABSENCE has no runtime symptom: tor starts happily without any of

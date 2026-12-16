@@ -113,7 +113,13 @@ spec:
                       Log notice stdout
                       DataDirectory /var/lib/tor/data
                       HiddenServiceDir /var/lib/tor/data/%[3]s
-                      HiddenServicePort 80 %[1]s:%[2]d
+                      # %[2]v, NOT %[2]d. Crossplane hands the function its composite
+                      # over protobuf Struct, whose only numeric type is double, so an
+                      # integer spec field arrives as a float64 and Go's %d renders the
+                      # error string %!d(float64=8080) INTO THE TORRC. Measured on a live
+                      # claim: `HiddenServicePort 80 onion-smoke-backend:%!d(float64=8080)`,
+                      # which tor cannot parse. %v prints 8080.
+                      HiddenServicePort 80 %[1]s:%[2]v
                       HiddenServiceVersion 3
                       HiddenServiceEnableIntroDoSDefense 1
                 toFieldPath: spec.forProvider.manifest.data.torrc
