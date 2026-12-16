@@ -101,6 +101,22 @@ spec:
               value: ":8888"
             - name: DOT
               value: "off"
+            # KEEP KUBERNETES DNS. gluetun otherwise rewrites /etc/resolv.conf to its own
+            # resolver (1.1.1.1 with DOT off), which cannot resolve a cluster name -- so
+            # the crawler died on every cycle with NameResolutionError for 'ahmia-es'
+            # while the tunnel, the fleet and the firewall were all perfectly healthy.
+            # The firewall was never the problem: reaching ES by ClusterIP returned 401
+            # (ES answering) while the same request by name returned curl exit 6.
+            #
+            # THIS COSTS NO DNS PRIVACY, which is the objection it looks like it invites.
+            # privoxy forwards with forward-socks5t -- the trailing "t" means tor performs
+            # the name resolution remotely -- so every crawled hostname, .onion and
+            # clearnet alike, is resolved inside the Tor network and never looked up
+            # locally. Even the fleet's readiness curl goes through the proxy. The pod
+            # therefore makes essentially no local public DNS queries; what it needs a
+            # resolver for is the in-cluster Elasticsearch name, which only CoreDNS knows.
+            - name: DNS_KEEP_NAMESERVER
+              value: "on"
             - name: VPN_PORT_FORWARDING
               value: "off"
             - name: FIREWALL_OUTBOUND_SUBNETS
