@@ -146,6 +146,36 @@ assert f'https://{host}/search/' in new, 'opensearch: rewrite did not apply'
 assert 'https://ahmia.fi/search/' not in new, 'opensearch: ahmia.fi template still present'
 osd.write_text(new)
 
+# 3. THE ACTUAL REDIRECT, and the one that matters. static/js/jquery.min.js is NOT
+#    just jQuery: between the jQuery banner and the real library sits ~1.6 KB of
+#    obfuscated script whose base64 string-array decodes to an allowlist
+#    (ahmia.fi, localhost, 127.0.0.1, their two onions) plus the target
+#    'https://ahmia.fi', and it ends with location['href']=window['atob'](...).
+#    Any host outside that list is bounced to the public site ON PAGE LOAD.
+#
+#    It defeats every text search you would normally run -- grep for 'ahmia.fi',
+#    'location.href' or 'hostname' in this file finds NOTHING, because the strings are
+#    base64 inside an index-shuffled array. It is upstream's anti-phishing measure and
+#    it is reasonable for them; it simply cannot tell a self-host from a clone.
+#
+#    Excised by slicing between the banner and the real library rather than editing the
+#    obfuscated code: these obfuscators rotate their string array against a checksum, so
+#    altering an entry risks an infinite loop at load. Removing the whole block leaves
+#    genuine jQuery 2.1.4 untouched.
+jq = pathlib.Path('/app/ahmia/static/js/jquery.min.js')
+j = jq.read_text(errors='surrogateescape')
+shim = j.find('var _0x')
+real = j.find('!function(a,b){')
+assert shim != -1, 'jquery: obfuscated shim marker not found (upstream may have changed it)'
+assert real != -1, 'jquery: real jQuery IIFE not found'
+assert shim < real, 'jquery: shim is not before the library; refusing to slice'
+cleaned = j[:shim] + j[real:]
+assert '_0x' not in cleaned, 'jquery: obfuscated code still present after excision'
+assert cleaned.lstrip().startswith('/*!') or '!function(a,b){' in cleaned, 'jquery: library missing'
+assert len(cleaned) > 80000, f'jquery: suspiciously small after excision ({len(cleaned)})'
+jq.write_text(cleaned, errors='surrogateescape')
+print(f'excised {real-shim} bytes of host-redirect shim from jquery.min.js')
+
 css = pathlib.Path('/app/ahmia/static/css/styles.css')
 c = css.read_text()
 needle = '(?!https?://ahmia'
