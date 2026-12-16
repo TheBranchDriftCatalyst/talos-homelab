@@ -1,0 +1,130 @@
+---
+# A Tor hidden service in front of any in-cluster Service.
+#
+# WHAT THIS DOES NOT OWN, and why it is the most important thing here: the identity PVC.
+# The .onion address is DERIVED from hs_ed25519_secret_key and cannot be reissued. Every
+# other object this composite emits is disposable at ~60s of downtime. Adoption of a
+# hand-written object by provider-kubernetes is unproven anywhere in this repo, and the
+# provider defaults to a Delete-capable management policy -- so the one unrecoverable
+# object stays with the consumer. spec.identity.claimName is required with no default.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: catalystonionapps.net.catalyst.io
+spec:
+  group: net.catalyst.io
+  scope: Namespaced
+  names:
+    kind: CatalystOnionApp
+    plural: catalystonionapps
+  defaultCompositionRef:
+    name: catalyst-onion-app
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [backend, identity, vpn, clientAuth]
+              properties:
+                backend:
+                  type: object
+                  required: [service, port, selector]
+                  description: >-
+                    The Service this onion fronts. A Service, never localhost: the tor
+                    daemon runs in its own pod, because a Composition emits whole objects
+                    and cannot inject a container into another controller's Deployment.
+                  properties:
+                    service:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+                    port:
+                      type: integer
+                      minimum: 1
+                      maximum: 65535
+                    selector:
+                      type: object
+                      additionalProperties: {type: string}
+                      description: Labels of the backend pods, for the ingress lockdown policy.
+                identity:
+                  type: object
+                  required: [claimName]
+                  description: >-
+                    The PVC holding the hidden-service identity. REQUIRED with no default:
+                    this composite deliberately never creates, adopts or deletes it.
+                  properties:
+                    claimName:
+                      type: string
+                      maxLength: 253
+                      pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+                    subPath:
+                      type: string
+                      default: onion
+                      maxLength: 63
+                      description: >-
+                        HiddenServiceDir, as a CHILD of the mount. Never the mount root --
+                        the NFS provisioner creates that owned by root and fsGroup grants
+                        access without ownership, so tor refuses to start with "not owned
+                        by this user (tor, 100) but by root (0)".
+                vpn:
+                  type: object
+                  required: [secretRef]
+                  description: >-
+                    REQUIRED, and there is no way to opt out. Measured on this network: 3 of
+                    4 Tor directory authorities are unreachable from a pod with no tunnel
+                    while 4 of 4 ordinary hosts succeed, and tor then sits at "Bootstrapped
+                    5% (conn)" with NO error logged. An onion app without a tunnel is one
+                    that silently never publishes.
+                  properties:
+                    secretRef:
+                      type: object
+                      required: [name, key]
+                      description: >-
+                        An EXISTING key minted by a VPNConsumer. This composite never mints
+                        one: a ProtonVPN key is one live session, so a second holder
+                        silently steals another workload's tunnel.
+                      properties:
+                        name: {type: string, maxLength: 253}
+                        key: {type: string, maxLength: 253}
+                    controlPort:
+                      type: integer
+                      default: 8000
+                      minimum: 1
+                      maximum: 65535
+                clientAuth:
+                  type: object
+                  required: [mode]
+                  description: >-
+                    REQUIRED with no default. An empty authorized_clients/ makes tor publish
+                    a descriptor any client can decrypt, so the service becomes public
+                    SILENTLY -- the choice has to be written down.
+                  properties:
+                    mode:
+                      type: string
+                      enum: [Public, Authorized]
+                    clients:
+                      type: array
+                      maxItems: 20
+                      items:
+                        type: object
+                        required: [name, publicKey]
+                        properties:
+                          name:
+                            type: string
+                            maxLength: 63
+                            pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+                          publicKey:
+                            type: string
+                            maxLength: 80
+                            pattern: '^descriptor:x25519:[A-Z2-7]{52}$'
+                            description: >-
+                              PUBLIC half only, committed deliberately the way an
+                              authorized_keys entry is. Private halves are generated on the
+                              operator machine -- no image in this stack carries openssl or
+                              base32 (measured), and an earlier attempt to generate in an
+                              initContainer CrashLooped a live site for twenty minutes.
