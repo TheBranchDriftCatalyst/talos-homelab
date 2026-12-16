@@ -16,6 +16,29 @@
 #   - Secret: the provider wiring deliberately grants no rights to them.
 #   - Job: a Job spec is immutable, so a composed Job wedges permanently on the first spec
 #     change -- Crossplane has no BeforeHookCreation.
+#
+# THE PER-INSTANCE LABEL, `catalyst.io/onion-app: <XR name>`, is the one design decision
+# three separate things depend on, so it is designed ONCE here rather than three times
+# below:
+#   - the Deployment's spec.selector.matchLabels -- a REQUIRED field; without it the
+#     Deployment is rejected outright with "spec.selector: Required value" and the pod
+#     never exists (the composite renders four Objects and produces three live ones);
+#   - the Deployment's spec.template.metadata.labels -- must equal the selector or the
+#     API server rejects it with "`selector` does not match template `labels`";
+#   - the NetworkPolicy's spec.podSelector -- an ABSENT podSelector is not "no filter",
+#     it is `{}`, which selects EVERY pod in the namespace and ingress-isolates the
+#     backend Service's own pods along with the onion pod.
+# It is deliberately NOT app.kubernetes.io/name: that key is shared with hand-written
+# workloads in the same namespaces (tor-onion-site uses it), and a per-instance selector
+# must not be able to reach another controller's pods. app.kubernetes.io/name is still
+# set on the pod template for dashboards/log pipelines, but nothing SELECTS on it.
+#
+# NAME COLLISION, deliberately unguarded and therefore written down: every composed
+# object's name derives purely from the XR name, so a CatalystOnionApp named
+# `tor-onion-site` in namespace `tor-onion` would try to own the hand-written Deployment
+# and NetworkPolicy of the live reference site -- whose identity key cannot be reissued.
+# Crossplane will not adopt them (provider-kubernetes reports an ownership conflict), but
+# do not test that theory on the live onion: name the migrated claim something else.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -115,6 +138,11 @@ spec:
                     # authorized_clients/ is then explicit in git rather than being the
                     # absence of a file -- the difference between a deliberately public
                     # service and one that went public because something was missed.
+                    #
+                    # EMPTY BASE, one key ADDED PER CLIENT by the slot patches below.
+                    # Under Public (and under Authorized before CEL admits it) no slot
+                    # patch resolves, so this stays `{}` -- which is the honest rendering
+                    # of "no client is authorised", not a rendering bug.
                     data: {}
             patches:
               - type: FromCompositeFieldPath
@@ -126,6 +154,96 @@ spec:
               - type: FromCompositeFieldPath
                 fromFieldPath: metadata.namespace
                 toFieldPath: spec.forProvider.manifest.metadata.namespace
+
+              # ---- the client-auth gate, actually rendered ------------------------------
+              # WITHOUT THESE, `mode: Authorized` and `mode: Public` render BYTE-IDENTICAL
+              # objects: the operator is forced by the CEL rule to supply real x25519
+              # public keys -- which reads as proof the gate is enforced -- and tor then
+              # finds an EMPTY authorized_clients/ and publishes a descriptor that ANY
+              # client can decrypt. A silently public onion is the exact failure this
+              # whole abstraction exists to prevent, so the keys have to reach the disk.
+              #
+              # ONE PATCH PER SLOT, up to spec.clientAuth.clients' maxItems of 20.
+              # function-patch-and-transform has no loop and toFieldPath cannot contain a
+              # value read from the composite, so `data["<client name>.auth"]` -- the
+              # obvious shape -- is not expressible: the KEY would have to come from
+              # clients[i].name. Index-named slots are the expressible equivalent, and
+              # cost nothing, because tor reads EVERY *.auth file in authorized_clients/
+              # and never looks at the filename. clients[i].name stays the operator's
+              # identifier for the entry in git; the slot number is its position.
+              #
+              # Out-of-range indices resolve to NotFound, and FromCompositeFieldPath's
+              # default policy (Optional) SKIPS a patch whose source is NotFound rather
+              # than erroring -- so slot N exists in the rendered ConfigMap if and only if
+              # clients[N] exists on the claim. Nothing is left on a placeholder and no
+              # empty key is emitted. All 20 are listed so a 20-client claim cannot
+              # silently lose its last entries; a truncating render is the same public-
+              # onion bug through a different door.
+              #
+              # The value is clients[i].publicKey VERBATIM. The XRD pattern is
+              # ^descriptor:x25519:[A-Z2-7]{52}$ -- the prefix tor wants is already in the
+              # field, so prefixing it again here would write
+              # descriptor:x25519:descriptor:x25519:... and tor would reject the file.
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[0].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-00.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[1].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-01.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[2].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-02.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[3].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-03.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[4].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-04.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[5].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-05.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[6].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-06.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[7].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-07.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[8].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-08.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[9].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-09.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[10].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-10.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[11].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-11.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[12].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-12.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[13].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-13.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[14].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-14.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[15].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-15.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[16].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-16.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[17].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-17.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[18].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-18.auth"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.clientAuth.clients[19].publicKey
+                toFieldPath: spec.forProvider.manifest.data["client-19.auth"]
 
           # ---- 3. Deployment -- gluetun + tor ----------------------------------------
           - name: deployment
@@ -149,8 +267,22 @@ spec:
                       # identity key is the single thing that must never happen, and a
                       # rolling update would briefly do exactly that.
                       strategy: {type: Recreate}
+                      # REQUIRED FIELD. Omitting it does not default: the API server
+                      # rejects the whole Deployment with "spec.selector: Required value"
+                      # plus "`selector` does not match template `labels`", so the Object
+                      # wrapper exists and reports its manifest's kind while NO Deployment
+                      # is ever created. Patched per-instance -- see the header.
+                      selector:
+                        matchLabels:
+                          catalyst.io/onion-app: PLACEHOLDER
                       template:
                         metadata:
+                          # MUST EQUAL spec.selector.matchLabels above, or the Deployment
+                          # is rejected. app.kubernetes.io/name is extra, for log/metric
+                          # pipelines; nothing selects on it (see the header).
+                          labels:
+                            catalyst.io/onion-app: PLACEHOLDER
+                            app.kubernetes.io/name: PLACEHOLDER
                           annotations:
                             # NOT OPTIONAL. velero-weekly-full runs includedNamespaces ['*']
                             # with defaultVolumesToFsBackup false -- which IS the
@@ -172,9 +304,20 @@ spec:
                               image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
                               command: [sh, -ec]
                               args:
+                                # THE TERMINATION MESSAGE IS THE DIGEST, not a log line.
+                                # The operator reads this file verbatim as the sha256 of
+                                # the catalog the pod booted with; a literal string like
+                                # "catalog staged" is accepted and then rendered as the
+                                # digest, so the coverage card shows a receipt that
+                                # identifies nothing and matches no known catalog.
+                                # Copied from tor-onion-site/deployment.yaml:56-61.
                                 - |
-                                  gzip -dc /catalog/servers.json.gz > /gluetun/servers.json
-                                  echo "catalog staged" > /dev/termination-log
+                                  cp -f /catalog/servers.json.gz /gluetun/input.gz
+                                  gzip -dc /gluetun/input.gz > /gluetun/servers.json
+                                  test -s /gluetun/servers.json
+                                  sha256sum /gluetun/input.gz | cut -d ' ' -f1 > /dev/termination-log
+                                  test -s /dev/termination-log
+                                  rm -f /gluetun/input.gz
                               securityContext:
                                 runAsUser: 100
                                 runAsGroup: 101
@@ -187,13 +330,35 @@ spec:
                             - name: prepare-onion-dir
                               image: busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
                               command: [sh, -ec]
+                              env:
+                                # PATCHED from spec.identity.subPath. Hardcoding `onion`
+                                # here while torrc points at $D/<subPath> decouples the two
+                                # for any non-default subPath: tor would read an empty
+                                # directory it created itself, and -- now that the client
+                                # keys are actually rendered -- would find no
+                                # authorized_clients at all. Same public-onion failure,
+                                # different door. ONE source of truth for the subdirectory.
+                                - {name: ONION_SUBPATH, value: PLACEHOLDER}
                               args:
                                 - |
-                                  D=/var/lib/tor/data
-                                  mkdir -p "$D/onion/authorized_clients"
-                                  chmod 0700 "$D" "$D/onion"
-                                  cp /clients/*.auth "$D/onion/authorized_clients/" 2>/dev/null || true
-                                  echo "onion dir staged 0700"
+                                  D=/var/lib/tor/data/$ONION_SUBPATH
+                                  mkdir -p "$D/authorized_clients"
+                                  # chmod the DataDirectory and the HiddenServiceDir, never
+                                  # the mount root: the NFS root is root-owned and fsGroup
+                                  # grants access without ownership, so chmod on it fails.
+                                  chmod 0700 /var/lib/tor/data "$D"
+                                  # COPY EVERY KEY OR DIE. `cp ... || true` turns a failed
+                                  # copy under mode=Authorized into an empty
+                                  # authorized_clients/, which is a PUBLIC onion -- silently,
+                                  # with the manifest still claiming otherwise. sh -ec means
+                                  # a cp that fails aborts the pod instead.
+                                  n=0
+                                  for f in /clients/*.auth; do
+                                    [ -e "$f" ] || break   # glob unmatched: Public, no clients
+                                    cp "$f" "$D/authorized_clients/"
+                                    n=$((n + 1))
+                                  done
+                                  echo "onion dir staged 0700 with $n authorized client(s)"
                               securityContext:
                                 runAsUser: 100
                                 runAsGroup: 101
@@ -209,15 +374,11 @@ spec:
                               securityContext:
                                 capabilities: {add: [NET_ADMIN]}
                               env:
-                                - {name: VPN_SERVICE_PROVIDER, value: custom}
-                                - {name: VPN_TYPE, value: wireguard}
-                                - {name: HTTPPROXY, value: "on"}
-                                - {name: FIREWALL_INPUT_PORTS, value: "8000,8888"}
-                                - {name: FIREWALL_OUTBOUND_SUBNETS, value: "10.244.0.0/16,10.96.0.0/12"}
-                                # MANDATORY the moment HiddenServicePort names a Service.
-                                # gluetun rewrites resolv.conf to 1.1.1.1 otherwise and no
-                                # *.svc name resolves at all.
-                                - {name: DNS_KEEP_NAMESERVER, value: "on"}
+                                # FIRST, AND DELIBERATELY SO. Two patches address this entry
+                                # by INDEX (env[0]); keeping it at the head means appending
+                                # any future setting cannot silently shift the secret
+                                # reference onto another variable.
+                                #
                                 # MANDATORY -- carried forward from Task 4. The XRD declares
                                 # spec.vpn.secretRef required with no default; without this,
                                 # gluetun gets no WireGuard key and can never authenticate to
@@ -227,6 +388,56 @@ spec:
                                     secretKeyRef:
                                       name: PLACEHOLDER
                                       key: PLACEHOLDER
+                                # protonvpn, NEVER custom. `custom` is not a neutral default:
+                                # it requires VPN_ENDPOINT_IP, VPN_ENDPOINT_PORT,
+                                # WIREGUARD_PUBLIC_KEY and WIREGUARD_ADDRESSES, none of which
+                                # this XRD can even express, and it BYPASSES the servers.json
+                                # catalog that the gluetun-catalog init container exists to
+                                # stage -- so the tunnel the XRD documents as mandatory could
+                                # never come up. Every other gluetun consumer in this repo
+                                # uses protonvpn (tor-onion-site/deployment.yaml:154,
+                                # vpn-gateway/tor-browser.yaml:179, secure-webtop.yaml:61,
+                                # arr-stack/base/qbittorrent/deployment.yaml:263).
+                                - {name: VPN_SERVICE_PROVIDER, value: protonvpn}
+                                - {name: VPN_TYPE, value: wireguard}
+                                # The proxy IS the health check. The operator probes an
+                                # outbound-only consumer with EgressProxy -- a request sent
+                                # THROUGH this gluetun's own proxy on 8888. With it off there
+                                # is nothing to send through and the row reads ProbeFailed
+                                # over a healthy tunnel.
+                                - {name: HTTPPROXY, value: "on"}
+                                - {name: HTTPPROXY_LISTENING_ADDRESS, value: ":8888"}
+                                - {name: DOT, value: "off"}
+                                # An onion service never accepts an inbound connection -- it
+                                # builds circuits OUT to introduction points -- so a forwarded
+                                # port is an unused hole and one more thing to churn.
+                                - {name: VPN_PORT_FORWARDING, value: "off"}
+                                - {name: FIREWALL_INPUT_PORTS, value: "8000,8888"}
+                                - {name: FIREWALL_OUTBOUND_SUBNETS, value: "10.244.0.0/16,10.96.0.0/12"}
+                                # MANDATORY the moment HiddenServicePort names a Service.
+                                # gluetun rewrites resolv.conf to 1.1.1.1 otherwise and no
+                                # *.svc name resolves at all.
+                                - {name: DNS_KEEP_NAMESERVER, value: "on"}
+                                # ALL THREE REQUIRED for the operator to see this tunnel at
+                                # all; without them protonvpn-cert-manager reports "gluetun is
+                                # not running; nothing to probe" over a tunnel that is up and
+                                # carrying traffic -- an amber row for a working VPN.
+                                #   0.0.0.0 -- bind every interface, not just loopback
+                                #   auth off -- newer gluetun requires auth by default and the
+                                #               operator sends none, so it gets 401 and reads
+                                #               the tunnel as absent
+                                # Copied from tor-onion-site/deployment.yaml:200-205, which is
+                                # green for exactly this reason.
+                                - {name: HTTP_CONTROL_SERVER_ADDRESS, value: "0.0.0.0:8000"}
+                                - {name: HTTP_CONTROL_SERVER_AUTH, value: "false"}
+                                - {name: HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE, value: '{"auth":"none"}'}
+                                - {name: LOG_LEVEL, value: info}
+                              # The NAMED control port, which matters to the operator and not
+                              # to gluetun: protonvpn-cert-manager finds the tunnel through
+                              # it. Dropping it gives the same "gluetun is not running"
+                              # amber row as dropping the three envs above.
+                              ports:
+                                - {name: control, containerPort: 8000, protocol: TCP}
                               volumeMounts:
                                 - {name: gluetun-servers, mountPath: /gluetun}
                             - name: tor
@@ -286,14 +497,32 @@ spec:
                 transforms:
                   - type: string
                     string: {type: Format, fmt: "%s-onion-clients"}
-              # gluetun is containers[0]; WIREGUARD_PRIVATE_KEY is env[6], the last entry
-              # added above. Carried forward from Task 4 -- see the env entry's comment.
+              # gluetun is containers[0]; WIREGUARD_PRIVATE_KEY is env[0], deliberately the
+              # FIRST entry so appending a setting cannot shift it. Carried forward from
+              # Task 4 -- see the env entry's comment.
               - type: FromCompositeFieldPath
                 fromFieldPath: spec.vpn.secretRef.name
-                toFieldPath: spec.forProvider.manifest.spec.template.spec.containers[0].env[6].valueFrom.secretKeyRef.name
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name
               - type: FromCompositeFieldPath
                 fromFieldPath: spec.vpn.secretRef.key
-                toFieldPath: spec.forProvider.manifest.spec.template.spec.containers[0].env[6].valueFrom.secretKeyRef.key
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.key
+              # THE PER-INSTANCE LABEL. Three patches, one design -- see the file header.
+              # selector and template labels must be EQUAL or the API server rejects the
+              # Deployment outright and no pod is ever created.
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.manifest.spec.selector.matchLabels["catalyst.io/onion-app"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.manifest.spec.template.metadata.labels["catalyst.io/onion-app"]
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.manifest.spec.template.metadata.labels["app.kubernetes.io/name"]
+              # prepare-onion-dir is initContainers[1]; ONION_SUBPATH is its only env. Keeps
+              # the staged directory and torrc's HiddenServiceDir on one value.
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.identity.subPath
+                toFieldPath: spec.forProvider.manifest.spec.template.spec.initContainers[1].env[0].value
 
           # ---- 4. NetworkPolicy -- closes the gluetun control-API key disclosure ----
           - name: control-policy
@@ -316,6 +545,19 @@ spec:
                         catalyst.io/composition: catalyst-onion-app
                         catalyst.io/managed-by: crossplane
                     spec:
+                      # SCOPED TO THIS INSTANCE'S POD ONLY. An absent podSelector is NOT
+                      # "no filter": kubectl explain says it "defaults to an empty
+                      # selector... matches all pods in the policy's namespace", so this
+                      # policy would ingress-isolate EVERY pod in the claim's namespace --
+                      # including the backend Service's own pods, which live there by
+                      # design -- and allow them nothing but vpn-gateway on 8000/8888.
+                      # The onion would then serve nothing even with everything else right.
+                      # Scoped the same way the hand-written reference is
+                      # (tor-onion-site/networkpolicy.yaml:24-26), on the per-instance
+                      # label rather than the shared app.kubernetes.io/name. Patched below.
+                      podSelector:
+                        matchLabels:
+                          catalyst.io/onion-app: PLACEHOLDER
                       policyTypes: [Ingress]
                       ingress:
                         # Closes a real disclosure: with HTTP_CONTROL_SERVER_AUTH=false an
@@ -341,3 +583,9 @@ spec:
               - type: FromCompositeFieldPath
                 fromFieldPath: metadata.namespace
                 toFieldPath: spec.forProvider.manifest.metadata.namespace
+              # Must resolve to the SAME value as the Deployment's pod-template label, or
+              # the policy selects nothing -- and a policy that selects nothing is
+              # indistinguishable from one that works.
+              - type: FromCompositeFieldPath
+                fromFieldPath: metadata.name
+                toFieldPath: spec.forProvider.manifest.spec.podSelector.matchLabels["catalyst.io/onion-app"]
