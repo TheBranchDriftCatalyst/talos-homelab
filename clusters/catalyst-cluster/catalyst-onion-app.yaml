@@ -1,0 +1,20 @@
+---
+# The CatalystOnionApp XRD + Composition. Composes an in-cluster Deployment + two
+# ConfigMaps + a NetworkPolicy via provider-kubernetes to turn a Service into a Tor
+# hidden service — kept separate from the AWS providers like its siblings.
+#
+# Depends on provider-kubernetes being installed, since every composed resource here is
+# a kubernetes.crossplane.io Object. That provider is owned by the `crossplane-demo`
+# Kustomization (verified via the provider's kustomize.toolkit.fluxcd.io/name label) —
+# there is NO Kustomization called `crossplane`; core is installed by a HelmRelease of
+# that name, which is not a valid dependsOn target and would block this forever.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: catalyst-onion-app, namespace: flux-system}
+spec:
+  interval: 30m
+  path: ./infrastructure/base/catalyst-onion-app
+  prune: true
+  sourceRef: {kind: GitRepository, name: flux-system}
+  dependsOn: [{name: crossplane-demo}]
+  timeout: 5m
