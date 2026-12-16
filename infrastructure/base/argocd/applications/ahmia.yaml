@@ -1,0 +1,101 @@
+---
+# ============================================================================
+#  REFERENCE COPY ONLY -- THIS FILE IS NOT APPLIED FROM THIS REPO.
+#
+#  It is deliberately NOT listed in kustomization.yaml, so `kustomize build k8s/vpn`
+#  does not emit it and ArgoCD will never self-manage from here.
+#
+#  TO ACTIVATE: copy this file to talos-homelab as
+#      infrastructure/base/argocd/applications/ahmia.yaml
+#  and ADD THE FILENAME to infrastructure/base/argocd/applications/kustomization.yaml.
+#  That resources: list is maintained BY HAND and is not globbed -- a file dropped in
+#  the directory without a line in the list is inert AND SILENT. Nothing errors,
+#  nothing warns, and the Application simply never appears in `argocd app list`.
+#
+#  WHY IT LIVES THERE AND NOT HERE: the house rule is strict -- Flux owns
+#  infrastructure, ArgoCD owns applications. An ArgoCD Application CR is infrastructure
+#  (it configures the GitOps controller), so it belongs to Flux. The thing it points at
+#  is the application, and that is this repo. An Application that deploys itself is also
+#  a bootstrap cycle with no owner.
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ahmia
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: ahmia
+    app.kubernetes.io/part-of: catalyst
+  annotations:
+    # Required for managedFieldsManagers in ignoreDifferences to take effect -- without
+    # it Argo does a legacy client-side diff that ignores managed-field ownership, and
+    # controller-owned fields still show as drift.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  info:
+    - name: Application
+      value: https://ahmia.talos00
+    - name: Upstream
+      value: https://github.com/ahmia
+
+  source:
+    # TODO: confirm the remote. The repo was git-initialised with NO remote configured at
+    # the time this was written. If it lands on Forgejo instead of GitHub, the URL becomes
+    # the Forgejo one AND the app needs the forgejo-repo-creds prefix credential, the same
+    # one scene-engine / dev-overlay / system-graph already use.
+    repoURL: http://forgejo.forgejo.svc.cluster.local:3000/panda/ahmia.git
+    targetRevision: main
+    path: k8s/vpn
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: vpn
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+
+    syncOptions:
+      # CreateNamespace=true IS A SAFETY NET, NOT THE PLAN. It creates `vpn` WITHOUT the
+      # pod-security labels, and a default-baseline namespace REJECTS the crawler pod
+      # (gluetun needs NET_ADMIN; baseline permits adding only NET_BIND_SERVICE). Declare
+      # the namespace in talos-homelab's infrastructure/base/namespaces/ with PSA
+      # enforce/audit/warn = privileged BEFORE the first sync. See ../README.md.
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - ServerSideApply=true
+
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+
+  ignoreDifferences:
+    # ESO injects conversionStrategy / decodingStrategy / metadataPolicy into
+    # spec.data[].remoteRef that are not in git.
+    - group: external-secrets.io
+      kind: ExternalSecret
+      jqPathExpressions:
+        - .spec.data[].remoteRef.conversionStrategy
+        - .spec.data[].remoteRef.decodingStrategy
+        - .spec.data[].remoteRef.metadataPolicy
+    # CROSSPLANE WRITES INTO THE CLAIM'S OWN spec. Confirmed on the live object: it adds
+    # spec.crossplane (compositionRef, compositionRevisionRef, compositionUpdatePolicy,
+    # resourceRefs) and the XRD defaults spec.homepage.enabled and spec.homepage.instance.
+    # Without these entries selfHeal fights Crossplane forever -- the app oscillates
+    # between Synced and OutOfSync and every reconcile re-renders the IngressRoutes.
+    - group: net.catalyst.io
+      kind: CatalystWebSecureIngress
+      jqPathExpressions:
+        - .spec.crossplane
+        - .spec.homepage.enabled
+        - .spec.homepage.instance
