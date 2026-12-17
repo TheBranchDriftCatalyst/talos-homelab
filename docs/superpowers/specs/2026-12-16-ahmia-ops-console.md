@@ -108,8 +108,18 @@ This is not a styling preference, and it is not merely a consequence of "no Java
   cluster's logs. The server builds every query from fixed templates; the client cannot
   influence one.
 
-Enforced by a test asserting the rendered page contains no datasource hostname, no
-`loki`/`elasticsearch` URL, and no `<script>` — not by reviewer vigilance.
+Enforced by tests, not by reviewer vigilance: the rendered page must contain no datasource
+hostname, no `loki`/`elasticsearch` URL, no port and no tenant header.
+
+**Refined 2026-12-17, because the original wording was impossible.** This section first said
+the page must contain no `<script>` at all. It cannot: `core.html` is the whole site's
+shared layout and loads jQuery for every page, the ops console included. That script is
+**self-hosted through `{% static %}`**, not a CDN, so it makes no external request and
+contacts no data source — D5's actual requirement is intact. The testable form is therefore
+narrower and true: **`ops.html` itself introduces no `<script>`**, asserted against the
+template's own source rather than the rendered page. A constraint stated so broadly that no
+implementation can satisfy it gets quietly dropped, which is worse than a narrower one that
+is actually checked.
 
 ### D6. Every panel states its own staleness
 
