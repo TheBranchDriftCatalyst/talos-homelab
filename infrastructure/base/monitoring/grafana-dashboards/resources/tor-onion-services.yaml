@@ -1,0 +1,37 @@
+---
+# Tor Onion Services — the two hidden services this cluster publishes.
+#
+# WHAT IT READS. There is no tor exporter anywhere in this cluster and no metric whose name
+# contains "tor" or "onion" (checked against Mimir's full __name__ list: 11,925 names, zero
+# matches). So bootstrap state, introduction activity and circuit counts come out of the tor
+# containers' own stdout via Loki, and everything real-time comes from
+# protonvpn-cert-manager (protonvpn_*), kube-state-metrics and cadvisor.
+#
+# WHY NOT ops-security. It sits in ops-network next to vpn-gateway and protonvpn-keyboard
+# because that is where an operator debugging an onion already is: on this network three of
+# four Tor directory authorities are IP-blocked upstream, so the first question for any onion
+# fault is "is the VPN carrying the guard traffic", and the panels that answer it are in those
+# two dashboards.
+#
+# DISCLOSURE. Panel 1 is a text panel, not decoration: it records that tor-onion-site's
+# address is printed in full (its authorized_clients/ is empty, so it is public by
+# construction) while ahmia's is truncated to prefix+suffix (it runs v3 client authorization,
+# and a dashboard that publishes the address spends the one property that choice bought). The
+# reasoning is written INTO the dashboard so the next person inherits the decision rather
+# than re-litigating it. Do not "complete" the truncated address here.
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  name: tor-onion-services
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/component: dashboard
+    dashboard-category: network
+spec:
+  folderRef: ops-network
+  instanceSelector:
+    matchLabels:
+      dashboards: 'grafana'
+  configMapRef:
+    name: dashboard-tor-onion-services
+    key: tor-onion-services.json

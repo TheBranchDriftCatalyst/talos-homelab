@@ -1,0 +1,2362 @@
+{
+  "uid": "tor-onion-services",
+  "title": "Tor Onion Services",
+  "description": "The two Tor hidden services this cluster publishes: tor-onion-site (public) and ahmia (v3 client auth). No tor exporter exists, so bootstrap state, introduction activity and circuit counts are extracted from the tor containers' own stdout via Loki; everything real-time comes from protonvpn-cert-manager, kube-state-metrics and cadvisor. Read the first panel before using the rest \u2014 it records which address is published here in full and why the other is not, and names what this dashboard deliberately cannot tell you.",
+  "tags": [
+    "tor",
+    "onion",
+    "vpn",
+    "privacy",
+    "ops",
+    "network"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "templating": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "ProtonVPN Key Board",
+      "type": "dashboards",
+      "tags": [
+        "protonvpn"
+      ],
+      "asDropdown": false,
+      "icon": "external link",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": false,
+      "tooltip": "",
+      "url": ""
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Read this first \u2014 addresses, and what is deliberately absent",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "h": 15,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "options": {
+        "mode": "markdown",
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "## Two onion services, one of them deliberately not written here in full\n\n| service | namespace | pod / container | address as shown below |\n|---|---|---|---|\n| `tor-onion-site` (catalyst placeholder, nginx) | `tor-onion` | `tor-onion-site-*` / `tor` | `hxmpnvgaiqrjokufafk56kgda63iqh247e2fbo2r2br3wvt5jahcytyd.onion` |\n| `ahmia` (Tor search, Django) | `vpn` | `ahmia-crawler-*` / `tor` | `qzvowhta`\u203944 chars elided\u203a`u5ad.onion` \u2014 **truncated on purpose** |\n\n### Why the ahmia address is truncated and the other one is not\n\n`tor-onion-site` has an **empty `authorized_clients/`**, so its descriptor is published for\nanyone and the address resolves for anyone. It is already public by construction \u2014 printing\nit here discloses nothing that visiting it would not.\n\n`ahmia` runs **v3 client authorization**. Tor will not publish a descriptor that an\nunauthorized client can decrypt, so the address simply does not resolve without a listed\nkey. \"Invisible to anyone enumerating onions\" is the property that was bought by choosing\nclient auth over a login page, and it is the only property a dashboard can spend.\n\nThe deciding argument is **not** the Grafana ACL. Authentik in front of Grafana is real, but\nthis dashboard's JSON also lives in `infrastructure/base/monitoring/grafana-dashboards/json/`\nand in a ConfigMap in the `monitoring` namespace \u2014 both of which are readable far more widely\nthan the `vpn` namespace where the address lives today, and git history is append-only and\npermanent. So the full address goes in neither.\n\nTruncation keeps the fact an operator actually checks \u2014 *is this still the same address?* \u2014\nbecause 8 characters of base32 pin the identity against the real value, while a prefix cannot\nbe completed into a working address (the remainder is a public key, not a password; a vanity\nmatch would be a different service). **The full value lives in the `ahmia-onion-address`\nConfigMap in `vpn`, in 1Password, and nowhere else.** Leaking it would not grant access on its\nown \u2014 the client key is still required \u2014 which is exactly why truncating costs nothing.\n\n### What this dashboard cannot tell you\n\nThere is **no reachability check**. Nothing in the cluster fetches either `.onion` over Tor on\na schedule, so no panel here answers \"can a visitor load the site right now\". The closest live\nproxies are the serving-path panels (nginx's own `127.0.0.1:8080` exec probe for `tor-onion-site`,\nand ready endpoints behind `ahmia-site` for ahmia) plus the VPN panels \u2014 a pod can be `Running`\nand `1/1` with all of those green and still publish nothing. Descriptor publication is logged\nonly at tor's `info` level and this fleet runs `Log notice`, so it is not visible either.\n"
+      }
+    },
+    {
+      "id": 3,
+      "type": "row",
+      "title": "Right now \u2014 the live signals (these are real-time metrics, not log forensics)",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 16
+      },
+      "panels": []
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "tor-onion \u00b7 VPN tunnel",
+      "description": "protonvpn-cert-manager's view of this consumer's gluetun sidecar. DOWN takes the onion with it: three of four Tor directory authorities are IP-blocked upstream of this network, so without the tunnel tor cannot bootstrap at all (it parks at 'Bootstrapped 5% (conn)').",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "protonvpn_tunnel_healthy{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=\"tor-onion\"}",
+          "refId": "A",
+          "legendFormat": "tunnel",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "ahmia \u00b7 VPN tunnel",
+      "description": "Same check for the ahmia consumer. Its gluetun sidecar lives in the ahmia-crawler pod, which is also where the hidden-service tor daemon runs \u2014 so one tunnel failure takes down both the crawl and the onion.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "protonvpn_tunnel_healthy{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=\"ahmia\"}",
+          "refId": "A",
+          "legendFormat": "tunnel",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "tor-onion \u00b7 egress verified",
+      "description": "Active EgressProxy probe: the operator sends a request THROUGH this consumer's own gluetun HTTP proxy on :8888 and checks it lands outside. Unlike 'tunnel healthy' this measures traffic actually leaving, not just a WireGuard handshake.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "protonvpn_probe_up{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=\"tor-onion\"}",
+          "refId": "A",
+          "legendFormat": "probe",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "ahmia \u00b7 egress verified",
+      "description": "Same EgressProxy probe for ahmia. Requires HTTPPROXY=on at :8888 with 8888 in FIREWALL_INPUT_PORTS; without those the probe reports failure over a perfectly healthy tunnel, so a red here is worth checking against the tunnel panel before believing it.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "protonvpn_probe_up{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=\"ahmia\"}",
+          "refId": "A",
+          "legendFormat": "probe",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "tor-onion \u00b7 nginx serving 127.0.0.1:8080",
+      "description": "nginx's readiness, which here is an EXEC probe (`wget http://127.0.0.1:8080/`) run inside the pod. That is the exact path tor uses \u2014 HiddenServicePort 80 -> 127.0.0.1:8080 \u2014 and there is no Service in front of nginx, so this is the only container-level evidence that the thing behind the onion answers. An httpGet probe here would read false because gluetun firewalls inbound on the pod IP.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "max(kube_pod_container_status_ready{job=\"kube-state-metrics\",namespace=\"tor-onion\",container=\"nginx\"})",
+          "refId": "A",
+          "legendFormat": "nginx",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NOT SERVING",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "SERVING",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 9,
+      "type": "stat",
+      "title": "ahmia \u00b7 site backends ready",
+      "description": "Ready addresses behind the `ahmia-site` Service. ahmia's torrc points HiddenServicePort at `ahmia-site:80` (a DIFFERENT pod from the tor daemon), so the Service having zero ready backends means the onion resolves and then serves nothing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 17
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "sum(kube_endpoint_address{job=\"kube-state-metrics\",namespace=\"vpn\",endpoint=\"ahmia-site\",ready=\"true\"}) or vector(0)",
+          "refId": "A",
+          "legendFormat": "ready",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "VPN tunnel throughput on tun0 \u2014 the circuits' only path out",
+      "description": "cadvisor, per POD, interface=tun0 (the WireGuard device gluetun builds). eth0 is deliberately excluded: in-cluster chatter flows there and would mask a dead tunnel. Flat zero on tun0 while the tunnel panels are green means the handshake survived but nothing is riding it \u2014 the shape the 'Bootstrapped 5%' failure takes once the tunnel itself stops lying.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 21
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "sum by(namespace,pod) (rate(container_network_transmit_bytes_total{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*\",interface=\"tun0\"}[$__rate_interval]))",
+          "refId": "A",
+          "legendFormat": "tx {{namespace}}/{{pod}}",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "sum by(namespace,pod) (rate(container_network_receive_bytes_total{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*\",interface=\"tun0\"}[$__rate_interval]))",
+          "refId": "B",
+          "legendFormat": "rx {{namespace}}/{{pod}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Memory working set as a fraction of the container limit",
+      "description": "tor is capped at 256Mi and nginx at 128Mi in tor-onion; the ahmia crawler runs a '-memfix' fork for a reason. A tor daemon OOM-killed mid-flight re-publishes its descriptor on restart, which is both a visible gap and needlessly conspicuous for a hidden service.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 21
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "max by(namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"}) / on(namespace,pod,container) group_left max by(namespace,pod,container) (kube_pod_container_resource_limits{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",resource=\"memory\"})",
+          "refId": "A",
+          "legendFormat": "{{namespace}}/{{pod}} \u00b7 {{container}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Tor bootstrap \u2014 the 'Bootstrapped 5%' failure, which the pod status cannot see",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Every tor daemon seen in 7d \u2014 last bootstrap level it reported",
+      "description": "LogQL over the tor containers' own stdout, because there is no tor exporter here and the pod reports 1/1 Ready at 5% exactly as it does at 100%. Lookback is a fixed 7d, NOT the dashboard range: tor logs its climb once at startup and then says nothing, so a range-scoped query goes blank on a daemon that has been up for days. Dead pods therefore stay in this list \u2014 that is the point, a 5% row next to a 100% row is the replacement history. Cross-reference the live pod name from the inventory table at the bottom.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 0,
+        "y": 30
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "last_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Bootstrapped\" | regexp \"Bootstrapped (?P<pct>[0-9]+)%\" | unwrap pct [7d]) by (namespace, pod)",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "mappings": [],
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 100
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last bootstrap %"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "last bootstrap %",
+              "Value #A": "last bootstrap %",
+              "namespace": "ns"
+            },
+            "indexByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Bootstrap climb in the selected window",
+      "description": "The same extraction as a series. EXPECT THIS EMPTY most of the time: points exist only while a tor daemon is actually bootstrapping, so no data here means nothing restarted in the window \u2014 not that bootstrap failed. A line that rises to 5 and then flatlines is the IP-reputation block; a line that reaches 100 in a few seconds is a healthy start.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 10,
+        "y": 30
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "max_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Bootstrapped\" | regexp \"Bootstrapped (?P<pct>[0-9]+)%\" | unwrap pct [5m]) by (namespace, pod)",
+          "refId": "A",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "queryType": "range",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Bootstrap failure signals per tor daemon, last 7 days",
+      "description": "Three counts of tor's own log lines, joined on pod. **warnings** = `[warn] Problem bootstrapping. Stuck at N% (conn)` \u2014 tor naming the failure itself, and the single highest-signal line in the fleet: relay connections are timing out, which on this network means the tunnel is not carrying the guard traffic. **relay conn failures** = `[warn] N connections have failed` \u2014 the same fault one level lower (TLS to the guard dying in connect()); it fires earlier and more often, so it is the better early indicator. **cold starts** = `Bootstrapped 0% (starting)`, one per tor process launch; more than one for a single pod means the tor container restarted inside a surviving pod, and for a hidden service every cold start is a descriptor re-publication. Blank cells are TRUE zeros: tor emits these lines whenever the condition holds, so a pod with cold starts and nothing else bootstrapped cleanly. Fixed 7d lookback, independent of the dashboard range.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Problem bootstrapping\" [7d]))",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"connections have failed\" [7d]))",
+          "refId": "B",
+          "legendFormat": "__auto",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Bootstrapped 0% (starting)\" [7d]))",
+          "refId": "C",
+          "legendFormat": "__auto",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "stuck warnings"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "red",
+                      "value": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "relay conn failures"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "green",
+                      "value": null
+                    },
+                    {
+                      "color": "orange",
+                      "value": 1
+                    },
+                    {
+                      "color": "red",
+                      "value": 10
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "stuck warnings|relay conn failures|cold starts"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 170
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "stuck warnings",
+              "Value #B": "relay conn failures",
+              "Value #C": "cold starts",
+              "namespace": "ns"
+            },
+            "indexByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "row",
+      "title": "Hidden-service activity \u2014 derived from tor's 6-hourly heartbeat, so it is coarse by design",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 46
+      },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "INTRODUCE2 cells received per heartbeat",
+      "description": "`Heartbeat: Our onion service received N v3 INTRODUCE2 cells` \u2014 a client asking an introduction point to connect. This is the ONLY evidence in the cluster that anyone reached either onion, and tor emits the line only when the count is non-zero, so a gap means 'no visitors in that 6h window', not 'broken'. ahmia is expected to be absent here: it is private and nothing holding a client key has visited it.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 47
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "sum by (namespace, pod) (last_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"INTRODUCE2\" | regexp \"received (?P<cells>[0-9]+) v3 INTRODUCE2\" | unwrap cells [6h]))",
+          "refId": "A",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "queryType": "range",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Circuits open",
+      "description": "From `Heartbeat: Tor's uptime is ... with N circuits open`. A healthy hidden service keeps a steady handful (3 introduction points plus directory and rendezvous circuits); a collapse toward zero while the process stays up is the tunnel going away underneath it.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 47
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "max by (namespace, pod) (last_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"circuits open\" | regexp \"with (?P<circ>[0-9]+) circuits open\" | unwrap circ [6h]))",
+          "refId": "A",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "queryType": "range",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "min",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Guard path-restriction notices (rate)",
+      "description": "`All current guards excluded by path restriction type 2; using an additional guard`. Benign in ones and twos \u2014 tor widening its guard set. A sustained climb means it keeps being pushed off its chosen guards, which on this network has meant the egress path, not the Tor network.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 47
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"excluded by path restriction\" [$__auto]))",
+          "refId": "A",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "queryType": "range",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 50,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "sum"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 20,
+      "type": "row",
+      "title": "VPN exit and gluetun \u2014 where both onions actually leave the house",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 55
+      },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "logs",
+      "title": "Exit location at each tunnel start (public IP withheld)",
+      "description": "gluetun's `Public IP address is ...` line, rewritten by `line_format` so the panel prints the country/city and not the exit IP \u2014 the geo is the operational fact (did we surface where the VPNConsumer asked: CH, IS or RO) and the IP is not needed to answer it. The raw line, IP included, is one click away in the gluetun container log if a specific Proton exit is ever suspected of being blocked. One entry per tunnel establishment, so this doubles as a rotation log.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "{namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"gluetun\"} |= \"Public IP address is\" | regexp \"Public IP address is [0-9a-fA-F.:]+ \\\\((?P<geo>[^)]*)\\\\)\" | line_format \"{{.namespace}} / {{.pod}}  exit: {{.geo}}\"",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "queryType": "range",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false
+      }
+    },
+    {
+      "id": 22,
+      "type": "table",
+      "title": "gluetun healthcheck-induced VPN restarts (7d)",
+      "description": "Count of `restarting VPN because it failed to pass the healthcheck`. gluetun tears the tunnel down and rebuilds it, which drops every live Tor circuit and forces a fresh bootstrap \u2014 so a pod with a high number here and a green tunnel right now was still intermittently dark. This is invisible in every pod-level signal: the container never restarts, so the restart counter stays at 0.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"gluetun\"} |= \"restarting VPN because it failed to pass the healthcheck\" [7d]))",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "queryType": "instant",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 3
+              },
+              {
+                "color": "red",
+                "value": 10
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tunnel rebuilds (7d)"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "tunnel rebuilds (7d)",
+              "Value #A": "tunnel rebuilds (7d)",
+              "namespace": "ns"
+            },
+            "indexByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Consecutive egress-probe failures",
+      "description": "protonvpn_probe_consecutive_failures. A single blip is noise; a staircase means the EgressProxy check has been failing continuously, and the operator will eventually rotate the server under it. Read together with the tunnel panel \u2014 this probe cannot distinguish 'tunnel down' from 'HTTP proxy misconfigured'.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 65
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "max by(consumer,mechanism) (protonvpn_probe_consecutive_failures{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=~\"tor-onion|ahmia\"})",
+          "refId": "A",
+          "legendFormat": "{{consumer}} \u00b7 {{mechanism}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Seconds since the operator last reconciled this consumer",
+      "description": "time() - protonvpn_consumer_last_reconcile_timestamp_seconds. A climbing line means protonvpn-cert-manager has stopped looking at this VPNConsumer, which makes every other protonvpn_* panel on this dashboard stale rather than wrong \u2014 check this before trusting a green tunnel.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 65
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "time() - max by(consumer) (protonvpn_consumer_last_reconcile_timestamp_seconds{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=~\"tor-onion|ahmia\"})",
+          "refId": "A",
+          "legendFormat": "{{consumer}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Server-rotation attempts, trailing 14d",
+      "description": "protonvpn_panel_rotation_attempts_14d by outcome. Each validated rotation is a deliberate tunnel teardown: tor-onion is on a 72h minInterval precisely because a hidden service that re-publishes its descriptor on every rotation is both briefly unreachable and needlessly conspicuous; ahmia is on 8h. A non-zero `failed` with a healthy tunnel usually means the candidate pool could not be placed, not that the tunnel broke.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 65
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "protonvpn_panel_rotation_attempts_14d{job=\"vpn-gateway/protonvpn-cert-manager\",consumer=~\"tor-onion|ahmia\"}",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "container": true,
+              "endpoint": true,
+              "instance": true,
+              "job": true,
+              "namespace": true,
+              "pod": true,
+              "service": true,
+              "exported_namespace": true
+            },
+            "renameByName": {
+              "Value": "attempts"
+            },
+            "indexByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "row",
+      "title": "Raw warning feed \u2014 read the earliest line, not the loudest one",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 72
+      },
+      "panels": []
+    },
+    {
+      "id": 27,
+      "type": "logs",
+      "title": "[warn] and [err] from both tor daemons",
+      "description": "Everything tor itself flagged, across tor-onion and vpn. Ordered newest-first, so when diagnosing a failure scroll DOWN to the first line of the episode: the later lines are usually consequences. Known shapes in this fleet \u2014 `Problem bootstrapping. Stuck at N%` (egress blocked), `N connections have failed` (guard TLS dying), `Unparseable address in hidden service port configuration` / `Reading config failed` (a torrc the templating got wrong \u2014 tor exits and the pod crash-loops), `Fixing permissions on directory authorized_clients` (tor correcting the client-auth dir on an NFS volume). SCOPED to the two real services, so the short-lived Crossplane test claims that also ran a tor container in `tor-onion` do not appear here. Empty means neither daemon warned in the selected window \u2014 the normal state on the 24h default; widen to 7d to reach the last episode.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki-v2"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 73
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki-v2"
+          },
+          "editorMode": "code",
+          "expr": "{namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |~ \"\\\\[(warn|err)\\\\]\" | line_format \"{{.namespace}}/{{.pod}}  {{__line__}}\"",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "queryType": "range",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "dedupStrategy": "none",
+        "enableLogDetails": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false
+      }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "Identity keys \u2014 the only unrecoverable thing on this dashboard",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 85
+      },
+      "panels": []
+    },
+    {
+      "id": 29,
+      "type": "text",
+      "title": "",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 86
+      },
+      "options": {
+        "mode": "markdown",
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "### The identity key is the only unrecoverable thing here\n\nLose `/var/lib/tor/data/onion/hs_ed25519_secret_key` and the address is gone permanently \u2014\nthere is no reissue and no way to prove continuity to anyone who bookmarked it. Both keys are\non `fatboy-nfs-appdata` rather than `local-path` *specifically* so Velero can reach them, but\nthe storage class is only half the wiring:\n\n* `velero-weekly-full` runs `includedNamespaces: ['*']` with **`defaultVolumesToFsBackup: false`**,\n  which is the annotation-opt-in path. A volume is captured only if its pod carries\n  `backup.velero.io/backup-volumes`.\n* `tor-onion-site` **carries it** (`tor-data`) \u2192 `tor-onion-data` is captured weekly.\n* `ahmia-crawler` **does not carry it** (verified on the live pod and the Deployment template) \u2192\n  **`ahmia-onion-data` is captured by nothing.** Its key exists in exactly one place.\n\nThe two Velero panels beside this note are the strongest thing Mimir can say and they are\nstill weaker than the claim above: they prove the *schedule* last succeeded, not that either\nvolume was in it. There is no per-volume Velero metric and `kube_pod_annotations` is not\ncollected by this cluster's kube-state-metrics, so the per-pod opt-in above cannot be put on a\npanel at all \u2014 it is asserted here, from the manifest, on purpose.\n"
+      }
+    },
+    {
+      "id": 30,
+      "type": "table",
+      "title": "Identity-key volumes",
+      "description": "The PVCs holding `hs_ed25519_secret_key`. Both are deliberately NOT on `local-path`: that class is node-pinned hostPath and Velero cannot back it up at all. Storage class being right is necessary and not sufficient \u2014 see the note to the left.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 10,
+        "x": 0,
+        "y": 95
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",persistentvolumeclaim=~\"tor-onion-data|ahmia-onion-data\"}",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pv"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "__name__": true,
+              "cluster": true,
+              "container": true,
+              "endpoint": true,
+              "instance": true,
+              "job": true,
+              "service": true,
+              "pod": true,
+              "Value": true,
+              "volumemode": true
+            },
+            "renameByName": {
+              "namespace": "ns",
+              "persistentvolumeclaim": "pvc",
+              "storageclass": "storage class",
+              "volumename": "pv"
+            },
+            "indexByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "type": "stat",
+      "title": "velero-weekly-full \u00b7 since last success",
+      "description": "Age of the newest successful run of the schedule that is SUPPOSED to carry tor-onion-data. It runs Sundays at 03:00, so anything past ~8 days means a run was missed. This does not prove the volume was in the backup \u2014 see the note on the left for what it actually proves.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 7,
+        "x": 10,
+        "y": 95
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "time() - max(velero_backup_last_successful_timestamp{job=\"velero\",schedule=\"velero-weekly-full\"})",
+          "refId": "A",
+          "legendFormat": "age",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 691200
+              },
+              {
+                "color": "red",
+                "value": 950400
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 32,
+      "type": "stat",
+      "title": "velero-weekly-full \u00b7 last status",
+      "description": "velero_backup_last_status for the schedule. 1 = the last run completed. A failed weekly run is the quiet way the tor-onion key stops being backed up without anything else changing.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 7,
+        "x": 17,
+        "y": 95
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "max(velero_backup_last_status{job=\"velero\",schedule=\"velero-weekly-full\"})",
+          "refId": "A",
+          "legendFormat": "status",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAILED",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 33,
+      "type": "row",
+      "title": "Inventory \u2014 which pods are live right now",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 102
+      },
+      "panels": []
+    },
+    {
+      "id": 34,
+      "type": "table",
+      "title": "Onion-service containers \u2014 ready and restarts",
+      "description": "The live roster. Use the pod names here to tell which rows in the 7d log tables above belong to the current generation and which are history. A restart count climbing on `tor` is the serious one: every tor restart re-publishes the descriptor. `gluetun` restarts at 0 while the rebuild table above is non-zero is normal and is exactly why that table exists.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 0,
+        "y": 103
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "sum by(namespace,pod,container) (kube_pod_container_status_ready{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"})",
+          "refId": "A",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "sum by(namespace,pod,container) (kube_pod_container_status_restarts_total{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"})",
+          "refId": "B",
+          "legendFormat": "__auto",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "mappings": [],
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "pod"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 330
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false,
+          "reducer": [
+            "sum"
+          ],
+          "countRows": false,
+          "fields": ""
+        }
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Time 1": true,
+              "Time 2": true,
+              "__name__": true,
+              "cluster": true,
+              "endpoint": true,
+              "instance": true,
+              "job": true,
+              "service": true,
+              "uid": true
+            },
+            "renameByName": {
+              "Value #A": "ready",
+              "Value #B": "restarts",
+              "namespace": "ns"
+            },
+            "indexByName": {}
+          }
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "type": "timeseries",
+      "title": "Pod age",
+      "description": "time() - kube_pod_start_time for the two onion-bearing pods. A young pod next to a 7d log table full of 5% rows is a replacement that has not been proven yet; an old pod means the bootstrap panels are reporting something that happened long ago.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 14,
+        "y": 103
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "time() - kube_pod_start_time{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*\"}",
+          "refId": "A",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "pointSize": 5,
+            "spanNulls": true,
+            "lineInterpolation": "linear",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}
