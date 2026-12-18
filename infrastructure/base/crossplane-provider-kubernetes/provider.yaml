@@ -1,9 +1,5 @@
 ---
-# provider-kubernetes install + RBAC (TALOS-ja5). MOVED here from the operators/crossplane dir:
-# these reference pkg.crossplane.io CRDs that only exist AFTER the Crossplane HelmRelease
-# reconciles, so they must live in a Kustomization that dependsOn `operators` (this demo does),
-# not alongside the HelmRelease (which made the operators Kustomization fail dry-run).
-#
+# Install after the Crossplane Helm release exposes its package CRDs.
 # DeploymentRuntimeConfig pins the provider controller SA name to "provider-kubernetes" so the
 # ClusterRoleBinding below can reference it deterministically (no hashed name, no manual step).
 apiVersion: pkg.crossplane.io/v1beta1
@@ -86,13 +82,8 @@ subjects:
 # AWS file, so the two stay independently reviewable. MRAPs are additive, so
 # several narrow policies compose exactly as intended.
 #
-# BOTH Object API groups are load-bearing, and they are not interchangeable:
-#   - kubernetes.crossplane.io      (cluster-scoped) — the crossplane-demo Object
-#   - kubernetes.m.crossplane.io    (namespaced)     — CatalystCNPGAppDB composes
-#     these, because Crossplane v2 requires a namespaced composite to compose
-#     namespaced resources (see infrastructure/xrd/catalyst-cnpg-appdb).
-# Dropping the namespaced one breaks every database that composite manages.
-#
+# Preserve both API groups for existing consumers. The Catalyst composites
+# use the namespaced kubernetes.m.crossplane.io Object API.
 # ObservedObjectCollection is omitted — nothing in this repo references it.
 apiVersion: apiextensions.crossplane.io/v1alpha1
 kind: ManagedResourceActivationPolicy
