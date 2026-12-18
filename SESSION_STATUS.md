@@ -2,7 +2,7 @@
 
 <!-- closeout:header -->
 
-**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-12-17
+**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-12-18
 **Pick up here:** `TALOS-noc2` (P0 — 122 of 123 local-NVMe volumes are hostPath and structurally invisible to Velero; the previous pointer `TALOS-fxo2.4` is closed) · **Deadline item:** none
 
 <!-- /closeout:header -->
@@ -53,6 +53,7 @@ that all say the same thing from different angles.
 | **Then — `TALOS-l36a`** | The analysis surface (link graph, pgvector at 1024 dims, clustering). Blocked on nothing; deliberately after the safety layer. |
 | **Explicitly not next — `TALOS-jsml`** | Moving pushed secrets to Bitwarden Secrets Manager. The SSM stopgap now restores byte-for-byte and is verified. Check first whether Secrets Manager is self-hostable separately from the password vault, and prove writes with a round-trip — the same assumption produced both the read-only 1Password PushSecret and the corrupted SSM one. |
 | **Explicitly not next — renaming the rest of `ahmia`** | Three PVCs, the ES StatefulSet, the registry repository paths, the ArgoCD app and the VPNConsumer credential key keep the old name **on purpose**. Each is load-bearing: the StatefulSet derives its PVC name, the ArgoCD finalizer cascades to PVCs, and the credential key names a live WireGuard session. |
+| **Parked — [directory refactor](docs/structure-refactor-project.md)** | Planning only. Resume with `TALOS-g6hk` to extract the shared Crossplane provider and repoint all four XRDs before retiring the demo. Track downloads namespace ownership in `TALOS-qbm2` and duplicate ExternalDNS CRD ownership in `TALOS-ouou`. |
 
 <!-- closeout:sessions -->
 
