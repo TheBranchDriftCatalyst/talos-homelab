@@ -1,23 +1,23 @@
 # Structure refactor proposal
 
-Planning only · 2026-12-17 · TALOS-xutk
+Initial inventory 2026-12-17 · TALOS-xutk · First migration completed 2026-12-18
 
-## Tracked work
+## Implemented on main
 
-| Beads | Priority | Scope | Completion check |
-|---|---|---|---|
-| TALOS-g6hk | P1 | Retire the entire Crossplane demo after extracting shared infrastructure (19, 36). | No demo path, Flux entry, demo resource or dependency remains. Provider and four shared APIs reconcile on upgrade and clean bootstrap. |
-| TALOS-qbm2 | P1 | Give the downloads namespace one owner (31) before grouping workloads (30). | Namespace UID, labels and PVCs survive. All four consumers are healthy and former owners release the Namespace. |
-| TALOS-ouou | P2 | Consolidate DNSEndpoint CRD ownership (37). | One authoritative definition supports bootstrap and upgrades. The CRD and existing records survive without recreation or DNS disruption. |
+| Beads | Result |
+|---|---|
+| TALOS-xs9x | Moved four Catalyst API packages to `infrastructure/xrd/`, four downloads workloads to `applications/downloads/`, OpenCharts to `applications/trading/opencharts/` and the admin UIs to `applications/infra-control/`. All 82 original Flux roots rendered identically during the path changes. |
+| TALOS-ouou | `bootstrap-crds` alone declares DNSEndpoint. ExternalDNS depends on it. The existing CRD UID and DNS record specs survived. |
+| TALOS-qbm2 | `namespaces` owns [downloads](../infrastructure/base/namespaces/downloads.yaml). All four consumers depend on it. The Namespace UID and seven PVC bindings survived. |
+| TALOS-g6hk | [The provider](../clusters/catalyst-cluster/crossplane-provider-kubernetes.yaml) follows `operators` and gates all four Catalyst XRDs on Healthy and Installed conditions. The demo folder, both Flux entries, legacy Object and ProviderConfig, and namespace were removed. The namespaced API's ClusterProviderConfig remains. |
 
-### Crossplane demo retirement sequence for TALOS-g6hk
+The three ownership transfers ran with pruning temporarily disabled on the outgoing Flux entries. We restored pruning after checking inventory ownership and object identities. The remaining 81 Flux roots rendered without repeated identities. The dependency graph had no cycles or missing targets. These checks covered the running cluster and local manifests. A fresh cluster was not provisioned.
 
-1. Inventory live consumers, managed resources, storage, finalizers and retention needs. Review the older TALOS-ja5 issues for obsolete demo work. Preserve shared operator installations.
-2. Move the provider resources listed in 36 under Flux after `operators`. Protect shared objects from pruning in both old Flux inventories before transferring them. Verify provider readiness and available CRDs.
-3. Inspect `object/crossplane.yaml` separately. It includes a cluster-scoped `ProviderConfig/default` and the demo `Object/crossplane-made-this`. Check explicit and implicit consumers of the legacy config. Move any required config to a provider-dependent infrastructure entry. The CNPG package's `ClusterProviderConfig/default` is a distinct resource.
-4. Repoint `catalyst-onion-app`, `catalyst-websecure-ingress`, `catalyst-injected-applet` and `catalyst-cnpg-appdb` to the new provider readiness dependency. Move any additional shared consumers or tests to their owning components. Verify existing claims reconcile before removing demo resources.
-5. Retire the demo Object and its ConfigMap while the provider and config can still finalize them. Remove unused demo config, Celery/KEDA, workflow, pull secret, demo data services and fixtures after checking retained data. Remove both demo Flux entries and their references in the Flux root, delete `applications/crossplane-demo/` entirely, and retire its namespace last. The shared namespaces entry disables pruning, so explicitly verify namespace removal after confirming it is empty.
-6. Check a fresh bootstrap and existing reconciliation. Search active configuration, monitoring, tests and runbooks for stale dependencies. Verify no shared resources were deleted and account for retained volumes.
+The demo's Dragonfly, RabbitMQ and ClickHouse volumes were switched to Retain before teardown. All three are Released with their former claim references intact. The RabbitMQ operator could not patch the deleting cluster. After confirming its children were gone, we removed only its remaining deletion finalizer. TALOS-3ud5 tracks the operator permission issue.
+
+## Original recommendations
+
+The paths below describe the original scan. Items 10, 11, 19, 24–27, 30–31, 33 and 36–37 are implemented. Scratch remains on hold. The other recommendations are proposals.
 
 ## How to read the inventory
 
