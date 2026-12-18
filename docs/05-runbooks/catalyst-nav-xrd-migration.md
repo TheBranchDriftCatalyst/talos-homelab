@@ -4,9 +4,9 @@ status: current
 covers:
   - catalyst-websecure-ingress
   - catalyst-nav
-  - path:infrastructure/base/catalyst-websecure-ingress
+  - path:infrastructure/xrd/catalyst-websecure-ingress
   - path:infrastructure/base/catalyst-nav
-  - path:infrastructure/base/infra-control/kubeview
+  - path:applications/infra-control/kubeview
 freshness: tracks-code
 tickets: []
 bluf: Set kustomize.toolkit.fluxcd.io/prune disabled on the XRD, the Composition and the claim and let Flux reconcile that FIRST — only then edit a claim onto spec.nav, one app at a time, and prove each one adopted its IngressRoute rather than replacing it by checking that creationTimestamp did not move.
@@ -71,7 +71,7 @@ object. Setting it in the same commit as the change it protects protects nothing
 Add the annotation to the three manifests:
 
 ```yaml
-# infrastructure/base/catalyst-websecure-ingress/xrd.yaml  (and composition.yaml)
+# infrastructure/xrd/catalyst-websecure-ingress/xrd.yaml  (and composition.yaml)
 metadata:
   name: catalystwebsecureingresses.net.catalyst.io
   annotations:
@@ -83,7 +83,7 @@ metadata:
 ```
 
 ```yaml
-# infrastructure/base/infra-control/kubeview/websecure-ingress.yaml
+# applications/infra-control/kubeview/websecure-ingress.yaml
 metadata:
   name: kubeview
   namespace: infra-control
@@ -181,9 +181,9 @@ is still free:
 ```bash
 # needs docker + the crossplane CLI (xpkg release matching the cluster's Crossplane)
 crossplane composition render \
-  --xrd=infrastructure/base/catalyst-websecure-ingress/xrd.yaml \
+  --xrd=infrastructure/xrd/catalyst-websecure-ingress/xrd.yaml \
   /path/to/your-edited-claim.yaml \
-  infrastructure/base/catalyst-websecure-ingress/composition.yaml \
+  infrastructure/xrd/catalyst-websecure-ingress/composition.yaml \
   functions.yaml
 ```
 

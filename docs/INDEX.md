@@ -74,7 +74,7 @@ Docs that live next to the manifests they describe.
 | [infrastructure/base/flux-notifications/README.md](../infrastructure/base/flux-notifications/README.md)                      | Flux alerting to Discord                                          |
 | [infrastructure/base/gpu-inference/README.md](../infrastructure/base/gpu-inference/README.md)                                | In-cluster GPU inference                                          |
 | [infrastructure/base/intel-gpu/README.md](../infrastructure/base/intel-gpu/README.md)                                        | Intel Arc device plugin (talos02-gpu)                             |
-| [infrastructure/base/infra-control/README.md](../infrastructure/base/infra-control/README.md)                                | Infra control tooling                                             |
+| [applications/infra-control/README.md](../applications/infra-control/README.md)                                | Infra control tooling                                             |
 | [infrastructure/base/monitoring/grafana-dashboards/README.md](../infrastructure/base/monitoring/grafana-dashboards/README.md) | Dashboard JSON + `GrafanaDashboard` CR workflow                   |
 | [infrastructure/base/storage/STRUCTURE.md](../infrastructure/base/storage/STRUCTURE.md)                                      | Storage layout — **stale** (still TrueNAS-centric)                |
 | [infrastructure/base/traefik/STATUS.md](../infrastructure/base/traefik/STATUS.md)                                            | Traefik status notes — **stale**, see [TRAEFIK.md](02-architecture/traefik.md) |

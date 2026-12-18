@@ -16,7 +16,7 @@ This directory contains Kubernetes manifests for deploying UI and visualization 
 task infra:deploy-infra-control
 
 # Or manually
-kubectl apply -k infrastructure/base/infra-control/
+kubectl apply -k applications/infra-control/
 ```
 
 ## Access

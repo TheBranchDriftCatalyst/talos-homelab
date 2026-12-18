@@ -46,7 +46,7 @@ count(kube_customresource_cnpg_cluster_info) - count(kube_customresource_cnpg_cl
 For each composed resource in the composition's `function-patch-and-transform` `resources:`,
 set the labels in the base `manifest.metadata.labels`. For CNPG specifically, also add
 `catalyst.io/composition` under `spec.inheritedMetadata.labels` so the operator copies it to
-the pods/PVCs. See `infrastructure/base/catalyst-cnpg-appdb/composition.yaml` for the reference.
+the pods/PVCs. See `infrastructure/xrd/catalyst-cnpg-appdb/composition.yaml` for the reference.
 
 ## LOC dried up
 

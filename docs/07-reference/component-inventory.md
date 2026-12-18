@@ -41,11 +41,11 @@ and whatever documents it lives somewhere that nothing keeps pointed at it.
 | `backup`                     | `backup`                     | `infrastructure/base/backup`                          | yes     | -      | 1      | -         |
 | `bootstrap-crds`             | `bootstrap-crds`             | `infrastructure/base/bootstrap-crds`                  | yes     | -      | 1      | -         |
 | `bt-radar`                   | `bt-radar`                   | `applications/bt-radar/base`                          | yes     | -      | 1      | -         |
-| `catalyst-cnpg-appdb`        | `catalyst-cnpg-appdb`        | `infrastructure/base/catalyst-cnpg-appdb`             | yes     | -      | 2      | -         |
-| `catalyst-injected-applet`   | `catalyst-injected-applet`   | `infrastructure/base/catalyst-injected-applet`        | yes     | -      | 1      | -         |
+| `catalyst-cnpg-appdb`        | `catalyst-cnpg-appdb`        | `infrastructure/xrd/catalyst-cnpg-appdb`             | yes     | -      | 2      | -         |
+| `catalyst-injected-applet`   | `catalyst-injected-applet`   | `infrastructure/xrd/catalyst-injected-applet`        | yes     | -      | 1      | -         |
 | `catalyst-llm`               | `catalyst-llm`               | `applications/catalyst-llm`                           | MISSING | -      | 0      | yes       |
 | `catalyst-nav`               | `catalyst-nav`               | `infrastructure/base/catalyst-nav`                    | yes     | -      | 2      | -         |
-| `catalyst-websecure-ingress` | `catalyst-websecure-ingress` | `infrastructure/base/catalyst-websecure-ingress`      | yes     | -      | 2      | -         |
+| `catalyst-websecure-ingress` | `catalyst-websecure-ingress` | `infrastructure/xrd/catalyst-websecure-ingress`      | yes     | -      | 2      | -         |
 | `cert-manager`               | `cert-manager`               | `infrastructure/base/cert-manager`                    | yes     | -      | 1      | -         |
 | `cert-manager-issuers`       | `cert-manager-issuers`       | `infrastructure/base/cert-manager-issuers`            | yes     | -      | 1      | -         |
 | `cilium`                     | `cilium`                     | `infrastructure/base/cilium`                          | yes     | -      | 2      | -         |
@@ -70,7 +70,7 @@ and whatever documents it lives somewhere that nothing keeps pointed at it.
 | `home-automation`            | `home-automation`            | `applications/home-automation/base`                   | yes     | -      | 4      | -         |
 | `homepage`                   | `homepage`                   | `applications/homepage`                               | yes     | -      | 11     | -         |
 | `honeypots`                  | `honeypots`                  | `infrastructure/base/security/honeypots`              | yes     | yes    | 1      | -         |
-| `infra-control`              | `infra-control`              | `infrastructure/base/infra-control`                   | yes     | yes    | 5      | -         |
+| `infra-control`              | `infra-control`              | `applications/infra-control`                   | yes     | yes    | 5      | -         |
 | `intel-gpu`                  | `intel-gpu`                  | `infrastructure/base/intel-gpu`                       | yes     | yes    | 1      | -         |
 | `iocaine`                    | `iocaine`                    | `infrastructure/base/security/iocaine`                | yes     | yes    | 1      | -         |
 | `irc`                        | `irc`                        | `applications/irc/base`                               | yes     | -      | 1      | -         |
@@ -82,12 +82,12 @@ and whatever documents it lives somewhere that nothing keeps pointed at it.
 | `media-experimental`         | `media-experimental`         | `applications/media-experimental/base`                | yes     | -      | 15     | -         |
 | `mesh`                       | `mesh`                       | `infrastructure/base/mesh`                            | yes     | -      | 1      | -         |
 | `metrics-server`             | `metrics-server`             | `infrastructure/base/metrics-server`                  | yes     | -      | 1      | -         |
-| `metube`                     | `metube`                     | `applications/metube`                                 | yes     | -      | 1      | -         |
+| `metube`                     | `metube`                     | `applications/downloads/metube`                                 | yes     | -      | 1      | -         |
 | `minio`                      | `minio`                      | `infrastructure/base/minio`                           | yes     | -      | 3      | -         |
 | `monitoring`                 | `monitoring`                 | `infrastructure/base/monitoring/v2-otel`              | yes     | -      | 15     | -         |
 | `monitoring-v2-operators`    | `monitoring-v2-operators`    | `infrastructure/base/monitoring/v2-otel/operators`    | yes     | -      | 2      | -         |
 | `namespaces`                 | `namespaces`                 | `infrastructure/base/namespaces`                      | yes     | -      | 1      | -         |
-| `opencharts`                 | `opencharts`                 | `applications/opencharts`                             | yes     | -      | 1      | -         |
+| `opencharts`                 | `opencharts`                 | `applications/trading/opencharts`                             | yes     | -      | 1      | -         |
 | `opengym`                    | `opengym`                    | `applications/opengym/base`                           | yes     | -      | 1      | -         |
 | `operators`                  | `operators`                  | `infrastructure/base/operators`                       | yes     | -      | 8      | -         |
 | `pihole`                     | `pihole`                     | `infrastructure/base/pihole`                          | yes     | yes    | 1      | -         |
@@ -101,13 +101,13 @@ and whatever documents it lives somewhere that nothing keeps pointed at it.
 | `teak-talos-dev`             | `teak-talos-dev`             | `infrastructure/base/teak-talos-dev`                  | yes     | yes    | 3      | -         |
 | `themepark`                  | `themepark`                  | `infrastructure/base/themepark`                       | yes     | -      | 2      | -         |
 | `traefik`                    | `traefik`                    | `infrastructure/base/traefik`                         | yes     | -      | 2      | -         |
-| `tubesync`                   | `tubesync`                   | `applications/tubesync`                               | yes     | -      | 1      | -         |
+| `tubesync`                   | `tubesync`                   | `applications/downloads/tubesync`                               | yes     | -      | 1      | -         |
 | `unifi-port-forward`         | `unifi-port-forward`         | `infrastructure/base/unifi-port-forward`              | yes     | -      | 1      | -         |
-| `utarr-dist`                 | `utarr-dist`                 | `infrastructure/base/utarr-dist`                      | yes     | -      | 1      | -         |
+| `utarr-dist`                 | `utarr-dist`                 | `applications/downloads/utarr-dist`                      | yes     | -      | 1      | -         |
 | `version-checker`            | `version-checker`            | `infrastructure/base/monitoring/version-checker`      | yes     | -      | 1      | -         |
 | `vpn-gateway`                | `vpn-gateway`                | `infrastructure/base/vpn-gateway`                     | yes     | yes    | 1      | -         |
 | `whoami`                     | `whoami`                     | `infrastructure/base/whoami`                          | yes     | -      | 1      | -         |
-| `youtarr`                    | `youtarr`                    | `applications/youtarr`                                | yes     | -      | 1      | -         |
+| `youtarr`                    | `youtarr`                    | `applications/downloads/youtarr`                                | yes     | -      | 1      | -         |
 | `zipline`                    | `zipline`                    | `applications/zipline`                                | yes     | -      | 1      | -         |
 | `zot`                        | `zot`                        | `infrastructure/base/registry/zot`                    | yes     | -      | 1      | -         |
 

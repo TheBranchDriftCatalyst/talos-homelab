@@ -211,7 +211,7 @@ Because kubelet truncates a pod to the time left in its phase, anything asking
 for more than the window silently loses the difference. CNPG defaults
 `stopDelay` to 1800s, so the composite pins it to 150s with a 120s smart
 shutdown in
-[`catalyst-cnpg-appdb/composition.yaml`](../../infrastructure/base/catalyst-cnpg-appdb/composition.yaml).
+[`catalyst-cnpg-appdb/composition.yaml`](../../infrastructure/xrd/catalyst-cnpg-appdb/composition.yaml).
 Keep both comfortably under the regular-pod window; if a workload genuinely
 needs longer, raise the kubelet window rather than letting the pod overrun it.
 

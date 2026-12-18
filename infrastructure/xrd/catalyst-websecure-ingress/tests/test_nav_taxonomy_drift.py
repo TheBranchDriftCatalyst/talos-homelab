@@ -36,8 +36,8 @@ import yaml
 
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pytest.ini").exists())
 
-XRD = _ROOT / "infrastructure/base/catalyst-websecure-ingress/xrd.yaml"
-COMPOSITION = _ROOT / "infrastructure/base/catalyst-websecure-ingress/composition.yaml"
+XRD = _ROOT / "infrastructure/xrd/catalyst-websecure-ingress/xrd.yaml"
+COMPOSITION = _ROOT / "infrastructure/xrd/catalyst-websecure-ingress/composition.yaml"
 TAXONOMY = _ROOT / "infrastructure/base/catalyst-nav/taxonomy.yaml"
 DERIVE_GO = _ROOT / "infrastructure/base/catalyst-nav/operator/internal/navmodel/derive.go"
 
@@ -282,7 +282,7 @@ def test_live_claim_in_this_repo_is_untouched_by_phase_5():
     gets migrated without that suite being repointed, the suite keeps passing while testing
     nothing — so the fact is asserted in both places.
     """
-    claim = yaml.safe_load((_ROOT / "infrastructure/base/infra-control/kubeview/websecure-ingress.yaml").read_text())
+    claim = yaml.safe_load((_ROOT / "applications/infra-control/kubeview/websecure-ingress.yaml").read_text())
     spec = claim["spec"]
     if "nav" in spec:
         pytest.fail(

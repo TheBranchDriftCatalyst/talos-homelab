@@ -92,7 +92,7 @@ already-authenticated LAN session.
 ## Validation performed (talos-homelab side)
 
 - `yamllint -c dev/yamllint.yaml --strict` on `applet.yaml` and the edited ArgoCD app: clean.
-- `kustomize build infrastructure/base/catalyst-injected-applet` and
+- `kustomize build infrastructure/xrd/catalyst-injected-applet` and
   `…/argocd/applications`: clean; this `examples/` tree is not pulled into either.
 - `kubectl apply --dry-run=server` of `applet.yaml` against the live
   `catalystinjectedapplets.net.catalyst.io` CRD: accepted (schema + composition valid).

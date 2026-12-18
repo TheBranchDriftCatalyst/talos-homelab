@@ -40,7 +40,7 @@ var IngressRouteGVK = schema.GroupVersionKind{
 // only routes would reconcile a half-annotated object and publish an entry with the wrong name
 // — then publish it again when the annotations landed. Watching the claim gives the reconciler
 // an EAGER, authoritative signal that something nav-relevant changed; the route stays the
-// source of the derived values. See infrastructure/base/catalyst-websecure-ingress/.
+// source of the derived values. See infrastructure/xrd/catalyst-websecure-ingress/.
 var WebSecureIngressGVK = schema.GroupVersionKind{
 	Group: "net.catalyst.io", Version: "v1alpha1", Kind: "CatalystWebSecureIngressList",
 }

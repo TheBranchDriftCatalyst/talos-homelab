@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pytest.ini").exists())
-BASE = _ROOT / "infrastructure/base/catalyst-onion-app"
+BASE = _ROOT / "infrastructure/xrd/catalyst-onion-app"
 FLUX_LIST = _ROOT / "clusters/catalyst-cluster/flux-system/kustomization.yaml"
 
 pytestmark = pytest.mark.security_posture

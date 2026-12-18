@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 _ROOT = next(p for p in Path(__file__).resolve().parents if (p / "pytest.ini").exists())
-XRD = _ROOT / "infrastructure/base/catalyst-onion-app/xrd.yaml"
+XRD = _ROOT / "infrastructure/xrd/catalyst-onion-app/xrd.yaml"
 
 pytestmark = pytest.mark.security_posture
 

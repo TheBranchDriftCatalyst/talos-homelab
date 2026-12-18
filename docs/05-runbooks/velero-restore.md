@@ -99,7 +99,7 @@ Two exclusions are deliberate and both are invisible unless you know to look:
 **Not a Velero restore, and no longer a hand-written `Cluster` either.** Every Postgres
 database in this repo is declared as a `CatalystCNPGAppDB` (e.g.
 `infrastructure/base/authentik/appdb.yaml`), and the Crossplane composite in
-`infrastructure/base/catalyst-cnpg-appdb/` renders the CNPG `Cluster`, its barman `ObjectStore`
+`infrastructure/xrd/catalyst-cnpg-appdb/` renders the CNPG `Cluster`, its barman `ObjectStore`
 and the `ScheduledBackup` from it.
 
 That changes the recovery mechanics in a way worth stating plainly: **do not create a bare

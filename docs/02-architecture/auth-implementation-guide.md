@@ -258,7 +258,7 @@ spec:
 ### Apply Middleware to an IngressRoute
 
 ```yaml
-# infrastructure/base/infra-control/headlamp/ingressroute.yaml (abridged)
+# applications/infra-control/headlamp/ingressroute.yaml (abridged)
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:

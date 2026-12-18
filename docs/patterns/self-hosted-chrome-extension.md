@@ -13,7 +13,7 @@ ship one to your own machines without publishing to the Web Store is an
 - Chrome then installs it, auto-updates it, and shows no developer-mode nag
 
 Worked example: `utarr`, an applet in `@catalyst-swiss-army-knife`.
-Host: `infrastructure/base/utarr-dist/` -> `https://utarr-dist.talos00`.
+Host: `applications/downloads/utarr-dist/` -> `https://utarr-dist.talos00`.
 
 ## Why this shape
 
