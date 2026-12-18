@@ -2,7 +2,7 @@
 
 Planning only · 2026-12-17 · TALOS-xutk
 
-Start with **1** as the first project ownership review, **3** as the clearest standalone code extraction, and **10** as the smallest directory move. Keep those decisions independent. None requires changing a namespace.
+Start with **30–31** for the first namespace folder and its shared ownership review. **1** is the first project ownership review and **3** is the clearest standalone code extraction. None requires changing a Kubernetes namespace.
 
 ## How to read the inventory
 
@@ -32,7 +32,7 @@ All destinations in this table retain Flux. Numbers 10–12 have their own clust
 
 | # | Current folder | Proposed destination | Recommendation |
 |---|---|---|---|
-| 10 | `infrastructure/base/utarr-dist/` | `applications/utarr-dist/` | Move first. Dedicated static extension distribution endpoint. Preserve LAN-only access, update URL and network policy. Check [utarr-dist.yaml](../clusters/catalyst-cluster/utarr-dist.yaml). |
+| 10 | `infrastructure/base/utarr-dist/` | `applications/downloads/utarr-dist/` | Move directly into its namespace folder under 30. Preserve LAN-only access, update URL and network policy. Check [utarr-dist.yaml](../clusters/catalyst-cluster/utarr-dist.yaml). |
 | 11 | `infrastructure/base/infra-control/` | `applications/infra-control/` | Move Headlamp, KubeView and kube-ops-view together as operator-facing UIs. Keep the namespace resource under its current owner and review RBAC. |
 | 12 | `infrastructure/base/whoami/` | `applications/whoami/` | Move if used as a demo. Keep here if ingress verification depends on it. Its own deployment and route make it independent of scratch. |
 | 13 | `infrastructure/base/databases/dbgate/` and `dbgate-connection-sync/` | `applications/dbgate/` | Defer. Move UI and connection sync together only if independently maintained. Preserve the databases namespace and operator dependencies. Leave the separate teak tenant copy alone. |
@@ -44,7 +44,7 @@ All destinations in this table retain Flux. Numbers 10–12 have their own clust
 |---|---|---|
 | 15 | `applications/scratch/grpc-example/` and `applications/scratch/base/` | Move Go and Python services, Dockerfiles and k8s demo to `../grpc-example/` for local development. Audit scratch Tilt references and carry the wrapper labels. The [scratch root](../applications/scratch/kustomization.yaml) skips [base](../applications/scratch/base/kustomization.yaml). No Argo unless a persistent demo is wanted. |
 | 16 | `applications/scratch/vpn-service/` | Archive locally or fold the DDNS script into the maintained VPN project after checking consumers. Excluded from the scratch root. No Argo. |
-| 17 | `applications/scratch/scrypted/` | Promote to `applications/home-automation/base/scrypted/` on Flux if permanent. It is the only included scratch child. Preserve its namespace and storage by checking parent transformations before moving. |
+| 17 | `applications/scratch/scrypted/` | Stay under scratch while deployed there. Moving to `applications/home-automation/base/scrypted/` would require a separate namespace and storage migration because the destination parent sets the namespace. |
 | 18 | `applications/scratch/frigate/` | Leave parked in place. The parent documents retained volumes and reactivation requirements. Do not include with Scrypted. |
 | 19 | `applications/crossplane-demo/` | Keep paused fixtures on Flux. If development resumes, move `celery/` and `tests/` to `../crossplane-demo/`. Keep provider installation and the dependent `object/` reconciliation separate. An Argo WorkflowTemplate alone does not require Argo CD. |
 | 20 | `infrastructure/base/hybrid-llm/` | Investigate for archival. No direct cluster path found. Trace nested references and script consumers before retiring. Keep shared GPU relays and cost controls in `gpu-inference/`. |
@@ -70,6 +70,50 @@ Use a sibling of `infrastructure/base/` for reusable platform APIs with their ow
 **Keep the four Flux owners.** Change only the path in each corresponding `clusters/catalyst-cluster/<name>.yaml`. Preserve names, resource identities and the existing dependency on `crossplane-demo`. Avoid an aggregate reconciler at `infrastructure/xrd/` that would claim the same resources. Before retiring any demo resources under recommendation 19, identify the shared provider install and migrate its dependents separately.
 
 **Guard against silent test loss.** [pytest.ini](../pytest.ini) currently searches `tests`, `infrastructure/base` and `applications`. Add `infrastructure/xrd` during the first move and compare collected tests before and after. Update hard-coded paths in the onion tests, [nav tasks](../dev/Taskfile.nav.yaml), taxonomy drift test and operational docs. The drift test also reads the operator source and KubeView fixture, so revisit those references during moves 3 and 11. Require identical rendered resources and no planned XRD or Composition deletion before merging each move.
+
+## E. Organize applications by destination namespace
+
+Use `applications/<namespace>/<workload>/` for independently deployed workloads sharing a namespace. When the workload and namespace already have the same name, use one folder. Use the namespace rendered on the workload, since the Flux Kustomization itself normally lives in `flux-system`. Preserve existing bases and overlays below each workload.
+
+```text
+applications/
+├── downloads/
+│   ├── metube/
+│   ├── tubesync/
+│   ├── utarr-dist/
+│   └── youtarr/
+├── media/
+│   └── arr-stack/
+│       ├── base/
+│       └── overlays/themepark/
+├── trading/
+│   └── opencharts/
+├── home-automation/base/
+├── media-experimental/base/
+└── zipline/
+```
+
+The tree shows selected paths. A namespace folder is for navigation. Each independent Flux entry still points at its own leaf. Do not add a parent Kustomization that also deploys those leaves. Keep shared platform services organized by function and Argo Application declarations organized by project.
+
+| # | Current folders | Proposed destination and decision |
+|---|---|---|
+| 30 | `applications/metube/`, `applications/tubesync/`, `applications/youtarr/`, `infrastructure/base/utarr-dist/` | Group under `applications/downloads/<existing-name>/`. Preserve all four Flux entries. [Youtarr](../clusters/catalyst-cluster/youtarr.yaml) describes replacing TubeSync, but both are referenced. Confirm retirement separately before moving TubeSync. |
+| 31 | `applications/{metube,tubesync}/namespace.yaml` | Propose one `infrastructure/base/namespaces/downloads.yaml` in the existing [namespaces reconciliation](../clusters/catalyst-cluster/namespaces.yaml). Preserve labels and make all four consumers depend on it. Handle this separately from 30 using the ownership checks below. |
+| 32 | `applications/arr-stack/` | Consider `applications/media/arr-stack/` when another independent media app joins. Keep the Flux path ending in `overlays/themepark/`. Storage and VPN resources targeting media retain their platform owners. |
+| 33 | `applications/opencharts/` | Consider `applications/trading/opencharts/` when trading expands. Keep its local Namespace while it is the sole owner. The image packaging decision in 6 is independent. |
+| 34 | `applications/home-automation/`, `applications/media-experimental/`, `applications/gaming/` | Keep existing namespace roots and their shared bases. Avoid splitting a base into separately reconciled children merely to standardize depth. Keep singletons such as `zipline/` flat. |
+| 35 | `infrastructure/base/databases/dbgate/` and its sync companion | If 13 proceeds, prefer `applications/databases/dbgate/` with connection sync beneath it. Keep shared database operators in infrastructure. |
+| 36 | `applications/crossplane-demo/crossplane-provider.yaml` | Evaluate moving the shared provider installation and RBAC to `infrastructure/base/crossplane-provider-kubernetes/` under a dedicated Flux entry after operator readiness. The operators base already includes the Crossplane Helm release. Repoint 24–27 and the demo Object dependency before considering demo retirement. |
+| 37 | `infrastructure/base/bootstrap-crds/crds/external-dns-dnsendpoint-crd.yaml` and `infrastructure/base/external-dns/dnsendpoint-crd.yaml` | Review as a separate ownership issue. Compare served versions and schemas against existing records before selecting one source. Preserve early bootstrap availability. This is an ordinary CRD outside the XRD catalog. |
+
+### What the local renders revealed
+
+On 2026-12-17, 82 non-suspended paths from the [Flux root](../clusters/catalyst-cluster/flux-system/kustomization.yaml) built locally. Comparing API group, kind, explicit namespace and name across paths found two repeated identities. The scan excludes downstream Helm rendering, Argo sources, generated Crossplane resources and live inventory.
+
+- **Namespace/downloads** appears in both MeTube and TubeSync. Both Flux entries enable pruning. Before dropping either copy, inspect live tracking, protect the Namespace against pruning by both existing owners, verify the protection has reconciled, then transfer ownership and confirm the old inventories release it. The destination's own `prune: false` alone cannot protect against a previous owner. Never delete and recreate the Namespace for this move.
+- **CustomResourceDefinition/dnsendpoints.externaldns.k8s.io** appears in bootstrap-crds and external-dns with different parsed specs. Check the actual schema and ownership before consolidation. Keep this review independent of the downloads pilot.
+
+For future reviews, compare rendered identities across Flux roots alongside individual builds. Report duplicate owners and allow documented bootstrap exceptions only after reviewing their lifecycle.
 
 ## Migration checks for a future implementation
 
