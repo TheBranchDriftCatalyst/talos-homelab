@@ -52,6 +52,25 @@ All destinations in this table retain Flux. Numbers 10–12 have their own clust
 | 22 | `infrastructure/base/protonvpn-cert-manager/` | Keep Flux deployment and existing `../protonvpn-cert-manager/` code split. This is a useful precedent for project 3. |
 | 23 | `infrastructure/base/monitoring/kasa-exporter/` | Compare the remaining ExternalSecret with the existing [Kasa Application](../infrastructure/base/argocd/applications/kasa-exporter.yaml). Verify references before archival. Avoid duplicate secret ownership. |
 
+## D. Shared Crossplane APIs under `infrastructure/xrd/<name>/`
+
+Use a sibling of `infrastructure/base/` for reusable platform APIs with their own lifecycle. Keep an XRD with a service when that service owns the API, composition and release cycle. Use the existing kebab-case directory name so it matches the Flux entry. The scan found **nine XRDs and nine matching Compositions**. Four qualify for the shared directory and five already have an AWS owner.
+
+| # | Current folder or files | Proposed destination | Ownership rationale |
+|---|---|---|---|
+| 24 | `infrastructure/base/catalyst-onion-app/` | `infrastructure/xrd/catalyst-onion-app/` | Move first. CatalystOnionApp defines a reusable API for onion applications. Carry its provider wiring and contract, rendering, wiring and live tests. |
+| 25 | `infrastructure/base/catalyst-websecure-ingress/` | `infrastructure/xrd/catalyst-websecure-ingress/` | Move with its dashboard and taxonomy tests. Keep Traefik and the nav operator in their respective service folders. |
+| 26 | `infrastructure/base/catalyst-injected-applet/` | `infrastructure/xrd/catalyst-injected-applet/` | Move with its System Graph example. The API is reusable across applets. Keep the example outside the deployed resource list. |
+| 27 | `infrastructure/base/catalyst-cnpg-appdb/` | `infrastructure/xrd/catalyst-cnpg-appdb/` | Move with its backup secret store and dashboard. Zipline, BT Radar and BookOrbit consume this API. Keep the CNPG operator under databases and each database declaration with its application. |
+| 28 | `infrastructure/base/aws/` pairs for `xbucket`, `xfargateapp`, `xinstance`, `xgpuinstance`, `xoutpost` | Stay in [the AWS bundle](../infrastructure/base/aws/kustomization.yaml) | AWS owns all five APIs and their provider-specific implementations. If the folder gets crowded, group each pair under `infrastructure/base/aws/xrd/<name>/` without changing its Flux owner. |
+| 29 | `infrastructure/base/catalyst-nav/{naventry,navgroup}-crd.yaml` | Stay with Catalyst Nav | These are ordinary Kubernetes CRDs reconciled by the nav operator. Exclude them from the Crossplane catalog. |
+
+**Move the whole API folder.** Each shared package retains `kustomization.yaml`, `xrd.yaml`, `composition.yaml`, `provider-wiring.yaml` and its supporting files. Keep application instances in their consuming Flux or Argo trees. For example, [BT Radar's database](../applications/bt-radar/base/10-appdb.yaml) would follow recommendation 1 while its API definition follows 27.
+
+**Keep the four Flux owners.** Change only the path in each corresponding `clusters/catalyst-cluster/<name>.yaml`. Preserve names, resource identities and the existing dependency on `crossplane-demo`. Avoid an aggregate reconciler at `infrastructure/xrd/` that would claim the same resources. Before retiring any demo resources under recommendation 19, identify the shared provider install and migrate its dependents separately.
+
+**Guard against silent test loss.** [pytest.ini](../pytest.ini) currently searches `tests`, `infrastructure/base` and `applications`. Add `infrastructure/xrd` during the first move and compare collected tests before and after. Update hard-coded paths in the onion tests, [nav tasks](../dev/Taskfile.nav.yaml), taxonomy drift test and operational docs. The drift test also reads the operator source and KubeView fixture, so revisit those references during moves 3 and 11. Require identical rendered resources and no planned XRD or Composition deletion before merging each move.
+
 ## Migration checks for a future implementation
 
 1. **Establish ownership.** Record the Flux path, nested resources, dependencies, substitutions and live inventory. Check the Argo list for overlap. The suspended [catalyst-llm entry](../clusters/catalyst-cluster/catalyst-llm.yaml) illustrates why a cluster filename alone is insufficient.
