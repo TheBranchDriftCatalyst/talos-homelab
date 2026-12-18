@@ -2,7 +2,22 @@
 
 Planning only · 2026-12-17 · TALOS-xutk
 
-Start with **30–31** for the first namespace folder and its shared ownership review. **1** is the first project ownership review and **3** is the clearest standalone code extraction. None requires changing a Kubernetes namespace.
+## Tracked work
+
+| Beads | Priority | Scope | Completion check |
+|---|---|---|---|
+| TALOS-g6hk | P1 | Retire the entire Crossplane demo after extracting shared infrastructure (19, 36). | No demo path, Flux entry, demo resource or dependency remains. Provider and four shared APIs reconcile on upgrade and clean bootstrap. |
+| TALOS-qbm2 | P1 | Give the downloads namespace one owner (31) before grouping workloads (30). | Namespace UID, labels and PVCs survive. All four consumers are healthy and former owners release the Namespace. |
+| TALOS-ouou | P2 | Consolidate DNSEndpoint CRD ownership (37). | One authoritative definition supports bootstrap and upgrades. The CRD and existing records survive without recreation or DNS disruption. |
+
+### Crossplane demo retirement sequence for TALOS-g6hk
+
+1. Inventory live consumers, managed resources, storage, finalizers and retention needs. Review the older TALOS-ja5 issues for obsolete demo work. Preserve shared operator installations.
+2. Move the provider resources listed in 36 under Flux after `operators`. Protect shared objects from pruning in both old Flux inventories before transferring them. Verify provider readiness and available CRDs.
+3. Inspect `object/crossplane.yaml` separately. It includes a cluster-scoped `ProviderConfig/default` and the demo `Object/crossplane-made-this`. Check explicit and implicit consumers of the legacy config. Move any required config to a provider-dependent infrastructure entry. The CNPG package's `ClusterProviderConfig/default` is a distinct resource.
+4. Repoint `catalyst-onion-app`, `catalyst-websecure-ingress`, `catalyst-injected-applet` and `catalyst-cnpg-appdb` to the new provider readiness dependency. Move any additional shared consumers or tests to their owning components. Verify existing claims reconcile before removing demo resources.
+5. Retire the demo Object and its ConfigMap while the provider and config can still finalize them. Remove unused demo config, Celery/KEDA, workflow, pull secret, demo data services and fixtures after checking retained data. Remove both demo Flux entries and their references in the Flux root, delete `applications/crossplane-demo/` entirely, and retire its namespace last. The shared namespaces entry disables pruning, so explicitly verify namespace removal after confirming it is empty.
+6. Check a fresh bootstrap and existing reconciliation. Search active configuration, monitoring, tests and runbooks for stale dependencies. Verify no shared resources were deleted and account for retained volumes.
 
 ## How to read the inventory
 
@@ -46,7 +61,7 @@ All destinations in this table retain Flux. Numbers 10–12 have their own clust
 | 16 | `applications/scratch/vpn-service/` | Archive locally or fold the DDNS script into the maintained VPN project after checking consumers. Excluded from the scratch root. No Argo. |
 | 17 | `applications/scratch/scrypted/` | Stay under scratch while deployed there. Moving to `applications/home-automation/base/scrypted/` would require a separate namespace and storage migration because the destination parent sets the namespace. |
 | 18 | `applications/scratch/frigate/` | Leave parked in place. The parent documents retained volumes and reactivation requirements. Do not include with Scrypted. |
-| 19 | `applications/crossplane-demo/` | Keep paused fixtures on Flux. If development resumes, move `celery/` and `tests/` to `../crossplane-demo/`. Keep provider installation and the dependent `object/` reconciliation separate. An Argo WorkflowTemplate alone does not require Argo CD. |
+| 19 | `applications/crossplane-demo/` | **Retire entirely (TALOS-g6hk).** Extract shared components first under 36. Delete all demo-only code, fixtures and manifests. No replacement demo project. |
 | 20 | `infrastructure/base/hybrid-llm/` | Investigate for archival. No direct cluster path found. Trace nested references and script consumers before retiring. Keep shared GPU relays and cost controls in `gpu-inference/`. |
 | 21 | `applications/homepage/` | Stay on Flux. A sibling `../homepage/` exists, but the instance consumes the upstream gethomepage image. Revisit if the fork ships. |
 | 22 | `infrastructure/base/protonvpn-cert-manager/` | Keep Flux deployment and existing `../protonvpn-cert-manager/` code split. This is a useful precedent for project 3. |
@@ -67,7 +82,7 @@ Use a sibling of `infrastructure/base/` for reusable platform APIs with their ow
 
 **Move the whole API folder.** Each shared package retains `kustomization.yaml`, `xrd.yaml`, `composition.yaml`, `provider-wiring.yaml` and its supporting files. Keep application instances in their consuming Flux or Argo trees. For example, [BT Radar's database](../applications/bt-radar/base/10-appdb.yaml) would follow recommendation 1 while its API definition follows 27.
 
-**Keep the four Flux owners.** Change only the path in each corresponding `clusters/catalyst-cluster/<name>.yaml`. Preserve names, resource identities and the existing dependency on `crossplane-demo`. Avoid an aggregate reconciler at `infrastructure/xrd/` that would claim the same resources. Before retiring any demo resources under recommendation 19, identify the shared provider install and migrate its dependents separately.
+**Keep the four Flux owners.** For the path changes alone, retain each Flux name and resource identity. Handle the dependency change separately under TALOS-g6hk. Each API must depend on the shared provider after retirement. Avoid a parent reconciler that claims the same resources.
 
 **Guard against silent test loss.** [pytest.ini](../pytest.ini) currently searches `tests`, `infrastructure/base` and `applications`. Add `infrastructure/xrd` during the first move and compare collected tests before and after. Update hard-coded paths in the onion tests, [nav tasks](../dev/Taskfile.nav.yaml), taxonomy drift test and operational docs. The drift test also reads the operator source and KubeView fixture, so revisit those references during moves 3 and 11. Require identical rendered resources and no planned XRD or Composition deletion before merging each move.
 
@@ -98,20 +113,20 @@ The tree shows selected paths. A namespace folder is for navigation. Each indepe
 | # | Current folders | Proposed destination and decision |
 |---|---|---|
 | 30 | `applications/metube/`, `applications/tubesync/`, `applications/youtarr/`, `infrastructure/base/utarr-dist/` | Group under `applications/downloads/<existing-name>/`. Preserve all four Flux entries. [Youtarr](../clusters/catalyst-cluster/youtarr.yaml) describes replacing TubeSync, but both are referenced. Confirm retirement separately before moving TubeSync. |
-| 31 | `applications/{metube,tubesync}/namespace.yaml` | Propose one `infrastructure/base/namespaces/downloads.yaml` in the existing [namespaces reconciliation](../clusters/catalyst-cluster/namespaces.yaml). Preserve labels and make all four consumers depend on it. Handle this separately from 30 using the ownership checks below. |
+| 31 | `applications/{metube,tubesync}/namespace.yaml` | Establish one `infrastructure/base/namespaces/downloads.yaml` (TALOS-qbm2) in the existing [namespaces reconciliation](../clusters/catalyst-cluster/namespaces.yaml). Preserve labels and make all four consumers depend on it. Handle this separately from 30 using the ownership checks below. |
 | 32 | `applications/arr-stack/` | Consider `applications/media/arr-stack/` when another independent media app joins. Keep the Flux path ending in `overlays/themepark/`. Storage and VPN resources targeting media retain their platform owners. |
 | 33 | `applications/opencharts/` | Consider `applications/trading/opencharts/` when trading expands. Keep its local Namespace while it is the sole owner. The image packaging decision in 6 is independent. |
 | 34 | `applications/home-automation/`, `applications/media-experimental/`, `applications/gaming/` | Keep existing namespace roots and their shared bases. Avoid splitting a base into separately reconciled children merely to standardize depth. Keep singletons such as `zipline/` flat. |
 | 35 | `infrastructure/base/databases/dbgate/` and its sync companion | If 13 proceeds, prefer `applications/databases/dbgate/` with connection sync beneath it. Keep shared database operators in infrastructure. |
-| 36 | `applications/crossplane-demo/crossplane-provider.yaml` | Evaluate moving the shared provider installation and RBAC to `infrastructure/base/crossplane-provider-kubernetes/` under a dedicated Flux entry after operator readiness. The operators base already includes the Crossplane Helm release. Repoint 24–27 and the demo Object dependency before considering demo retirement. |
-| 37 | `infrastructure/base/bootstrap-crds/crds/external-dns-dnsendpoint-crd.yaml` and `infrastructure/base/external-dns/dnsendpoint-crd.yaml` | Review as a separate ownership issue. Compare served versions and schemas against existing records before selecting one source. Preserve early bootstrap availability. This is an ordinary CRD outside the XRD catalog. |
+| 36 | `applications/crossplane-demo/crossplane-provider.yaml` | Move Provider, DeploymentRuntimeConfig, ManagedResourceActivationPolicy and required RBAC to `infrastructure/base/crossplane-provider-kubernetes/` with its own Flux entry after operators. Verify provider readiness before redirecting 24–27 (TALOS-g6hk). |
+| 37 | `infrastructure/base/bootstrap-crds/crds/external-dns-dnsendpoint-crd.yaml` and `infrastructure/base/external-dns/dnsendpoint-crd.yaml` | Consolidate under TALOS-ouou. Compare served versions and schemas against existing records before selecting one source. Preserve early bootstrap availability. This is an ordinary CRD outside the XRD catalog. |
 
 ### What the local renders revealed
 
 On 2026-12-17, 82 non-suspended paths from the [Flux root](../clusters/catalyst-cluster/flux-system/kustomization.yaml) built locally. Comparing API group, kind, explicit namespace and name across paths found two repeated identities. The scan excludes downstream Helm rendering, Argo sources, generated Crossplane resources and live inventory.
 
 - **Namespace/downloads** appears in both MeTube and TubeSync. Both Flux entries enable pruning. Before dropping either copy, inspect live tracking, protect the Namespace against pruning by both existing owners, verify the protection has reconciled, then transfer ownership and confirm the old inventories release it. The destination's own `prune: false` alone cannot protect against a previous owner. Never delete and recreate the Namespace for this move.
-- **CustomResourceDefinition/dnsendpoints.externaldns.k8s.io** appears in bootstrap-crds and external-dns with different parsed specs. Check the actual schema and ownership before consolidation. Keep this review independent of the downloads pilot.
+- **CustomResourceDefinition/dnsendpoints.externaldns.k8s.io** appears in bootstrap-crds and external-dns with differences confined to description fields in the parsed specs. Both serve and store v1alpha1. Verify live ownership, Helm behavior and schema compatibility before consolidation. Keep this review independent of the downloads pilot.
 
 For future reviews, compare rendered identities across Flux roots alongside individual builds. Report duplicate owners and allow documented bootstrap exceptions only after reviewing their lifecycle.
 
