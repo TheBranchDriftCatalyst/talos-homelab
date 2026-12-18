@@ -1198,3 +1198,20 @@ been seen to fail has not been tested."
 - **Migrating `tor-onion-site` to a repo-backed ArgoCD deployment** — its own plan. It consumes this abstraction; it does not belong inside it.
 - **`status.onionAddress`** — needs an Observe-only Object plus `toCompositeFieldPath`, neither of which has precedent here. `status.url` on the sibling XRD is the cautionary case: declared, never populated.
 - **Declarative 1Password mirroring** — the Connect token is read-only today (MEASURED: ESO logs `403: token does not have permission to perform create`), so every `PushSecret` to that vault fails. Identity backup is a deliberate `op` CLI step until that is granted.
+
+---
+
+## Outcome — 2026-12-17
+
+**Still live, still inert.** The `CatalystOnionApp` XRD and composition remain established
+with no claims against them. The Ahmia/ONION GOBLIN stack continues to declare its onion
+directly rather than through the composite.
+
+**One finding from this session is load-bearing for anyone who adopts it.** The composite
+deliberately never owns the identity PVC (`spec.identity.claimName` is required with no
+default). This session proved why that matters from the opposite direction: the ahmia onion
+key's `PushSecret` backup had **never once succeeded**, so had the composite been allowed to
+recreate that volume, the address would have been unrecoverable. Any composite that provisions
+an onion must also verify its backup by **restoring** it — comparing a truncated sha256 and
+the byte length — because both backup paths tried here reported success while holding either
+nothing or a corrupted key.

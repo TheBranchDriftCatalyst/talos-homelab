@@ -2,8 +2,8 @@
 
 <!-- closeout:header -->
 
-**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-11-14
-**Pick up here:** `TALOS-fxo2.4` (P0 — MinIO's image no longer exists upstream; it survives only in one node's containerd cache, and Velero, the CNPG WAL archive and Mimir storage all sit behind it) · **Deadline item:** none; the relocation completed 2026-11-14 and `TALOS-tvaw` remains the standing security debt, open since 2026-10-16
+**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-12-17
+**Pick up here:** `TALOS-noc2` (P0 — 122 of 123 local-NVMe volumes are hostPath and structurally invisible to Velero; the previous pointer `TALOS-fxo2.4` is closed) · **Deadline item:** none
 
 <!-- /closeout:header -->
 
@@ -40,124 +40,61 @@ If you are here to do something else entirely, that is fine and probably correct
 
 ## Now / next
 
-### Now — `TALOS-fxo2.4`, MinIO's image does not exist upstream
+The previous Now (`TALOS-fxo2.4`, the MinIO image) is **closed**, as are `TALOS-a8vo.4`,
+`TALOS-fxo2.1` and `TALOS-6j4p`. What replaces them is not a single ticket but a cluster of P0s
+that all say the same thing from different angles.
 
-|  |  |
-| --- | --- |
-| What | `quay.io/minio/minio:RELEASE.2024-11-07T00-52-20Z` returns 401 and the repo reports **zero active tags**; an in-cluster pull of the same tag from Docker Hub also fails to resolve. Verified with a real pod, not a registry API probe — an earlier API probe 401'd on `:latest` too and proved nothing. |
-| Why it is first | The only reachable copy is in **one node's containerd cache**. Velero, the CNPG barman WAL archive and Mimir's blocks storage all sit behind MinIO, so a cache prune or a node rebuild takes out every backup path at once. |
-| Stopgap in place | `nodeSelector` pins it to that node, plus `platform-data` priority so it can preempt onto it. Both are recorded in `infrastructure/base/minio/tenant.yaml`. This is a stay of execution. |
-| Real fix | Mirror the cached image into the in-cluster Zot registry and repoint the Tenant. `talosctl` has no image export, so it needs a privileged pod with containerd socket access. Then audit every image in the repo for upstream availability — anything alive only in a node cache is the same landmine, and a cold boot is what detonates it. |
-
-### Next — `TALOS-fxo2.6`, boomtime-postgres deadlocked
-
-|  |  |
-| --- | --- |
-| State | Zero running instances. The designated primary's PVC is `dangling` (volume Bound, `pvcStatus: ready`, no pod) while a join pod waits to stream from a primary that never starts. Deadlocked since the 2026-11-07 rehearsal and unnoticed for a week. |
-| Do not chase | The Cluster's `phaseReason` blames the barman-cloud plugin. The plugin is up, its service is reachable from both operator nodes, and 22 of 23 clusters are healthy through it. That text is **stale status**, not a live cause — it misled this session twice. |
-| Approach | Trace CNPG's reconcile path to find what fails _before_ status is written. The data is intact on a `ready` PVC and nothing else depends on boomtime, so there is no pressure to guess. |
-
-### Active — `TALOS-tvaw`, rotate every exposed credential
-
-|                 |                                                                                                                                                                                                                 |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| What it is      | Six open tickets whose job is to REPLACE a credential already known to be exposed, collected 2026-10-16 because they were scattered and kept outliving the sessions that filed them.                             |
-| Order by REACHABILITY, not the priority field | A secret in public git is readable by anyone forever; one in a local transcript needs this machine first. `TALOS-tmqq` goes first — `minio123` across 12 files in a PUBLIC repo, and MinIO backs CNPG backups, Loki, Mimir and the ClickHouse store. It outranks the two P1 transcript leaks despite sharing their priority. |
-| Then            | `TALOS-1e9` (GitHub PAT, global `curl -v`) and `TALOS-7e8z` (HyperDX key, pod env dump) — same class, two mechanisms. Then `TALOS-z7b6` (git history, needs provider-side checks), `TALOS-pmbi` (.envrc), `TALOS-lvec` (bouncer keys in Loki). |
-| Done means REVOKED | Not "a new credential exists". Rotating without revoking leaves the exposure exactly where it was. Verify the old value is rejected, and never print either value — compare sha256 prefixes or byte lengths.  |
-| Why it needed an epic | The failure mode is social, not technical: each was filed correctly, at the right priority, by whoever caused it, and then the session ended. Prevention (`TALOS-031k`, `TALOS-tdec`) is tagged `credential-rotation-adjacent` and deliberately NOT parented here, so this epic can close. |
-
-### Also open — `TALOS-tg53`, CNPG WAL archiving and the alert that does not exist
-
-|                |                                                                                                                                                                                                                             |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Why this first | zipline's archiving was dead for **31 days** while its base backups reported `completed` daily. Backups you cannot restore are worse than none, because they stop anyone looking. Fixed and verified; the fleet is not.      |
-| Suspect        | `whisparr-postgres` — `pg_stat_archiver.failed_count = 18`. `bt-radar-postgres` — `last_archived_wal` **empty**, apparently never archived a WAL, yet 31 completed base backups. Both report `ContinuousArchiving: True`.    |
-| Method         | Per-cluster `pg_stat_archiver`, not directory mtimes — mtimes cannot distinguish broken from idle, and three of four "stale" clusters turned out merely idle. See Standing gotchas.                                          |
-| The durable fix | Alerts: one on `ContinuousArchiving: False`, one on archive staleness that is **immune to the idle-database false positive**. Their absence is why this went unnoticed for a month.                                         |
-| Also in scope  | `fchat-postgres` has no ScheduledBackup (21 for 22 clusters); `s3://cnpg-backups/poc2` is orphaned data from a deleted cluster.                                                                                              |
-
-### Also open — `TALOS-qzbh`, the MEGA-LOG error campaign
-
-|              |                                                                                                                                                                                                                      |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it is  | **24 of 36 closed.** traefik, goldilocks, zipline, Phase 0 and kube-controller-manager done; real errors roughly 9,365 → 6,200/h on the original basis. A fresh census on 2026-10-20 measured **181,992 error lines/24h against a 309,410 baseline (41% down)** — different basis, do not mix the two figures — and **the 24h window still contains pre-fix errors**, so the three largest services in it (falcosidekick 86k, version-checker 29k, kube-controller-manager 29k) are residue from fixes already shipped. First clean read is 2026-10-21. **The tooling has MOVED** to the sibling repo `../logAIrr` (`reference/mega-log-analysis/`), where it is being ported to Go as a weekly operator — see `../logAIrr/SPEC.md`. `task dev:logs:*` no longer exists here. |
-| Next cheapest | **`TALOS-qzbh.7` sabnzbd (1 signature) — start here.** The 2026-10-20 census puts it at ~480/h, matching its 2026-10-15 baseline of 479/h, so it is untouched and now the largest real source. Then `.10` mimir (1), `.9` frigate (1). `.6` cowrie is already filed as `TALOS-3qe4`/`TALOS-39am` — adopt, don't re-file; it is a honeypot and logging attacks is its job, so weigh whether it belongs in this campaign at all. |
-| The gate     | `TALOS-qzbh.1` (Phase 0) still blocks the severity re-baseline. 46% of rows marked `error` are not errors; until it lands every burn-down number mixes real fixes with mislabelled noise.                             |
-| Standing rule | Swarm agents are **propose-only** — no commits, no cluster changes.                                                                                                                                                 |
-| **Explicitly NOT next** | The Falco **redirect-STDOUT** rule (7,204/day, 6,729 of it two busybox `metrics` httpd sidecars). Both an exception and a dashboard filter were proposed on 2026-10-20 and **both were declined** — the rule is `notice` and Discord is critical-only, so it pages nobody, and the exception would buy readability at the price of a real blind spot. Do not re-propose unasked. Likewise version-checker's 26 remaining `registry.talos00` failures: that hostname resolves only on the nodes via Talos `extraHostEntries`, and version-checker has no `prefix`/`api_url` split, so it needs `hostAliases` plus ESO credentials — a project, not a cleanup. |
-
-### Also open — `TALOS-fzt7`, align the hot-ones overlays
-
-|                  |                                                                                                                                                                                                                      |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| State            | The extraction itself is **done and verified** (`TALOS-xr14`/`TALOS-6j4p` closed): hot-ones runs from its own ArgoCD Application, source `hot-ones` repo `k8s/cluster`, still in `media-private`. **`prune: true` is restored on both apps** — nothing is left disarmed. |
-| What is left     | `k8s/` now holds `base` + `local` (Tilt) and `cluster` (ArgoCD) side by side. Fold them into `base` + `overlays/{local,cluster}`.                                                                                     |
-| The rule         | A resource moves into `base` **only if the cluster overlay still renders byte-identical to live**. Postgres can never be shared — plain `StatefulSet` vs CNPG `Cluster` are different kinds. The Deployment is the risk: strategic merge reorders env/volume lists, which is a silent prod change. If it will not share cleanly, the cluster overlay keeps a full copy and `base` holds less. |
-| Guard            | Set `prune: false` on the `hot-ones` app before changing its `path:` — a path that renders empty or partial under `prune: true` deletes live resources.                                                                |
-
-### Also open — `TALOS-x1sb`, Level 2: arm the relay Pod and run the first real end-to-end test
-
-|                      |                                                                                                                                                                                                                                      |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Resume here**      | Everything for Level 2 is committed and **disarmed**. Arm `gpu-relay-user.yaml` in `aws/apps/kustomization.yaml` **first** and wait for the secret `gpu-inference/gpu-relay-creds`, then `relay-deployment.yaml` in `gpu-inference/`. Out of order the Pod sits in `CreateContainerConfigError`. |
-| Then, in order       | `scripts/check-spot-avail.sh` → arm `inference-node.yaml` → watch `/var/log/gpu-init.log` (and `gpu-init.FAILED`) over SSM → **`curl http://ollama.talos00/v1/models` from the Mac with no tunnel running** → re-comment the claim and sweep both regions for orphans. |
-| What this finally proves | Nothing has served a token yet. Unexercised: whether `CreateFleet` accepts a launch template with no subnet and no AZ; the `nvidia-smi` TP derivation; the Run:ai streamer reading `s3://`; and `terminateInstances: true` actually stopping the bill. |
-| Cost                 | ~$2.24/hr for the 1× L40S. Expect capacity failures — L40S spot placement scores 1/9 and on-demand refused region-wide in us-west-2.                                                                                                  |
-
-### Also open — `TALOS-hnod`, account-wide AWS inventory with orphan detection
-
-|            |                                                                                                                                                                                                      |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| State      | **Uncommitted, unreviewed agent work in the tree** — `exporter.py`, `deployment.yaml`, `kustomization.yaml`, `aws/inventory-ro-user.yaml`, plus new `alerts.yaml` and `rbac.yaml`. All parse; none reviewed. |
-| Why it matters | It is the thing that would _tell you_ something is quietly billing. Classification is exact, not heuristic: upjet tags everything with `crossplane-kind`/`crossplane-name`, and `crossplane-name` **is** the MR name — so tagged-with-no-MR means orphaned. |
-| Note       | Resource Explorer is the primary API (verified: default views already include tags, and it sees untaggable resources the tagging API misses). Two gaps need an AWS **write**: us-east-2 has no index, and nothing is an AGGREGATOR. |
-
-### Still P0 — `TALOS-a8vo.4`, host-spoof reaches everything (partly remediated)
-
-|             |                                                                                                                                                       |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unchanged   | The **exemption inventory** + the Traefik entrypoint-default inversion are still the careful finish. `a8vo.4` remains open and still outranks most things. |
-
-### Explicitly not next
-
-- **Do not flip `catalyst-inject-nav` to the per-identity manifest.** It is shared by 47 hosts
-  and 18 of them cannot authenticate (no forward-auth, bare `authentik`, or plain HTTP). The
-  endpoint answers 400 there and the bar does not render at all. Cutover is per-app, on an
-  app's own injector, and only when it has one, is on `authentik-lan`, and is on websecure.
-- **Do not retire the public manifest path** (`TALOS-ge56.4`). The operator replaced the
-  sidecar as its _producer_, but ~50 apps still read it and most of them structurally cannot
-  move. Phase 6 retires the sidecar, not the path — and its audit must run against a live
-  capture, not the committed corpus (36/47 hosts vs 53/72 live).
-
-|                                                        |                                                                                                                                                                                 |
-| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scale-to-zero / `TALOS-5drv.5`                         | Deferred **on purpose** until a cold boot is boring, and its old design is known broken (`TALOS-x1sb`). It is also blocked behind the relay Pod — there is nothing for a scaler to target until a Pod exists. |
-| Level 3 / KubeSpan (`TALOS-5drv.6`)                    | Discovery only. It needs neither Nebula nor a lighthouse, but KubeSpan is not enabled on any of the 5 nodes and NVIDIA-on-Talos is **not** solved — `talos02-gpu` is an Intel node. De-risk with one cheap non-GPU Talos worker first. |
-| Launching `inference-node-235b` (4× L40S)                    | ~$5.17/hr, and 48 vCPU is the entire us-east-2 G/VT quota. Needs the one-time S3 key copy in its header first, or the first boot re-pulls 124.6 GB from HuggingFace. |
-| Removing KEDA                                          | Core is load-bearing for `openscad/manyfold-performance-worker`, `boomtime/boomtime-jobs` and `crossplane-demo/demo-celery`. Only the nginx proxy was deleted; leave both HelmReleases alone. |
-| Raising G/VT quota past 48                             | One rig at a time is the invariant. Quota should be headroom, never a brake — that mistake is already recorded in `aws/apps/kustomization.yaml`. |
-| Pointing the hot-ones ArgoCD app at `k8s/base` or `k8s/overlays/local` | That is the **Tilt/local-dev** set, not a second copy of production: own `hot-ones` namespace, plain `postgres:18` StatefulSet instead of CNPG, a dev-registry image, and no ingressroute/ExternalSecrets/chat/cam/Stash wiring. It would deploy a different app with the wrong database into the wrong namespace. Production manifests are the talos-private ones. |
-| Filing or chasing `kyverno-admission-controller` / `crowdsec-lapi` error volume | They are the #1 and #4 error sources by raw count and **100% misclassified** — kyverno logs `TRC`, crowdsec logs logfmt `level=info`, and the ClickStack collector marks both `error`. Six services are entirely noise. They dissolve when `TALOS-qzbh.1` lands; investigating them now sends someone after `"Saved checkpoint for VPA"`. |
-| Reinstating goldilocks or VPA | Removed deliberately (`da4b3b82`). Its 1,808 err/h were missing RBAC to list the operator CRDs that own pods here, which was fixable — the operator's call was that the dashboard "barely works right". All 94 VPAs were `updateMode: Off`, so nothing ever acted on a recommendation. |
-| Moving hot-ones out of `media-private` (`TALOS-17hl`) | Costed, not forgotten. It needs the `scene-engine-metadata` Secret reflected (Secrets do not cross namespaces) **and** `STASH_URL` changed off the bare `http://stash:9999`. That turns a zero-diff ownership move into a live reconfiguration of the app's content source. |
-
-### Explicitly NOT next — pinning Cilium `devices`
-
-An open ticket proposed pinning Cilium's device list so auto-detection could not drift. **Do
-not.** The adversarial audit called it actively harmful: a name-based list reintroduces exactly
-the instability it targets (interface names are not stable across reboots — that is the
-suspected original trigger), and it would have to enumerate five differing NIC names in one
-DaemonSet-wide value. The MAC-based `ignore` patches on talos01/talos03/talos06 remove the
-ambiguity at source instead, and proved themselves at the move: two nodes were cabled into the
-wrong ports and stayed _dark_ rather than coming up half-broken. Closed as won't-do
-(`TALOS-fxo2.1`).
-
-<!-- /closeout:next -->
-
----
+| | |
+|---|---|
+| **Now — `TALOS-noc2`** | 122 of 123 local-NVMe volumes are hostPath, which Velero's filesystem backup **cannot** capture by design. Not a misconfiguration; a structural gap. |
+| **Same root, read together** | `TALOS-yu9h` (both schedules back up manifests only), `TALOS-3nza` (every backup path lands on one Synology), `TALOS-hzgs` (dead-man's switch unarmed — the Secret does not exist). |
+| **Why now** | This session corroborated it sideways: the Ahmia stack's sqlite DB and its 50 GiB index had **zero** PodVolumeBackups and structurally could not have any. That was discovered while renaming, not while auditing backups. |
+| **Next — `TALOS-3267`** | Fourteen scattered safety mechanisms in the fork, and `is_banned` — the field five of them key off — is present on **0 of 40,861** documents. Consolidate to one layer before building on it. |
+| **Then — `TALOS-l36a`** | The analysis surface (link graph, pgvector at 1024 dims, clustering). Blocked on nothing; deliberately after the safety layer. |
+| **Explicitly not next — `TALOS-jsml`** | Moving pushed secrets to Bitwarden Secrets Manager. The SSM stopgap now restores byte-for-byte and is verified. Check first whether Secrets Manager is self-hostable separately from the password vault, and prove writes with a round-trip — the same assumption produced both the read-only 1Password PushSecret and the corrupted SSM one. |
+| **Explicitly not next — renaming the rest of `ahmia`** | Three PVCs, the ES StatefulSet, the registry repository paths, the ArgoCD app and the VPNConsumer credential key keep the old name **on purpose**. Each is load-bearing: the StatefulSet derives its PVC name, the ArgoCD finalizer cascades to PVCs, and the credential key names a live WireGuard session. |
 
 <!-- closeout:sessions -->
+
+### 2026-12-17 — Ahmia became ONION GOBLIN: a 1:1 React port, a rename, and four backups that were not backups
+
+**Commits:** 32 (28 `workspace/ahmia`, 4 here) · **Scope:** `workspace/ahmia/{site,web,k8s,images}`, `infrastructure/base/{authentik,aws,protonvpn-cert-manager,talos00-san-discovery}`
+
+**Filed:** `TALOS-n3xc`, `TALOS-3267`, `TALOS-6sj7`, `TALOS-jsml`, `TALOS-4q86`, `TALOS-e11e`, `TALOS-juoj`
+**Closed:** `TALOS-juoj`, `TALOS-e11e` (declined — the deployment is not public, so no abuse address is owed; two reopen triggers recorded on the ticket)
+**Carried:** `TALOS-3267` (fourteen scattered safety mechanisms, and the one they key off is inert), `TALOS-6sj7`, `TALOS-jsml`, `TALOS-4q86`
+
+**Landed.** The Ahmia fork's UI is now compiled from React at **build time** into real Django
+templates — `{{ }}` and `{% %}` survive because React's escaper only touches `& < > " '`. No Node
+at runtime, no SSR, no second container: the decision rested on a measurement, that the site was
+_already_ zero-functional-JavaScript (its only two `<script>` tags were jQuery nothing called and a
+block `core.html` never rendered). Fifteen templates, a `cmp` guard that fails the build on drift in
+either direction, and `core.html`/`styles.css` deleted. The product renamed to ONION GOBLIN across
+copy, 23 k8s objects, Authentik and the hostname (`goblin.talos00`); the Django package became
+`onion_goblin`. Four names were kept deliberately — three PVCs and the ES StatefulSet, because a
+StatefulSet derives its PVC name from its own name and that volume holds ~40k documents with no
+backup.
+
+**Found, not built — this is the half worth reading.** The Dockerfile's `absent()` helper passed on
+a **missing file**: `grep` on a nonexistent path exits 2, so `if grep …; then fail; fi` takes the
+false branch. Deleting jQuery would have turned two supply-chain guards into green checks that
+checked nothing. The onion-identity `PushSecret` had **never once synced** — 1Password Connect's
+token is read-only — while pinning the app to `Degraded` with every child resource `Healthy`.
+Retargeting it to SSM then reported `Ready=True` and destroyed the key in transit: an SSM value is a
+UTF-8 string, 26 of the 96 bytes were replaced with `U+FFFD`, and the ASCII header survived so the
+corrupted copy still _looked_ like a tor key. Caught only by restoring and comparing hashes. The
+homepage was advertising **upstream's `.onion` address** under this site's name.
+
+**What it cost.** I misread an incomplete journal as a dead workflow and launched a **second**
+workflow doing the same five steps concurrently in one repo; the `cmp` guard is the only reason it
+cost nothing. I renamed the _registry repository paths_ during the k8s sweep and pushed it —
+`ImagePullBackOff` on every pod, because a registry path is not a Kubernetes object name. Four
+separate edits failed on indentation I had read through my own output formatting before I switched
+to line indices. And I declared the hostname cutover done on `curl -sk`, which skips exactly the
+TLS validation that was failing: in Chrome the site was an error page, because `*.talos00` is a
+single-label parent that Apple rejects outright and the new host had no explicit SAN. The browser
+check the operator asked for is what found it; SAN discovery now runs every 15 minutes instead of
+hourly.
 
 ### 2026-11-06/14 — The cluster moved house: shutdown hardening, and five silent failures a reboot exposed
 
@@ -553,42 +490,6 @@ test false-passed on its first run, matching a pre-existing breach event and rep
 than on the ticket's word. Its sibling `TALOS-a8vo.4` is the carried P0 and the surface has grown
 since it was written — a broader sweep now counts 182 of 263 routes without `lan-only`/auth.
 
-### 2026-09-19 — Docs as projection: the tool, the sections, and what grounding found
-
-**Commits:** 25 (+98 files uncommitted for one review pass) · **Scope:** `dev/docs-generator/`, `docs/**`, `infrastructure/base/security/**`, lint config
-
-**Filed:** `TALOS-f0sd.1`–`.11`, `TALOS-0n61`, `TALOS-0l0m`, plus the `websecurelan` and honeypot-test bugs
-**Closed:** `TALOS-hadr` (E1 linter), `TALOS-f0sd.2` (config-driven artifacts)
-**Docs touched:** every section — frontmatter 12/91 → 42/91; 8 nav tables now generated; `pihole-ha-pattern.md` → `infrastructure/base/pihole/README.md`
-**Carried:** `TALOS-f0sd.1` slice 4 (model renames), `.9` (derive grouping_roots), `.11` spec landed but corpus split open
-
-**Broken links 120 → 0.** 93 of the original 120 were in six hand-maintained nav tables whose
-targets had been _deleted_, not moved — so generation was the only correct fix. The rest were
-one-offs. `docsgen` grew from a linter into a generator: config-driven artifacts, scoping,
-marker regions, a strategy registry, and a pre-write gate that makes it structurally impossible
-to emit a document its own linter rejects.
-
-**What grounding found was worth more than what got built.** Verified, not inferred:
-`websecurelan :8443` is WAN-forwarded while its manifest states the opposite (one of two
-isolation layers gone); `svc/traefik` is ClusterIP, so six docs asserted a VIP it cannot hold;
-`arr-stack` claimed no shared Postgres while running a 3-instance CNPG cluster; a Velero restore
-command that matches nothing and _reports success_; two Taskfile tasks invoking a deleted
-script; a honeypot security suite that had been globbing a path that stopped existing — its
-`assert cnps` guard is the only reason it failed loudly instead of passing green.
-
-**Four instances of one pattern: a reference validated for shape but never existence.** Bare
-`covers:` slugs were checked; `path:` covers were trusted unconditionally; ticket IDs were
-regex-only; and file-valued `path:` covers were _half-wired_ — moving the colocation verdict
-while contributing nothing to staleness. That last one punished precision: nine covers naming
-the exact file that invalidates a doc, four of them `configs/talconfig.yaml`, all inert.
-
-**Cost.** Three fixtures cured their own defects by naming the literal they were meant to omit.
-Two rules were tautologies. The anti-vacuity gate contained the bug it existed to catch
-(`"10 components"` contains `"0 components"`). Eight golden files were silently untracked behind
-a blanket `*.txt` gitignore. None of it was visible as failure — everything reported success.
-
-<!-- /closeout:sessions -->
-
 ---
 
 <!-- closeout:gotchas -->
@@ -848,6 +749,28 @@ worth keeping is distilled up into this list first. Fuller detail lives in
 67. **SQLite in WAL mode on NFS dies by SIGBUS.** WAL mmaps the `-shm` file, NFS cannot back that
     mapping, and the fault arrives as SIGBUS killing the process mid-request (tubesync's 502s).
     Any SQLite-backed app needs local-path, not `fatboy-nfs-appdata`.
+
+68. **`grep` on a nonexistent path exits 2, so an `if grep …; then fail; fi` guard PASSES.**
+    Any guard that names a file must assert the file exists first, or deleting that file converts
+    the guard into a green check that reads nothing. The same shape bit a `@-moz-document` check on
+    collected CSS in the same session.
+69. **An SSM Parameter Store value is a UTF-8 string — raw binary is silently destroyed.** A
+    96-byte tor key round-tripped as 148 bytes with 26 bytes replaced by `U+FFFD`, while
+    `PushSecret` reported `Ready=True reason=Synced` and the Application reported `Healthy`. Base64
+    before pushing, and prove a backup by **restoring** it: compare a truncated sha256 _and_ the
+    byte length.
+70. **`*.talos00` is a single-label parent, so Apple platforms reject the wildcard entirely.** Every
+    `*.talos00` host needs its own explicit SAN; a new host is unreachable in a browser until SAN
+    discovery runs. `curl -k` cannot see this — it skips the validation that fails.
+71. **Renaming a Kubernetes object is not renaming a registry repository path.** `image:` lines are
+    a different namespace; sweeping them points at repositories that do not exist.
+72. **A StatefulSet derives its PVC name from its own name**, so renaming the set orphans the
+    volume. ArgoCD's `resources-finalizer` likewise cascades to PVCs when an Application is deleted
+    — renaming an app by delete-and-recreate destroys its data.
+73. **Authentik blueprint `identifiers:` are the primary key.** Changing one does not rename the
+    object; the next apply fails to match and creates a _second_ provider while the outpost union
+    still points at the first. Discovery also reads the mounted file, which can lag the ConfigMap by
+    seconds — check the mount timestamp, and read the record back rather than the exit code.
 
 <!-- /closeout:gotchas -->
 

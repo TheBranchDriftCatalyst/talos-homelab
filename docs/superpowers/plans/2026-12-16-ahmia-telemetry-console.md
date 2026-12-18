@@ -1139,3 +1139,26 @@ git push
 - **Run history and live crawl progress** — the crawler records no run state: no job id, no start/end, no outcome. A table reading "no data" forever is worse than its absence.
 - **Tor fleet health** (25 tor+privoxy pairs) — lives inside the crawler pod; reaching it needs a control path this scope refuses.
 - **Any write path** — see the spec. Django's SQLite is mounted only in the site pod, so a settings form backed by the ORM would write where the crawler can never read. If that is built later, Elasticsearch is the channel, not the Django ORM.
+
+---
+
+## Outcome — 2026-12-17
+
+**Delivered, then ported.** The console shipped at `/ops/` on 2026-12-16 and was the last
+template still extending the pre-port `core.html`. On 2026-12-17 it was compiled onto
+`catalyst_core.html` (`0d22bb9`), which is what finally allowed `core.html` and `styles.css`
+to be deleted.
+
+**Both gates survived the port and were re-proven, not assumed:** `OPS_CONSOLE_ENABLED` omits
+the route at registration time, and `OnionHostMiddleware` swaps `request.urlconf` to
+`urls_noops` on `.onion` hosts. `test_ops_gates.py` still asserts that `GET /ops/` over the
+onion 404s with a byte-identical body and the same header set as any unknown path.
+
+**One assertion in that suite did change**, and not because of the port: deleting the About
+page removed the route its clearnet probe used, so the probe moved to `/legal/` and gained an
+assertion that `/about/` really 404s over the onion — so the swap cannot hide a page that
+came back.
+
+**The console's own critique stands.** It answers "is the crawler alive", not "what is in the
+corpus". The investigative surface is `TALOS-l36a`, deliberately sequenced after the safety
+consolidation `TALOS-3267`.

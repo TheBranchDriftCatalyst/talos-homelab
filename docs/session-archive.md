@@ -3,6 +3,43 @@
 Sessions rolled out of [`SESSION_STATUS.md`](../SESSION_STATUS.md) once the index exceeds its
 retention window (last 10). Newest first. Nothing is deleted here.
 
+## Sessions
+
+### 2026-09-19 — Docs as projection: the tool, the sections, and what grounding found
+
+**Commits:** 25 (+98 files uncommitted for one review pass) · **Scope:** `dev/docs-generator/`, `docs/**`, `infrastructure/base/security/**`, lint config
+
+**Filed:** `TALOS-f0sd.1`–`.11`, `TALOS-0n61`, `TALOS-0l0m`, plus the `websecurelan` and honeypot-test bugs
+**Closed:** `TALOS-hadr` (E1 linter), `TALOS-f0sd.2` (config-driven artifacts)
+**Docs touched:** every section — frontmatter 12/91 → 42/91; 8 nav tables now generated; `pihole-ha-pattern.md` → `infrastructure/base/pihole/README.md`
+**Carried:** `TALOS-f0sd.1` slice 4 (model renames), `.9` (derive grouping_roots), `.11` spec landed but corpus split open
+
+**Broken links 120 → 0.** 93 of the original 120 were in six hand-maintained nav tables whose
+targets had been _deleted_, not moved — so generation was the only correct fix. The rest were
+one-offs. `docsgen` grew from a linter into a generator: config-driven artifacts, scoping,
+marker regions, a strategy registry, and a pre-write gate that makes it structurally impossible
+to emit a document its own linter rejects.
+
+**What grounding found was worth more than what got built.** Verified, not inferred:
+`websecurelan :8443` is WAN-forwarded while its manifest states the opposite (one of two
+isolation layers gone); `svc/traefik` is ClusterIP, so six docs asserted a VIP it cannot hold;
+`arr-stack` claimed no shared Postgres while running a 3-instance CNPG cluster; a Velero restore
+command that matches nothing and _reports success_; two Taskfile tasks invoking a deleted
+script; a honeypot security suite that had been globbing a path that stopped existing — its
+`assert cnps` guard is the only reason it failed loudly instead of passing green.
+
+**Four instances of one pattern: a reference validated for shape but never existence.** Bare
+`covers:` slugs were checked; `path:` covers were trusted unconditionally; ticket IDs were
+regex-only; and file-valued `path:` covers were _half-wired_ — moving the colocation verdict
+while contributing nothing to staleness. That last one punished precision: nine covers naming
+the exact file that invalidates a doc, four of them `configs/talconfig.yaml`, all inert.
+
+**Cost.** Three fixtures cured their own defects by naming the literal they were meant to omit.
+Two rules were tautologies. The anti-vacuity gate contained the bug it existed to catch
+(`"10 components"` contains `"0 components"`). Eight golden files were silently untracked behind
+a blanket `*.txt` gitignore. None of it was visible as failure — everything reported success.
+
+<!-- /closeout:sessions -->
 Before an entry is archived, any durable lesson it taught is lifted into **Standing gotchas**
 in the index — phrased as an invariant rather than as a story. So this file is the episodic
 record; the index carries what that record _taught_.
