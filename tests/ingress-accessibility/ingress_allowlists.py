@@ -21,10 +21,10 @@ API_CARVEOUT_ALLOWLIST = {
     ("media", "radarr"): Accepted(
         "Radarr own X-Api-Key auth (verified 401 off-LAN); carve-out for Prowlarr sync + RSS. "
         "lan-only pending (TALOS-a8vo P1).", "TALOS-a8vo", "2026-09-12"),
-    ("media", "prowlarr"): Accepted(
+    ("downloads", "prowlarr"): Accepted(
         "Prowlarr own X-Api-Key auth (verified 401 off-LAN). lan-only pending (TALOS-a8vo P1).",
         "TALOS-a8vo", "2026-09-12"),
-    ("media", "sabnzbd"): Accepted(
+    ("downloads", "sabnzbd"): Accepted(
         "SABnzbd requires API key (403 'API Key Required'). lan-only pending.", "TALOS-a8vo", "2026-09-12"),
     ("media", "seerr"): Accepted(
         "Overseerr/Jellyseerr requires session cookie (401). lan-only pending.", "TALOS-a8vo", "2026-09-12"),

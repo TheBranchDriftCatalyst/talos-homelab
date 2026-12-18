@@ -1,5 +1,15 @@
 # Arr-Stack - Media Automation
 
+**Namespace split (TALOS-z2ni).** Sonarr and Radarr run in `media`. [Prowlarr](../downloads/prowlarr/),
+[qBittorrent](../downloads/qbittorrent/) and [SABnzbd](../downloads/sabnzbd/) run in `downloads`.
+Use `kubectl get deploy,svc,pvc -A -l group=arr-apps` to see both sides.
+Internal callers use `<service>.downloads.svc.cluster.local` with port 9696 for Prowlarr
+and 8080 for both download clients. The old names in media are DNS aliases.
+The two namespaces mount the same NFS download directories. Keep the original configuration
+PV bindings when restoring. Prowlarr reads the shared media PostgreSQL cluster. ESO copies
+only the username and password fields of its app secret and the existing qBittorrent WebUI
+secret from media. The VPN consumer, catalog, forwarding secret and tunnel run in downloads.
+
 Media automation stack including indexers, download clients, and media servers for TV shows and movies.
 
 **Key facts:**
@@ -91,8 +101,7 @@ arr-stack/
 │   ├── common-env.yaml       # arr-common-env ConfigMap (PUID/PGID/TZ)
 │   ├── shared/               # sqlite-db-migration ConfigMap + arr-stack-secrets ExternalSecret
 │   ├── postgres/             # arr-postgres CatalystCNPGAppDB + per-app Database CRs
-│   ├── prowlarr/  sonarr/  radarr/
-│   ├── sabnzbd/  qbittorrent/
+│   ├── sonarr/  radarr/
 │   ├── seerr/  pulsarr/  maintainerr/
 │   ├── plex/  jellyfin/
 │   ├── tautulli/  kometa/  posterizarr/  posterr/

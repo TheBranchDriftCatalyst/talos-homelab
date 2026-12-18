@@ -22,7 +22,7 @@ def prefs(port=46156, iface="tun0", address="", random=False):
 
 @pytest.fixture
 def agent(monkeypatch):
-    path = Path(__file__).parents[1] / "base/qbittorrent/deployment.yaml"
+    path = Path(__file__).parents[2] / "downloads/qbittorrent/deployment.yaml"
     containers = yaml.safe_load(path.read_text())["spec"]["template"]["spec"][
         "containers"
     ]
@@ -225,7 +225,7 @@ def test_public_ip_failure_does_not_change_up_metric(agent):
     ],
 )
 def test_startup_pins_peers_before_app_launch(tmp_path, monkeypatch, initial):
-    path = Path(__file__).parents[1] / "base/qbittorrent/deployment.yaml"
+    path = Path(__file__).parents[2] / "downloads/qbittorrent/deployment.yaml"
     init = yaml.safe_load(path.read_text())["spec"]["template"]["spec"][
         "initContainers"
     ]

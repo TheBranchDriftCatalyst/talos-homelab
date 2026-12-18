@@ -84,8 +84,12 @@ get_arr_api_key() {
   local service=$1
   local api_key=""
 
-  if kubectl get deploy "$service" -n "$NAMESPACE" &> /dev/null; then
-    api_key=$(kubectl exec -n "$NAMESPACE" "deploy/$service" -- \
+  local source_namespace="$NAMESPACE"
+  if [[ "$service" == "prowlarr" && "$NAMESPACE" == "media" ]]; then
+    source_namespace=downloads
+  fi
+  if kubectl get deploy "$service" -n "$source_namespace" &> /dev/null; then
+    api_key=$(kubectl exec -n "$source_namespace" "deploy/$service" -- \
       cat /config/config.xml 2> /dev/null |
       sed -n 's/.*<ApiKey>\([^<]*\)<\/ApiKey>.*/\1/p' || true)
   fi
@@ -157,7 +161,7 @@ sync_api_keys() {
   # Use temp file to store key-value pairs (portable across bash versions)
   local keys_file
   keys_file=$(mktemp)
-  trap "rm -f '$keys_file'" RETURN
+  trap 'rm -f "$keys_file"' RETURN
 
   # Define services and their extraction methods
   local arr_services="sonarr radarr prowlarr readarr lidarr"

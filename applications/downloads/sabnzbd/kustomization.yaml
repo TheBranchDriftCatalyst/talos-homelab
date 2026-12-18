@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: downloads
+
+resources:
+  - ingressroute.yaml
+  - deployment.yaml
+  - service.yaml
+  - pvc.yaml
+
+labels:
+  - includeTemplates: true
+    pairs:
+      group: arr-apps
+      app.kubernetes.io/part-of: arr-stack
+      app.kubernetes.io/component: download-client
+      app.kubernetes.io/managed-by: kustomize
+      theming: themepark
+
+patches:
+  - path: themepark-patch.yaml
+  - target:
+      kind: Deployment
+    patch: |
+      - op: add
+        path: /spec/revisionHistoryLimit
+        value: 3

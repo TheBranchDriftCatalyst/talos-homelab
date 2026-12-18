@@ -95,7 +95,7 @@ def assert_no_wan_or_cidr_ingress(test, policy):
 
 def qbit_seed_conf_args():
     """The seed-webui-auth initContainer python source that writes qBittorrent.conf."""
-    spec = document('applications/arr-stack/base/qbittorrent/deployment.yaml')['spec']['template']['spec']
+    spec = document('applications/downloads/qbittorrent/deployment.yaml')['spec']['template']['spec']
     for container in spec['initContainers']:
         if container['name'] == 'seed-webui-auth':
             return '\n'.join(container['args'])
@@ -321,11 +321,11 @@ class RepositoryPosture(unittest.TestCase):
         # the pod-CIDR subnet whitelist that made /api/v2 unauth from the internet. EVERY
         # route on the qbittorrent IngressRoute must now carry the authentik forward-auth
         # middleware (no un-gated carve-out remains).
-        routes = ingressroute('applications/arr-stack/base/qbittorrent/ingressroute.yaml', 'qbittorrent')['spec']['routes']
+        routes = ingressroute('applications/downloads/qbittorrent/ingressroute.yaml', 'qbittorrent')['spec']['routes']
         self.assertTrue(routes)
         for route in routes:
             with self.subTest(match=route['match']):
-                self.assertIn(('authentik', 'authentik'), route_middleware_names(route),
+                self.assertIn(('authentik', 'authentik-lan'), route_middleware_names(route),
                               f'qbittorrent route {route["match"]!r} is NOT gated by authentik forward-auth')
 
     def test_qbittorrent_subnet_whitelist_is_not_pod_cidr(self):

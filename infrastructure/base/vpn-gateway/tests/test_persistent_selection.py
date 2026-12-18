@@ -23,7 +23,7 @@ def resource(folder, kind, name):
 @pytest.mark.parametrize(
     ("folder", "deployment", "consumer"),
     [
-        ("applications/arr-stack/overlays/themepark", "qbittorrent", "qbittorrent"),
+        ("applications/downloads/qbittorrent", "qbittorrent", "qbittorrent"),
     ],
 )
 def test_startup_requires_current_pod_and_exact_server(

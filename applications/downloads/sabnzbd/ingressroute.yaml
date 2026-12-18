@@ -1,31 +1,32 @@
 ---
-# Prowlarr — HTTPS + Authentik forward-auth SSO on prowlarr.talos00 (TALOS-xgrl.14).
-# High-priority /api + /feed route (no auth mw) keeps indexer sync / API-key clients
-# working (the *arr apps sync indexers via Prowlarr's /api); default route gated by
-# `authentik`. In-app login suppressed via
-# PROWLARR__AUTH__METHOD=External + AUTH__REQUIRED=DisabledForLocalAddresses.
+# SABnzbd — HTTPS + Authentik forward-auth SSO on sabnzbd.talos00 (TALOS-xgrl.14).
+# High-priority /api route (no auth mw) keeps the api-key API reachable for the *arr
+# download-client integrations and the homepage widget; default route gated by
+# `authentik`. SABnzbd has NO web login by default (API is api-key gated) → forward-auth
+# is the only login. host_whitelist already includes sabnzbd.talos00 (see deployment).
+# TLS: default TLSStore serves the *.talos00 wildcard via SNI.
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
-  name: prowlarr
+  name: sabnzbd
   labels:
-    app: prowlarr
+    app: sabnzbd
   annotations:
     gethomepage.dev/enabled: "true"
     gethomepage.dev/instance: "main"
-    gethomepage.dev/name: "Prowlarr"
-    gethomepage.dev/description: "Indexer Manager"
+    gethomepage.dev/name: "SABnzbd"
+    gethomepage.dev/description: "Usenet Downloader"
     gethomepage.dev/group: "Media"
-    gethomepage.dev/weight: "20"
-    gethomepage.dev/icon: "prowlarr.png"
-    gethomepage.dev/siteMonitor: "http://prowlarr.media.svc.cluster.local:9696"
-    gethomepage.dev/widget.type: "prowlarr"
-    gethomepage.dev/widget.key: "{{HOMEPAGE_VAR_PROWLARR_KEY}}"
+    gethomepage.dev/weight: "41"
+    gethomepage.dev/icon: "sabnzbd.png"
+    gethomepage.dev/siteMonitor: "http://sabnzbd.downloads.svc.cluster.local:8080"
+    gethomepage.dev/widget.type: "sabnzbd"
+    gethomepage.dev/widget.key: "{{HOMEPAGE_VAR_SABNZBD_KEY}}"
 spec:
   entryPoints:
     - websecure
   routes:
-    - match: Host(`prowlarr.talos00`) && (PathPrefix(`/api`) || PathPrefix(`/feed`))
+    - match: Host(`sabnzbd.talos00`) && PathPrefix(`/api`)
       kind: Rule
       priority: 100
       # lan-only, added 2026-09-26 (TALOS-a8vo.7 defense-in-depth). This
@@ -38,36 +39,36 @@ spec:
         - name: lan-only
           namespace: traefik
       services:
-        - name: prowlarr
-          port: 9696
-    - match: Host(`prowlarr.talos00`)
+        - name: sabnzbd
+          port: 8080
+    - match: Host(`sabnzbd.talos00`)
       kind: Rule
       middlewares:
         # Migrated to talos00-outpost (TALOS-22nn): LAN login stays on auth.talos00.
         # Paired with the priority-2000 callback in authentik-lan-outpost/app-callbacks.yaml.
         - name: authentik-lan
           namespace: authentik
-        - name: catalyst-prowlarr
+        - name: catalyst-sabnzbd
           namespace: traefik
       services:
-        - name: prowlarr
-          port: 9696
+        - name: sabnzbd
+          port: 8080
 ---
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
-  name: prowlarr-http
+  name: sabnzbd-http
   labels:
-    app: prowlarr
+    app: sabnzbd
 spec:
   entryPoints:
     - web
   routes:
-    - match: Host(`prowlarr.talos00`)
+    - match: Host(`sabnzbd.talos00`)
       kind: Rule
       middlewares:
         - name: redirect-https
           namespace: traefik
       services:
-        - name: prowlarr
-          port: 9696
+        - name: sabnzbd
+          port: 8080

@@ -57,7 +57,7 @@ _ROOT = next(p for p in pathlib.Path(__file__).resolve().parents if (p / "pytest
 _CONSUMER_DIR = _ROOT / "infrastructure/base/protonvpn-cert-manager/consumers"
 _WORKLOAD_DIRS = [
     _ROOT / "infrastructure/base/vpn-gateway",
-    _ROOT / "applications/arr-stack/base/qbittorrent",
+    _ROOT / "applications/downloads/qbittorrent",
 ]
 
 
@@ -335,7 +335,10 @@ def test_shared_proxy_boundary(workloads, consumers):
     }]
     labels = policy["podSelector"]["matchLabels"]
     assert labels == {"vpn-gateway.io/egress": "proxy"}
-    assert {c["metadata"]["name"] for c in consumers} == {"qbittorrent"}
+    assert {(c["metadata"]["namespace"], c["metadata"]["name"]) for c in consumers} == {
+        ("downloads", "qbittorrent"), ("vpn", "ahmia"),
+        ("vpn-gateway", "tor-browser"), ("tor-onion", "tor-onion"),
+    }
     service = next(d["spec"] for d in workloads if d.get("kind") == "Service"
                    and d["metadata"]["name"] == "gluetun")
     assert service["selector"] == {"vpn.catalyst.io/chain": "shared-chain"}

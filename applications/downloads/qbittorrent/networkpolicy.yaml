@@ -27,7 +27,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: qbittorrent-control
-  namespace: media
+  namespace: downloads
 spec:
   podSelector:
     matchLabels:
@@ -41,6 +41,30 @@ spec:
         - {protocol: TCP, port: 8000}
     - from:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: traefik}}
+      ports:
+        - {protocol: TCP, port: 8080}
+    # Allow only the WebUI port for in-cluster download clients.
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: media}}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [sonarr, radarr]
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: media-private}}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [whisparr, whisparr-eros]
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: media-experimental}}
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values: [librarr, chaptarr]
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: downloads}}
+          podSelector: {matchLabels: {app: prowlarr}}
       ports:
         - {protocol: TCP, port: 8080}
     - from:
