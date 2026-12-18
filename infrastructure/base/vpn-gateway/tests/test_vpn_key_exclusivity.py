@@ -348,7 +348,8 @@ def test_shared_proxy_boundary(workloads, consumers):
         assert labels.items() <= pod["metadata"]["labels"].items()
         assert not key_refs_in(by_name[name])
         assert all(c["metadata"]["name"] != name for c in consumers)
-        assert pod["spec"]["enableServiceLinks"]
+        # The Pod API defaults an omitted enableServiceLinks to true.
+        assert pod["spec"].get("enableServiceLinks", True) is True
         script = next(i["args"][0] for i in pod["spec"]["initContainers"] if i["name"] == "proxy-config")
         assert "GLUETUN_SERVICE_HOST:?" in script and ":8080" in script and setting in script
 

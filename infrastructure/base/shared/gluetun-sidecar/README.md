@@ -50,7 +50,7 @@ All of these files MUST include the cleanup-routes init container:
 | `infrastructure/base/vpn-gateway/securexng.yaml` | ✅ Has fix |
 | `infrastructure/base/vpn-gateway/secure-chrome.yaml` | ✅ Has fix |
 | `infrastructure/base/vpn-gateway/secure-webtop.yaml` | ✅ Has fix |
-| `applications/arr-stack/base/qbittorrent/deployment.yaml` | ✅ Has fix |
+| `applications/downloads/qbittorrent/deployment.yaml` | ✅ Has fix |
 
 ### Checklist for New Gluetun Sidecars
 

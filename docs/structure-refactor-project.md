@@ -6,6 +6,7 @@ Initial inventory 2026-12-17 · TALOS-xutk · First migration completed 2026-12-
 
 | Beads | Result |
 |---|---|
+| TALOS-z2ni | Moved Prowlarr, qBittorrent and SABnzbd into `applications/downloads/` and the downloads namespace. Use `group=arr-apps` to find them alongside Sonarr and Radarr in media. See [the namespace split](../applications/arr-stack/README.md). |
 | TALOS-xs9x | Moved four Catalyst API packages to `infrastructure/xrd/`, four downloads workloads to `applications/downloads/`, OpenCharts to `applications/trading/opencharts/` and the admin UIs to `applications/infra-control/`. All 82 original Flux roots rendered identically during the path changes. |
 | TALOS-ouou | `bootstrap-crds` alone declares DNSEndpoint. ExternalDNS depends on it. The existing CRD UID and DNS record specs survived. |
 | TALOS-qbm2 | `namespaces` owns [downloads](../infrastructure/base/namespaces/downloads.yaml). All four consumers depend on it. The Namespace UID and seven PVC bindings survived. |

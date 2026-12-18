@@ -66,12 +66,9 @@ See [theme.park themes](https://docs.theme-park.dev/themes/) for full list:
 |-----|------------|
 | Sonarr | `ghcr.io/themepark-dev/theme.park:sonarr` |
 | Radarr | `ghcr.io/themepark-dev/theme.park:radarr` |
-| Prowlarr | `ghcr.io/themepark-dev/theme.park:prowlarr` |
 | Plex | `ghcr.io/themepark-dev/theme.park:plex` |
 | Jellyfin | `ghcr.io/themepark-dev/theme.park:jellyfin` |
 | Tautulli | `ghcr.io/themepark-dev/theme.park:tautulli` |
-| qBittorrent | `ghcr.io/themepark-dev/theme.park:qbittorrent` |
-| SABnzbd | `ghcr.io/themepark-dev/theme.park:sabnzbd` |
 
 All 8 are LinuxServer.io (`lscr.io/linuxserver/*`) images, which is what makes
 `DOCKER_MODS` work.
@@ -97,7 +94,7 @@ in its own namespace (`applications/tdarr`) and is outside this overlay.
 The theme.park mod rewrites thousands of HTML files on every container start.
 For qBittorrent this took long enough to trip the liveness probe and produce a
 restart loop (TALOS-0dk). The fix lives in
-`applications/arr-stack/base/qbittorrent/deployment.yaml`: a `startupProbe` with
+`applications/downloads/qbittorrent/deployment.yaml`: a `startupProbe` with
 a 30-minute budget (`periodSeconds: 30`, `failureThreshold: 60`) that defers the
 aggressive liveness/readiness probes until the mod has finished.
 

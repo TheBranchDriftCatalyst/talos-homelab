@@ -309,11 +309,10 @@ locks badly over NFS:
 | `<app>-db-local` | `local-path`         | the SQLite `.db` files (node NVMe)         |
 | `synology-*`     | `synology-nfs`       | tv, movies, books, downloads (RWX, shared) |
 
-Apps with a `db-local` volume: sonarr, radarr, prowlarr, plex, jellyfin.
+Sonarr, Radarr and Prowlarr use the shared PostgreSQL cluster. Plex and Jellyfin still use local databases.
 
 `base/shared/db-migration-configmap.yaml` (ConfigMap `sqlite-db-migration`) provides the
-init-container scripts that copy databases off NFS onto local storage on first run. Because
-`local-path` is node-local, **sonarr and radarr are pinned to `talos03`** via `nodeAffinity`.
+init-container scripts that copy databases off NFS onto local storage on first run. The qBittorrent config claim remains node-local in downloads.
 
 Velero backups are scoped with `backup.velero.io/backup-volumes: "config,db-local"` — media
 and downloads volumes are deliberately excluded.
@@ -323,10 +322,9 @@ and downloads volumes are deliberately excluded.
 - `overlays/gpu` — Intel QuickSync device patches for `plex` and `jellyfin`.
   Requires the Intel GPU device plugin (`infrastructure/base/intel-gpu/`); the Flux
   Kustomization `dependsOn` it.
-- `overlays/themepark` — layers on top of `../gpu` and applies theme.park Docker Mods
-  (theme set once in `themepark-env.yaml`) to sonarr, radarr, prowlarr, plex, jellyfin,
-  tautulli, qbittorrent, sabnzbd. Seerr is excluded — its official image has no s6-overlay,
-  so `DOCKER_MODS` cannot inject themes.
+- `overlays/themepark` applies the Sonarr and Radarr patches on top of `../gpu`.
+  The downloads apps keep their patches alongside their deployments. qBittorrent gets
+  its theme from Traefik so startup does not depend on downloading a Docker Mod.
 
 ---
 
@@ -366,7 +364,7 @@ did not mount or the migration init-container failed.
 kubectl logs -n media deploy/sonarr -c migrate-db
 
 # Confirm both volumes are bound
-kubectl get pvc -n media | grep -E 'sonarr|radarr|prowlarr'
+kubectl get pvc -A -l group=arr-apps
 
 # Node pinning: sonarr/radarr require talos03 (local-path is node-local)
 kubectl get pods -n media -o wide
@@ -398,8 +396,7 @@ flux reconcile kustomization arr-stack --with-source
 manifests for prowlarr, sonarr, radarr and readarr exporters, but the directory is not listed
 in `base/kustomization.yaml`, so nothing is reconciled and no exportarr metrics exist.
 
-The only ServiceMonitor live in ns `media` is `qbittorrent-vpn`
-(`base/qbittorrent/servicemonitor.yaml`), which scrapes the gluetun sidecar.
+The [qbittorrent-vpn ServiceMonitor](../downloads/qbittorrent/servicemonitor.yaml) scrapes the forwarding metrics in `downloads`.
 
 Cluster metrics land in Mimir and are visualised in Grafana; logs go to Loki.
 

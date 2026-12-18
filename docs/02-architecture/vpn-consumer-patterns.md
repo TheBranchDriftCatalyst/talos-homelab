@@ -30,7 +30,7 @@ claims:
   # docs/troubleshooting/2026-12-08-qbittorrent-vpn-subsystem.md,
   # infrastructure/base/protonvpn-cert-manager/{consumers/qbittorrent,webhook}.yaml,
   # infrastructure/base/vpn-gateway/deployment.yaml and
-  # applications/arr-stack/base/qbittorrent/deployment.yaml. Do not maintain that list by hand —
+  # applications/downloads/qbittorrent/deployment.yaml. Do not maintain that list by hand —
   # `grep -rl docs:gen:metric-port-churn-contention` is the authority. See artifact_metric.go for
   # why a decayed render still shows the value rather than going silent.
   - id: port-churn-contention
@@ -141,7 +141,7 @@ the namespace, so the app can receive connections. This is the only pattern that
 **Costs:** one gluetun container per workload, therefore one key per workload. A gluetun
 restart interrupts that workload only.
 
-The dedicated tunnel serves `media/qbittorrent` for inbound port forwarding.
+The dedicated tunnel serves `downloads/qbittorrent` for inbound port forwarding.
 
 ### Required settings
 
@@ -229,7 +229,7 @@ remaining VPNConsumer with an in-pod tunnel.
 
 | workload              | pattern                   | key                        |
 | --------------------- | ------------------------- | -------------------------- |
-| `media/qbittorrent`   | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent` |
+| `downloads/qbittorrent`   | Confined Egress (sidecar) | `protonvpn-v3/qbittorrent` |
 
 <!-- /docs:gen:state-vpn-consumers -->
 
