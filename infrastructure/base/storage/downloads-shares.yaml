@@ -1,0 +1,89 @@
+# RWX aliases of the media exports. Sonarr and Radarr still import from those paths.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: downloads-synology-complete
+  labels:
+    type: synology-nfs
+    download-type: complete
+spec:
+  claimRef:
+    namespace: downloads
+    name: synology-downloads-complete
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: synology-nfs
+  capacity:
+    storage: 1Ti
+  mountOptions:
+    - hard
+    - nfsvers=4.1
+    - noatime
+    - nodiratime
+    - rsize=1048576
+    - wsize=1048576
+  nfs:
+    server: '${SYNOLOGY_IP}'
+    path: '${SYNOLOGY_VOLUME}/downloads/complete'
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: downloads-synology-incomplete
+  labels:
+    type: synology-nfs
+    download-type: incomplete
+spec:
+  claimRef:
+    namespace: downloads
+    name: synology-downloads-incomplete
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: synology-nfs
+  capacity:
+    storage: 500Gi
+  mountOptions:
+    - hard
+    - nfsvers=4.1
+    - noatime
+    - nodiratime
+    - rsize=1048576
+    - wsize=1048576
+  nfs:
+    server: '${SYNOLOGY_IP}'
+    path: '${SYNOLOGY_VOLUME}/downloads/incomplete'
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: synology-downloads-complete
+  namespace: downloads
+  labels:
+    app.kubernetes.io/component: download-storage
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: synology-nfs
+  volumeName: downloads-synology-complete
+  resources:
+    requests:
+      storage: 1Ti
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: synology-downloads-incomplete
+  namespace: downloads
+  labels:
+    app.kubernetes.io/component: download-storage
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: synology-nfs
+  volumeName: downloads-synology-incomplete
+  resources:
+    requests:
+      storage: 500Gi
