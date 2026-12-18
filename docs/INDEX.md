@@ -48,9 +48,10 @@ Documents that sit at the top of `docs/` rather than inside a numbered section.
 
 <!-- docs:gen:nav-root-docs -->
 
-| Doc                                      | What it covers                  |
-| ---------------------------------------- | ------------------------------- |
-| [session-archive.md](session-archive.md) | Session Archive — talos-homelab |
+| Doc                                                            | What it covers                  |
+| -------------------------------------------------------------- | ------------------------------- |
+| [session-archive.md](session-archive.md)                       | Session Archive — talos-homelab |
+| [structure-refactor-project.md](structure-refactor-project.md) | Structure refactor proposal     |
 
 <!-- /docs:gen:nav-root-docs -->
 
@@ -88,7 +89,6 @@ Docs that live next to the manifests they describe.
 | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
 | [applications/arr-stack/README.md](../applications/arr-stack/README.md)                                                                  | Media automation stack (Flux-owned, Authentik SSO)           |
 | [applications/arr-stack/overlays/themepark/README.md](../applications/arr-stack/overlays/themepark/README.md)                            | theme.park overlay — the overlay Flux actually deploys       |
-| [applications/crossplane-demo/README.md](../applications/crossplane-demo/README.md)                                                      | Crossplane demo namespace (smoke tests parked at 0 replicas) |
 | [applications/gaming/base/kubevirt/README.md](../applications/gaming/base/kubevirt/README.md)                                            | KubeVirt gaming VM                                           |
 | [applications/home-automation/base/linkwarden/MIGRATION-RUNBOOK.md](../applications/home-automation/base/linkwarden/MIGRATION-RUNBOOK.md) | Linkwarden migration                                         |
 

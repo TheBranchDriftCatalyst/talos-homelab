@@ -215,8 +215,8 @@ scheduled runs.
 `pkg.crossplane.io` (Provider, Function, Configuration), `apiextensions.crossplane.io`
 (Composition, CompositeResourceDefinition, ManagedResourceDefinition), `ops.crossplane.io`, and the
 kubernetes provider (`kubernetes.crossplane.io` + namespaced `kubernetes.m.crossplane.io`, the
-Crossplane v2 variant). Usage is demo-level: ManagedResourceDefinition (4), DeploymentRuntimeConfig
-(2), Provider (1), Object (1) — see `crossplane-demo` namespace.
+Crossplane v2 variant). Flux installs `crossplane-provider-kubernetes` after `operators`. The four
+Catalyst packages under `infrastructure/xrd/` depend on that provider being installed and healthy.
 
 ### Hardware / Nodes
 

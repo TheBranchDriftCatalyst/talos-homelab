@@ -60,7 +60,7 @@ pytest -m disaster_recovery infrastructure/base/pihole/tests   # one suite
 > reporter prints a per-suite pass/fail dashboard. `--live` opts into read-only running-cluster
 > probes; `--destructive` arms DR chaos. `task test` runs everything offline. **Jest has been
 > fully removed** — there is no root `package.json` and no `npm test` path any more; the
-> traefik/vpn DR suites and the discord-webhook, mail-relay and crossplane-demo provisioning
+> traefik/vpn DR suites and the discord-webhook and mail-relay
 > integration suites are all pytest.
 
 **Rule going forward:** every security fix ships with a paired posture test — an

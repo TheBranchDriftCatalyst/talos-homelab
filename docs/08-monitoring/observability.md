@@ -306,8 +306,7 @@ Alloy (scraping). `infrastructure/base/monitoring/kube-prometheus-stack/` no lon
 The whole v1 logging pipeline was retired in the OTEL migration. Logs now go
 Alloy → Loki (+ ClickStack). `graylog.talos00` no longer resolves to anything, and
 `infrastructure/base/observability/` is gone from the repo. An `opensearch-operator` is still
-installed, but its only consumer in the repo is the `OpenSearchCluster` in
-`applications/crossplane-demo/opensearch.yaml` — nothing to do with logging.
+installed independently of the logging stack.
 
 ### Exportarr — MANIFESTS PRESENT, NOT DEPLOYED
 
