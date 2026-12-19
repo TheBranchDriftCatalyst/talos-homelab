@@ -1,5 +1,9 @@
 # media-experimental config backup / restore
 
+Libation retired in TALOS-scrp.7. The active jobs cover 11 claims. Historical
+backup examples below include the former Libation volume. Exclude it from
+restore operations.
+
 > Parent: [applications/media-experimental](../../) ·
 > Ticket: TALOS-uml1 (EPIC 0 / TALOS-k62s)
 
