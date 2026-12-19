@@ -1,6 +1,6 @@
 # Structure refactor proposal
 
-Initial inventory 2026-12-17 · TALOS-xutk · First migration completed 2026-12-18
+Epic TALOS-scrp · Initial inventory TALOS-xutk on 2026-12-17 · Updated 2026-12-18
 
 ## Implemented on main
 
@@ -16,9 +16,25 @@ The three ownership transfers ran with pruning temporarily disabled on the outgo
 
 The demo's Dragonfly, RabbitMQ and ClickHouse volumes were switched to Retain before teardown. All three are Released with their former claim references intact. The RabbitMQ operator could not patch the deleting cluster. After confirming its children were gone, we removed only its remaining deletion finalizer. TALOS-3ud5 tracks the operator permission issue.
 
+## Downloads follow-ups completed on 2026-12-18
+
+All seven enabled indexer connections passed. Prowlarr indexer 6 and the corresponding Sonarr, Chaptarr and Whisparr Eros entries were already disabled (TALOS-cfw7). Legacy Whisparr remains at zero replicas. Its saved qBittorrent credentials were tested through Eros (TALOS-133w).
+
+Separate HTTP and HTTPS routes restored automatic sync for `arr-stack-private` (TALOS-1xyh). The updated offline security checks cover the current Kyverno CEL policies, workloads, dashboard middleware, Boomtime hosts and Zipline route (TALOS-jkft). The selected suites had 85 passes, 13 skips and one deselection.
+
+## Next work under TALOS-scrp
+
+| Order | Bead | Scope and decision |
+|---|---|---|
+| 1 | TALOS-scrp.1 | **Kasa ownership, item 23.** Both [Flux monitoring](../infrastructure/base/monitoring/v2-otel/kustomization.yaml) and [Argo kasa-exporter](../infrastructure/base/argocd/applications/kasa-exporter.yaml) track the live `monitoring/kasa-credentials` ExternalSecret. Flux pruning is enabled. Compare specs and protect the resource before detaching Flux. Verify both UIDs, secret sync and exporter health. |
+| 2 | TALOS-scrp.2 | **Hybrid LLM, item 20.** None of the declared namespaces (`hybrid-llm`, `nebula-system`, `llm-inference`) exists in the cluster. Check provisioning scripts and cloud dependencies before archiving any files. |
+| 3 | TALOS-scrp.3 | **BookOrbit, item 2.** Compare the sibling project build with the deployed image and map storage and secret ownership before deciding whether to move deployment to Argo. |
+
+Scratch remains on hold. Keep the remaining arr-stack at its current path for now. For directory-only moves, compare fresh renders and preserve namespaces. Treat runtime or controller changes as separate migrations.
+
 ## Original recommendations
 
-The paths below describe the original scan. Items 10, 11, 19, 24–27, 30–31, 33 and 36–37 are implemented. Scratch remains on hold. The other recommendations are proposals.
+The paths below describe the original scan. Items 10, 11, 19, 24–27, 30–31, 33 and 36–37 are implemented. Scratch remains on hold. The downloads runtime move extends item 30. The other recommendations are proposals.
 
 ## How to read the inventory
 
