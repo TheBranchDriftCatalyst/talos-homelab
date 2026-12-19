@@ -54,6 +54,14 @@ data:
       # login step and no repo secrets — see zot-dockerconfig.yaml.
       envs:
         DOCKER_CONFIG: /zotcfg
+        # buildx keeps its state (builder definitions, node metadata) in
+        # $DOCKER_CONFIG/buildx by default, and DOCKER_CONFIG here is a
+        # READ-ONLY Secret mount — so every build died on
+        #   ERROR: mkdir /zotcfg/buildx: read-only file system
+        # the moment buildx was staged. Point it somewhere writable instead.
+        # Per-job and ephemeral is correct: the only builder these jobs use is
+        # the daemon's built-in one, so there is no state worth keeping.
+        BUILDX_CONFIG: /tmp/buildx
     cache:
       enabled: true
       dir: /data/cache
