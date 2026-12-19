@@ -1,0 +1,26 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bookorbit
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: bookorbit
+    app.kubernetes.io/part-of: media-experimental
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: default
+  source:
+    repoURL: http://forgejo.forgejo.svc.cluster.local:3000/panda/bookorbit.git
+    targetRevision: main
+    path: k8s/talos00
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media-experimental
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true
+      - PruneLast=true
+      - PrunePropagationPolicy=foreground
