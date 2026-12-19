@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catalyst / Tab lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c0e13;color:#e7ebf6;font:15px/1.5 system-ui,sans-serif}
+main,header{max-width:1240px;margin:auto;padding:24px 32px}header{padding-top:40px}
+h1,h2,p{margin:0}h1{font-size:clamp(34px,5vw,62px);letter-spacing:-.065em;line-height:1.2}
+h2{font-size:24px;letter-spacing:-.035em}p{color:#a6afc2;max-width:78ch}header p{margin:10px 0 18px}
+small,.eyebrow,button,input,textarea,.tag,.num{font:12px/1.5 ui-monospace,monospace}
+.eyebrow{color:#97f4c7;letter-spacing:.14em;margin-bottom:12px}
+button,input,textarea{border:1px solid #353b48;background:#191e28;color:inherit;border-radius:7px;padding:8px 12px;min-height:38px}
+button{cursor:pointer}button:hover{background:#283140}button:focus-visible,input:focus,textarea:focus{outline:2px solid #9effcb;outline-offset:2px}
+button[aria-pressed=true],.primary{color:#0a1915;background:#97f4c7;border-color:#97f4c7}
+nav{position:sticky;top:0;background:#10131af7;z-index:2;border-block:1px solid #2a303d}
+.bar,.row,.tools,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar{max-width:1240px;margin:auto;padding:12px 32px}.bar input{min-width:140px;flex:1}
+.tools{margin-top:14px}.tools small,.tag,.num{color:#a6afc2}
+section{border-bottom:1px solid #333a46;padding:24px 0 30px;--ink:#9df}
+section:first-child{padding-top:0}.row{gap:12px}.num{color:var(--ink);font-weight:bold}
+.tag{border:1px solid #363c49;border-radius:5px;padding:2px 7px}
+section p{margin-top:4px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 12px}
+.pick{padding:0;border:1px solid #343a46;overflow:hidden;border-radius:12px;background:#161a23;text-align:left;position:relative}
+.pick:hover{border-color:var(--ink)}.pick[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink);background:#1a202b;color:white}
+.check{position:absolute;right:10px;top:10px;color:var(--ink);font-size:18px}
+.art{display:grid;place-items:center;height:110px;background:radial-gradient(ellipse at center,#262b36,#151921)}
+.art svg{width:68px;height:68px}
+.caption{display:block;padding:8px 12px;font-weight:bold;color:#e7ebf6}
+.caption b{color:var(--ink);margin-right:8px}
+.tabs{display:flex}.tabs span{width:50%;display:flex;gap:6px;align-items:center;overflow:hidden;padding:8px 10px;background:#30343e;font:11px system-ui,sans-serif}
+.tabs svg{flex:none;width:16px;height:16px}.tabs span+span{background:#e8ebf3;color:#272c37}
+textarea{width:100%;resize:vertical;display:block;min-height:42px;background:#10131a}
+#count{color:#97f4c7}#status{color:#ffcd70}dialog{background:#141822;color:white;border:1px solid #384459;width:min(700px,95vw);border-radius:14px}dialog::backdrop{background:#05060bdd}dialog textarea{height:45vh;margin:16px 0}
+@media(max-width:760px){main,header,.bar{padding:16px}.grid{grid-template-columns:repeat(2,1fr);gap:8px}.bar button{font-size:11px;padding:6px 8px}.tabs span{padding:6px;font-size:10px}.caption{font-size:11px;padding:8px}nav{position:static}.art{height:90px}}
+</style>
+<header>
+<div class="eyebrow">CATALYST &nbsp; / &nbsp; DESIGN REVIEW &nbsp; 01</div>
+<h1>Tab lab<span style="color:#97f4c7">_</span></h1>
+<p>Pick a few suspects. Each sketch appears enlarged and in two 16 px browser tabs. Select any mix and leave a riff like “A’s shape, D’s face, lose the border.”</p>
+<div class="actions"><button class="primary" id="review">Review &amp; copy picks</button><button id="save">Save notes</button><button id="restore">Load notes</button><input id="file" type="file" accept=".json" hidden><span id="count"></span></div>
+<div class="tools"><small>Drafts stay in this browser. Save a JSON copy before switching browsers or moving the file.</small><small role="status" id="status"></small></div>
+</header>
+<nav><div class="bar"><button data-filter="priority">Top 5</button><button data-filter="main">Main</button><button data-filter="extra">Previews + scratch</button><button data-filter="bonus">Badges</button><button data-filter="all">All 60</button><button data-filter="picked">Shortlist</button><input type="search" placeholder="Find across all projects…" aria-label="Search all projects" id="query"></div></nav>
+<main id="board"></main>
+<dialog><h2>Design brief</h2><p>Paste these picks into chat to refine the next round.</p><textarea aria-label="Selected concepts" id="brief" readonly></textarea><div class="actions"><button class="primary" id="copy">Copy to clipboard</button><button id="close">Close</button><small id="copied"></small></div></dialog>
+<script>
+const paths={
+  "prompt": "M4 5H15L20 10V20H4Z M15 5V10H20 M8 10L11 13L8 16 M13 16H16",
+  "scope": "M15 10A6 6 0 1 1 3 10A6 6 0 1 1 15 10 M14 15L20 21 M7 10H11 M9 8V12",
+  "raccoon": "M3 9V4L9 7H15L21 4V14L14 20H10L3 14Z M4 11L9 13L7 15 M20 11L15 13L17 15 M11 17H13",
+  "onion": "M12 3C12 7 4 8 4 14A8 7 0 0 0 20 14C20 9 14 8 12 3Z M12 10Q5 16 12 20Q19 16 12 10 M12 6L17 3",
+  "nodes": "M6 8L11 15 M8 6L16 9 M13 16L18 11 M8 6A2.5 2.5 0 1 1 3 6A2.5 2.5 0 1 1 8 6 M21 10A2.5 2.5 0 1 1 16 10A2.5 2.5 0 1 1 21 10 M14 18A2.5 2.5 0 1 1 9 18A2.5 2.5 0 1 1 14 18",
+  "ghost": "M4 20V11A8 8 0 0 1 20 11V20L16 17L12 20L8 17Z M9 9V11 M15 9V11",
+  "candle": "M6 20V7H12A5 5 0 0 1 12 17H6 M11 3V7 M11 17V20 M19 19H20",
+  "chart": "M4 4V19H21 M7 14L11 9L15 12L20 5 M16 5H20V9",
+  "bag": "M9 8L7 4L12 5L17 4L15 8C23 15 21 20 17 20H7C3 20 1 15 9 8Z M8 8H16 M9 13V14 M15 13V14",
+  "bio": "M3 6L12 10L21 6V17L12 21L3 17Z M12 10V21 M7 4Q12 9 17 4 M7 11L8 12 M17 11L16 12",
+  "book": "M3 5Q8 4 12 8Q16 4 21 5V18Q16 17 12 20Q8 17 3 18Z M12 8V20",
+  "skull": "M6 16C0 12 4 4 12 4S24 12 18 16V20H6Z M8 11H9 M15 11H16 M10 17V20 M14 17V20",
+  "tape": "M3 5H21V19H3Z M6 19L8 15H16L18 19 M10 10A2 2 0 1 1 6 10A2 2 0 1 1 10 10H14A2 2 0 1 1 18 10A2 2 0 1 1 14 10",
+  "wave": "M4 10V14 M8 6V18 M12 3V21 M16 8V16 M20 10V14",
+  "bat": "M3 6Q6 10 9 10L10 6L12 9L14 6L15 10Q18 10 21 6L19 16Q14 14 12 20Q10 14 5 16Z",
+  "split": "M4 4V20 M20 4V20 M4 12H10L15 6 M10 12L15 18",
+  "grid": "M4 4H10V10H4Z M14 4H20V10H14Z M4 14H10V20H4Z M14 14H20V20H14Z",
+  "bug": "M7 9H17V15A5 5 0 0 1 7 15Z M9 8L7 4 M15 8L17 4 M4 9L7 11 M4 16L7 14 M20 9L17 11 M20 16L17 14 M12 13V19",
+  "plug": "M8 4V8 M16 4V8 M5 8H19L17 15L12 18L7 15Z M12 18V21 M10 11L12 13L14 11",
+  "bolt": "M14 3L5 14H11L10 21L19 10H13Z",
+  "dome": "M4 11H20C20 3 4 3 4 11 M6 14V17 M18 14V17 M10 14L13 16L10 18 M4 21H20 M12 3V5",
+  "scale": "M12 3V20 M7 20H17 M4 7H20 M6 7L3 14Q6 17 9 14Z M18 7L15 14Q18 17 21 14Z",
+  "eye": "M2 12Q12 -2 22 12Q12 26 2 12Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12",
+  "goblin": "M3 5L8 8L12 5L16 8L21 5L18 16L12 20L6 16Z M8 11L10 12 M16 11L14 12 M11 16H13",
+  "eclipse": "M18 6A8 8 0 1 0 18 18 M7 17L12 7L17 17 M10 14H14 M20 9V13",
+  "moon": "M13 4A8 8 0 1 0 20 15A8 8 0 0 1 13 4Z M18 4V9 M16 6H20",
+  "bomb": "M17 14A7 7 0 1 1 3 14A7 7 0 1 1 17 14 M14 8L17 5 M16 2L18 3 M20 6L22 7 M7 13L9 11",
+  "clock": "M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M12 7V12L16 14",
+  "ledger": "M5 5H16V20H5Z M9 5V20 M12 10H16 M16 5L19 2 M19 6L21 7",
+  "hook": "M12 3V15A4 4 0 0 1 4 15V12L7 14 M12 3Q23 4 16 10",
+  "shield": "M12 3L20 6V12Q20 17 12 21Q4 17 4 12V6Z M9 12L11 14L16 9",
+  "shell": "M4 4H20V20H4Z M7 9L10 12L7 15 M13 15H17",
+  "broadcast": "M4 12Q12 2 20 12Q12 22 4 12 M12 11V13 M6 5Q12 1 18 5 M6 19Q12 23 18 19",
+  "play": "M5 4V20L20 12Z",
+  "page": "M5 3H14L19 8V21H5Z M14 3V8H19 M9 12H15 M9 16H12",
+  "diamond": "M12 3L21 12L12 21L3 12Z M9 12H15",
+  "brain": "M12 6C9 1 4 5 5 9C1 10 3 16 5 16C5 21 11 21 12 17C13 21 19 21 19 16C21 16 23 10 19 9C20 5 15 1 12 6V17 M5 9L8 11 M19 9L16 11",
+  "sprout": "M12 9C-1 16 7 21 12 21C17 21 25 16 12 9 M12 16V8L6 4Q12 3 12 8Q12 4 18 3Z",
+  "house": "M3 11L12 3L21 11 M5 10V20H19V10 M9 11L12 14L9 17 M14 17H16",
+  "section": "M16 5C10 0 4 6 12 9S19 15 14 17 M8 19C14 24 20 18 12 15S5 9 10 7",
+  "switch": "M8 6H16A6 6 0 0 1 16 18H8A6 6 0 0 1 8 6 M18 12A2 2 0 1 1 14 12A2 2 0 1 1 18 12",
+  "robot": "M4 8H20V19H4Z M12 8V4H15 M9 12V14 M15 12V14",
+  "orbit": "M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12 M4 19C-1 14 15 1 20 5S9 23 4 19Z",
+  "star": "M12 3L14 10L21 12L14 14L12 21L10 14L3 12L10 10Z",
+  "cat": "M4 4L9 8H15L20 4V14Q19 20 12 20Q5 20 4 14Z M8 12V13 M16 12V13 M11 16H13",
+  "candles": "M7 3V8 M5 8H9V16H5Z M7 16V20 M17 4V7 M15 7H19V13H15Z M17 13V19",
+  "bear": "M5 10C0 4 8 1 9 6H15C16 1 24 4 19 10Q22 20 12 20Q2 20 5 10 M8 11H9 M15 11H16 M11 15H13L12 17Z",
+  "stack": "M12 3L21 8L12 13L3 8Z M4 13L12 17L20 13 M4 17L12 21L20 17",
+  "tome": "M4 6L12 10L20 6V17L12 21L4 17Z M12 10V21 M9 5L12 3L15 5 M8 12V14 M16 12V14",
+  "die": "M12 3L20 7V17L12 21L4 17V7Z M4 7L12 11L20 7 M12 11V21 M8 13V14 M16 14V15",
+  "gear": "M5 7L8 4L11 6L15 4L19 7L18 11L21 14L18 18L14 17L11 21L7 19L6 15L3 13Z M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12",
+  "factory": "M4 20V4H8L9 12L14 8V12L20 8V20Z M8 16H9 M14 16H15",
+  "msg": "M4 5H20V16H12L6 20V16H4Z M8 9H16 M8 12H13",
+  "bubble": "M5 16Q-1 4 12 4Q22 4 20 13Q20 17 12 17L6 21Z",
+  "faces": "M9 4H4V20H9 M7 7L10 12L7 14 M15 4H20V20H15 M17 7L14 12L17 14",
+  "rings": "M14 12A5.5 5.5 0 1 1 3 12A5.5 5.5 0 1 1 14 12 M21 12A5.5 5.5 0 1 1 10 12A5.5 5.5 0 1 1 21 12",
+  "face": "M4 9V4H9 M15 4H20V9 M20 15V20H15 M9 20H4V15 M9 9V11 M15 9V11 M9 15Q12 17 15 15",
+  "logskull": "M3 5H20 M3 10H7 M3 15H6 M10 10H20V16H18V20H12V16H10Z M14 14H16",
+  "notebook": "M6 3H19V21H6Z M3 8H8 M3 15H8 M11 15L13 11L15 13L17 8",
+  "feather": "M4 20L16 8 M7 17V11Q10 4 20 4Q20 14 14 17Z",
+  "tunnel": "M4 20V11A8 8 0 0 1 20 11V20 M8 20V11A4 4 0 0 1 16 11V20 M12 13V17",
+  "arc": "M3 18Q9 -4 18 12 M16 16L20 20 M20 16L16 20",
+  "swap": "M4 8H19L15 4 M20 16H5L9 20",
+  "markdown": "M3 18V6L8 12L13 6V18 M18 7V16 M15 13L18 17L21 13",
+  "box": "M4 7L12 3L20 7V17L12 21L4 17Z M4 7L12 11L20 7 M12 11V21 M8 5L16 9",
+  "branch": "M6 4V20 M6 16Q6 10 12 10Q18 10 18 5 M16 4H20V7H16Z",
+  "rocket": "M6 14Q9 4 20 4Q20 14 10 18Z M4 20L6 18 M13 9L15 11",
+  "roller": "M4 4H18V10H4Z M18 7H21V13H12V20",
+  "slides": "M3 5H21V16H3Z M12 16V20 M8 21L12 18L16 21 M10 8V13L14 10Z",
+  "sink": "M3 12H21L18 18H6Z M9 12V6Q12 2 15 6V8 M12 18V21",
+  "plane": "M3 14L20 4L14 21L11 14Z M11 14L20 4",
+  "radar": "M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M12 12L19 5 M8 14L9 15 M12 11V13",
+  "alien": "M12 21C0 14 1 4 12 4S24 14 12 21Z M7 10L10 13 M17 10L14 13",
+  "drop": "M12 3C10 7 5 10 5 14A7 7 0 0 0 19 14C19 10 14 7 12 3Z M9 14L12 17",
+  "seal": "M4 16H20V20H4Z M7 16Q13 13 9 8A4 4 0 1 1 15 8Q11 13 17 16",
+  "audio": "M4 16V11A8 8 0 0 1 20 11V16 M4 13H8V19H4Z M20 13H16V19H20Z M12 10V16",
+  "chip": "M6 6H18V18H6Z M10 3V6 M14 3V6 M10 18V21 M14 18V21 M3 10H6 M3 14H6 M18 10H21 M18 14H21 M11 12H13",
+  "chat": "M3 5H15V12H8L5 15V12H3Z M19 9H21V17H18V20L13 17H10",
+  "photos": "M8 4H20V16H8Z M4 8V20H16 M9 14L13 10L18 15",
+  "crown": "M4 7L8 12L12 4L16 12L20 7L18 17H6Z M7 21H17",
+  "van": "M4 17V8L7 4H17L20 8V17Z M4 11H20 M12 5V11 M7 17V20 M17 17V20",
+  "sealed": "M3 6H21V18H3Z M3 6L12 13L21 6 M11 15H13",
+  "score": "M5 5V19 M10 5V19 M15 5V19 M20 5V19 M3 16L21 8",
+  "knife": "M5 15H17A3 3 0 1 1 17 21H5Z M6 15L4 4Q10 5 11 15 M13 15L19 6",
+  "check": "M4 12L10 18L20 6",
+  "brackets": "M8 5L3 12L8 19 M16 5L21 12L16 19 M14 4L10 20"
+}
+const rows=[
+{"name": "Research Desk", "path": "research-desk/frontend", "fav": "Missing", "logo": "Mark", "reason": "Inline square prompt in src/main.tsx. Extract the glyph and add a dog-ear.", "color": "ffb544", "letter": "R", "choices": [["prompt", "Paper shell"], ["mono", "R / monogram"], ["scope", "Peer review"], ["raccoon", "Citation bandit"]], "group": "main"},
+{"name": "Tor Browser", "path": "talos-homelab/infrastructure/base/vpn-gateway", "fav": "Stock", "logo": "Stock", "reason": "Live Selkies web/icon.png shows a pink bird. Replace the remote desktop shell icon, including install sizes.", "color": "ce8bff", "letter": "T", "choices": [["onion", "Purple relay"], ["mono", "T / monogram"], ["nodes", "Three hops"], ["ghost", "Incogni-TO"]], "group": "main"},
+{"name": "Portfoliarr", "path": "portfoliarr/frontend", "fav": "Missing", "logo": "Type", "reason": "WorkspaceChrome.tsx renders p. as text. Turn the period into a trade indicator.", "color": "76e1ca", "letter": "P", "choices": [["candle", "Closing bell"], ["mono", "P / monogram"], ["chart", "Buy high"], ["bag", "Bag holder"]], "group": "main"},
+{"name": "Bibliohazard", "path": "bookorbit/client", "fav": "Inherited", "logo": "Stock", "reason": "BookOrbit ICO, PWA SVG, touch icon and Lucide Orbit sidebar. src/assets/logo.svg exists separately. Rebrand the whole set.", "color": "c5f55b", "letter": "B", "choices": [["bio", "Forbidden reading"], ["mono", "B / monogram"], ["book", "Page zero"], ["skull", "Overdue"]], "group": "main"},
+{"name": "Liberator", "path": "bookorbit/liberator/internal/transport/httpapi/web", "fav": "Missing", "logo": "Type", "reason": "queue.html and docs.html both use plain headings. Give them one blue cassette mark.", "color": "60a5fa", "letter": "L", "choices": [["tape", "Side B"], ["mono", "L / monogram"], ["wave", "Sound check"], ["bat", "Night shift"]], "group": "main"},
+{"name": "Hakboard", "path": "@hakboard-dashboard", "fav": "Broken", "logo": "None", "reason": "index.html declares SVG but requests absent /favicon.ico. Use a cyan split HK terminal tile.", "color": "00e5ea", "letter": "H", "choices": [["split", "Split screen"], ["mono", "H / monogram"], ["grid", "Gridlock"], ["bug", "Debug me"]], "group": "main"},
+{"name": "Kasa Dashboard", "path": "@kasa-exporter/kasa_exporter", "fav": "Missing", "logo": "Glyph", "reason": "__main__.py renders a house emoji. Use a plug whose prongs draw a K.", "color": "ffb548", "letter": "K", "choices": [["plug", "Watt now"], ["mono", "K / monogram"], ["bolt", "Peak hours"], ["ghost", "Phantom load"]], "group": "main"},
+{"name": "Gov OS", "path": "_gov-os/packages/web", "fav": "Missing", "logo": "None", "reason": "A capitol dome over a command prompt.", "color": "81baff", "letter": "G", "choices": [["dome", "Shell of state"], ["mono", "G / monogram"], ["scale", "Due process"], ["eye", "Oversight"]], "group": "main"},
+{"name": "Ahmia / Onion Goblin", "path": "ahmia", "fav": "Yes", "logo": "Mark", "reason": "Django context maps images/favicon.ico and light/dark Ahmia logos. Keep the matching pair or rebrand together.", "color": "b69aff", "letter": "A", "choices": [["goblin", "Onion goblin"], ["mono", "A / monogram"], ["scope", "Deep search"], ["onion", "Layer cake"]], "group": "main"},
+{"name": "Amberdark", "path": "amberdark/frontend", "fav": "Missing", "logo": "Type", "reason": "Neon wordmark. Use an amber eclipse with an A-shaped cutout.", "color": "ff9949", "letter": "A", "choices": [["eclipse", "Amber hour"], ["mono", "A / monogram"], ["moon", "After dark"], ["bat", "Night owl"]], "group": "main"},
+{"name": "Boomtime", "path": "boomtime/web", "fav": "Yes", "logo": "Mark", "reason": "index.html loads favicon.svg. Sidebar.tsx uses boomtime.svg. Keep.", "color": "ff585b", "letter": "B", "choices": [["bomb", "Tick tock"], ["mono", "B / monogram"], ["clock", "Time sink"], ["skull", "Deadline"]], "group": "main"},
+{"name": "CatalystBooks", "path": "boomtime/web", "fav": "Shared", "logo": "Shared", "reason": "index.books.html uses Boomtime art. Give the standalone entry a red ledger with a lit fuse.", "color": "ff8264", "letter": "C", "choices": [["ledger", "Burn rate"], ["mono", "C / monogram"], ["book", "Double entry"], ["bag", "Cooked books"]], "group": "main"},
+{"name": "AntiScam console", "path": "catalyst-anticsam-service/src/anticsam", "fav": "Missing", "logo": "Type", "reason": "console.py and api.py emit HTML. Use a fishhook bent into a question mark.", "color": "61efbe", "letter": "A", "choices": [["hook", "Phish food"], ["mono", "A / monogram"], ["shield", "Spam guard"], ["raccoon", "Scam likely"]], "group": "main"},
+{"name": "Catalyst CLI web UI", "path": "catalyst-cli/src/internal/web/ui", "fav": "Missing", "logo": "Type", "reason": "NavMenu.tsx uses a text brand. Put a double chevron inside a keycap.", "color": "5ee7ca", "letter": "C", "choices": [["shell", "Run it"], ["mono", "C / monogram"], ["bolt", "Fast path"], ["bug", "Works here"]], "group": "main"},
+{"name": "Media Explorer", "path": "catalyst-data/packages/catalyst-data-ui", "fav": "Stock", "logo": "None", "reason": "index.html uses /viewer/vite.svg. Replace with a broadcast eye. Preserve the /viewer/ base path.", "color": "fe9576", "letter": "M", "choices": [["broadcast", "On air"], ["mono", "M / monogram"], ["play", "Tape deck"], ["eye", "Always watching"]], "group": "main"},
+{"name": "Gov OS copy", "path": "catalyst-data/packages/govos/packages/web", "fav": "Missing", "logo": "None", "reason": "Reuse the Gov OS dome. Keep both source trees in sync.", "color": "91beff", "letter": "G", "choices": [["dome", "Gov mirror"], ["mono", "G / monogram"], ["page", "Record keeper"], ["ghost", "Redacted"]], "group": "main"},
+{"name": "Knowledge Graph", "path": "catalyst-data/packages/knowledge-graph/api", "fav": "Missing", "logo": "None", "reason": "GraphQL landing page in src/index.ts. Use three linked nodes shaped like a K.", "color": "bf8fff", "letter": "K", "choices": [["nodes", "Connect facts"], ["mono", "K / monogram"], ["diamond", "Triple store"], ["brain", "Big brain"]], "group": "main"},
+{"name": "Catalyst Onion Home", "path": "catalyst-onion-home/k8s/base/site", "fav": "Missing", "logo": "Type", "reason": "Static index.html. Use a violet onion sprout inside angle brackets.", "color": "d087ff", "letter": "O", "choices": [["sprout", "Root route"], ["mono", "O / monogram"], ["house", "Home node"], ["onion", "Onion address"]], "group": "main"},
+{"name": "Catalyst Operator", "path": "catalyst-operator/packages/operator-ui/src/client", "fav": "Local", "logo": "Type", "reason": "BrandHeader.tsx uses catalyst § operator. PNGs exist locally but *.png is ignored. Track the chosen assets and use the orange section sign.", "color": "ff7849", "letter": "O", "choices": [["section", "Mission control"], ["mono", "O / monogram"], ["switch", "Toggle"], ["robot", "On call"]], "group": "main"},
+{"name": "Catalyst Portfolio", "path": "catalyst-portfolio", "fav": "Yes", "logo": "None", "reason": "public/favicon.svg has an amber center. Carry that mark into the masthead.", "color": "ffb627", "letter": "C", "choices": [["orbit", "Solar core"], ["mono", "C / monogram"], ["star", "North star"], ["cat", "Ship it"]], "group": "main"},
+{"name": "Trading Terminal", "path": "catalyst-trading-bot/frontend", "fav": "Missing", "logo": "None", "reason": "Two candlesticks form pause bars. Use orange to separate it from Portfoliarr.", "color": "ff9664", "letter": "T", "choices": [["candles", "Market open"], ["mono", "T / monogram"], ["chart", "Long view"], ["bear", "Bear market"]], "group": "main"},
+{"name": "Catalyst UI gallery", "path": "catalyst-ui/app", "fav": "Stock", "logo": "None", "reason": "Uses /vite.svg from the repo public folder. Replace with stacked violet UI panels.", "color": "b78bff", "letter": "U", "choices": [["stack", "Layer stack"], ["mono", "U / monogram"], ["grid", "Grid system"], ["bug", "Feature"]], "group": "main"},
+{"name": "Dungeon Library", "path": "dungeon-library", "fav": "File", "logo": "Type", "reason": "public/favicon.ico exists. SiteHeader.tsx uses gradient lettering. Verify browser fallback and add a die-shaped book.", "color": "cf9dff", "letter": "D", "choices": [["tome", "Dungeon manual"], ["mono", "D / monogram"], ["die", "Roll for lore"], ["ghost", "Ghostwriter"]], "group": "main"},
+{"name": "Factorio Blueprint Calculator", "path": "factorio-calculator/app", "fav": "Yes", "logo": "Type", "reason": "Gear and factory PNG family linked in index.html. Reuse the gear in the title.", "color": "ffa426", "letter": "F", "choices": [["gear", "Assembly line"], ["mono", "F / monogram"], ["factory", "Main bus"], ["bug", "More iron"]], "group": "main"},
+{"name": "FChat Bouncer", "path": "fchat-bouncer/web", "fav": "Yes", "logo": "None", "reason": "Three teal message lines in public/favicon.svg. Repeat in the toolbar.", "color": "00fcd6", "letter": "F", "choices": [["msg", "Night messages"], ["mono", "F / monogram"], ["bubble", "Lobby"], ["cat", "Bouncer"]], "group": "main"},
+{"name": "Gestalt", "path": "gestalt/frontend", "fav": "Missing", "logo": "None", "reason": "Use negative space between two profiles to form a G.", "color": "e895bf", "letter": "G", "choices": [["faces", "Two minds"], ["mono", "G / monogram"], ["rings", "Overlap"], ["eye", "Pattern match"]], "group": "main"},
+{"name": "Homepage", "path": "homepage", "fav": "Stock", "logo": "Optional", "reason": "src/pages/index.jsx supports overrides. Homelab settings select the external Kubernetes icon. Use a house with a terminal roof.", "color": "6de5fd", "letter": "H", "choices": [["house", "Shell sweet home"], ["mono", "H / monogram"], ["grid", "Service rack"], ["cat", "Root user"]], "group": "main"},
+{"name": "Immich Video Faces", "path": "immich-video-faces/frontend", "fav": "Missing", "logo": "Type", "reason": "DashboardLayout.tsx uses IVF lettering. Frame a pixel face with cyan crop corners.", "color": "50eeff", "letter": "I", "choices": [["face", "Crop frame"], ["mono", "I / monogram"], ["play", "Playback"], ["robot", "Enhance"]], "group": "main"},
+{"name": "logAIrr", "path": "logAIrr/web", "fav": "Missing", "logo": "None", "reason": "Offset three log lines into a tiny skull.", "color": "adff66", "letter": "L", "choices": [["logskull", "Fatal error"], ["mono", "L / monogram"], ["msg", "Tail follow"], ["bug", "Stack trace"]], "group": "main"},
+{"name": "Notebooks dashboard", "path": "notebooks/streamlit-app", "fav": "Stock", "logo": "None", "reason": "app.py sets the chart emoji. Replace with a gridded notebook tab.", "color": "fc9a65", "letter": "N", "choices": [["notebook", "Plot twist"], ["mono", "N / monogram"], ["chart", "Line fit"], ["brain", "Overfit"]], "group": "main"},
+{"name": "Notion blog", "path": "notion-cloudflare-blog-worker/src", "fav": "Inherited", "logo": "Unknown", "reason": "Worker proxies Notion content. Verify served head and use a folded black page with a cursor.", "color": "f3f4ee", "letter": "N", "choices": [["page", "Publish"], ["mono", "N / monogram"], ["feather", "Draft mode"], ["ghost", "Ghost post"]], "group": "main"},
+{"name": "ProtonVPN panel", "path": "protonvpn-cert-manager/internal/panel", "fav": "Blank", "logo": "None", "reason": "render.go and docs.go opt out with data:,. Use a tunnel ring with a keyhole.", "color": "77debd", "letter": "V", "choices": [["tunnel", "Tunnel vision"], ["mono", "V / monogram"], ["shield", "Safe route"], ["moon", "Night watch"]], "group": "main"},
+{"name": "Pytillery", "path": "pytillery/web", "fav": "Missing", "logo": "Type", "reason": "ConsoleShell.tsx uses text. Use a parabolic trajectory ending in a starburst. Rebuild the embedded UI.", "color": "ff7b50", "letter": "P", "choices": [["arc", "Trajectory"], ["mono", "P / monogram"], ["scope", "Direct hit"], ["bomb", "Load test"]], "group": "main"},
+{"name": "Scene Engine", "path": "scene-engine/frontend", "fav": "Missing", "logo": "Mark", "reason": "main.tsx has opposing arrows in inline SVG. Export that mark.", "color": "f59283", "letter": "S", "choices": [["swap", "Scene change"], ["mono", "S / monogram"], ["play", "Cue"], ["robot", "Cut"]], "group": "main"},
+{"name": "Scene Engine private copy", "path": "talos-private/base/scene-engine/frontend", "fav": "Missing", "logo": "Mark", "reason": "Keep the same arrow icon as the standalone source if this copy still ships.", "color": "eb8bb2", "letter": "S", "choices": [["swap", "Scene mirror"], ["mono", "S / monogram"], ["grid", "Storyboard"], ["ghost", "Offstage"]], "group": "main"},
+{"name": "System Graph", "path": "system-graph/frontend", "fav": "Basic", "logo": "Mark", "reason": "Inline purple dot in index.html. AppShell.tsx has a multi-dot glyph. Connect three dots to make it distinctive.", "color": "a78bfa", "letter": "S", "choices": [["nodes", "Mesh"], ["mono", "S / monogram"], ["orbit", "Gravity"], ["bug", "It depends"]], "group": "main"},
+{"name": "README preview", "path": "@TheBranchDriftCatalyst/.preview", "fav": "Missing", "logo": "None", "reason": "server.js mentions favicon in a comment. Add a Markdown chevron.", "color": "abbaef", "letter": "M", "choices": [["markdown", "Rendered"], ["mono", "M / monogram"], ["book", "Read me"], ["eye", "Preview"]], "group": "extra"},
+{"name": "Release demo", "path": "@git-repo-template/.catalyst/demo", "fav": "Missing", "logo": "None", "reason": "A tiny package with a pull tab. Give new projects an override.", "color": "73e4b3", "letter": "R", "choices": [["box", "Ship it"], ["mono", "R / monogram"], ["branch", "Tag push"], ["rocket", "Friday deploy"]], "group": "extra"},
+{"name": "Document renderer", "path": "catalyst-agentic-docx/internal/htmlrender", "fav": "Blank", "logo": "None", "reason": "html.go emits data:,. Offer an opt-in inline page glyph for standalone HTML.", "color": "d9c09b", "letter": "D", "choices": [["page", "Paper trail"], ["mono", "D / monogram"], ["stack", "Sheets"], ["ghost", "Blank page"]], "group": "extra"},
+{"name": "Example app", "path": "catalyst-images/example-app/src", "fav": "Missing", "logo": "None", "reason": "Inline a shipping crate in index.js.", "color": "ffac6e", "letter": "E", "choices": [["box", "Hello world"], ["mono", "E / monogram"], ["shell", "Sample"], ["cat", "Sandbox"]], "group": "extra"},
+{"name": "Theme preview", "path": "catalyst-themepark/preview", "fav": "Missing", "logo": "Type", "reason": "Use a striped paint roller for the preview only.", "color": "eb8be0", "letter": "T", "choices": [["roller", "Fresh coat"], ["mono", "T / monogram"], ["diamond", "Theme switch"], ["raccoon", "Paint thief"]], "group": "extra"},
+{"name": "Gestalt demo", "path": "gestalt/.catalyst/demo", "fav": "Missing", "logo": "None", "reason": "Reuse the Gestalt G.", "color": "e895bf", "letter": "G", "choices": [["faces", "Demo face"], ["mono", "G / monogram"], ["grid", "Board"], ["brain", "Gestalt test"]], "group": "extra"},
+{"name": "Pytillery pitch", "path": "pytillery/docs/pitch", "fav": "Missing", "logo": "None", "reason": "Use the Pytillery trajectory in the Slidev deck.", "color": "ff9561", "letter": "P", "choices": [["arc", "Opening pitch"], ["mono", "P / monogram"], ["slides", "Pitch deck"], ["rocket", "To orbit"]], "group": "extra"},
+{"name": "Slidev kitchen sink", "path": "slidev-example/decks/kitchen-sink", "fav": "Yes", "logo": "Mark", "reason": "slides.md sets /favicon.svg. Theme includes CatalystLogo.vue.", "color": "b394ff", "letter": "S", "choices": [["slides", "Next slide"], ["mono", "S / monogram"], ["stack", "Deck"], ["sink", "Kitchen sink"]], "group": "extra"},
+{"name": "Alivia’s Magical Travels", "path": ".scratch/alivias-travels", "fav": "Yes", "logo": "None", "reason": "Keep public/favicon.svg and reuse it in the header.", "color": "ff9bd1", "letter": "A", "choices": [["star", "Wish upon"], ["mono", "A / monogram"], ["plane", "Boarding"], ["moon", "Red eye"]], "group": "extra"},
+{"name": "BT Radar", "path": ".scratch/bt-radar/internal/web/static", "fav": "Yes", "logo": "Glyph", "reason": "Inline green radar rings. Reuse them beside the heading.", "color": "38e08a", "letter": "B", "choices": [["radar", "Ping"], ["mono", "B / monogram"], ["rings", "Range"], ["alien", "First contact"]], "group": "extra"},
+{"name": "Watermark", "path": ".scratch/catalyst-watermark/web", "fav": "Missing", "logo": "None", "reason": "A fingerprint inside a droplet.", "color": "63cef5", "letter": "W", "choices": [["drop", "Provenance"], ["mono", "W / monogram"], ["seal", "Stamp"], ["eye", "Invisible ink"]], "group": "extra"},
+{"name": "EPUB Audiodrama", "path": ".scratch/epub-audiodrama/frontend", "fav": "Yes", "logo": "Mark", "reason": "Next app/icon.svg and public/favicon.svg contain an orange monogram. Keep one master.", "color": "ff923c", "letter": "A", "choices": [["audio", "Audiobook"], ["mono", "A / monogram"], ["tape", "Rewind"], ["bat", "Cast call"]], "group": "extra"},
+{"name": "IoT dashboard", "path": ".scratch/esp32-iot-swarm/catalyst-iot-controller/app/web_interface", "fav": "Missing", "logo": "None", "reason": "Chip with two antenna ticks.", "color": "7dddff", "letter": "I", "choices": [["chip", "Device"], ["mono", "I / monogram"], ["broadcast", "Swarm"], ["robot", "Beep boop"]], "group": "extra"},
+{"name": "gRPC web chat", "path": ".scratch/grpc-docker-example/web-client", "fav": "Missing", "logo": "None", "reason": "Pair of interlocking speech bubbles.", "color": "a194ff", "letter": "G", "choices": [["chat", "Ping pong"], ["mono", "G / monogram"], ["bubble", "Say hello"], ["alien", "Client zero"]], "group": "extra"},
+{"name": "Image Sorter", "path": ".scratch/image-sorter/web", "fav": "Missing", "logo": "None", "reason": "Offset photo frames with a checkmark.", "color": "79e5be", "letter": "I", "choices": [["photos", "Select"], ["mono", "I / monogram"], ["stack", "Sort order"], ["cat", "All cats"]], "group": "extra"},
+{"name": "N-Queens", "path": ".scratch/n-queens", "fav": "Host", "logo": "None", "reason": "Route fragment. Set a crown icon in the parent app if embedded.", "color": "dfabff", "letter": "Q", "choices": [["crown", "Royal move"], ["mono", "Q / monogram"], ["grid", "Eight by eight"], ["bug", "Off by one"]], "group": "extra"},
+{"name": "Van control", "path": ".scratch/rtos-van-controll/firmware/main/www", "fav": "Missing", "logo": "None", "reason": "A two-window pixel van for both HTML pages.", "color": "ffe170", "letter": "V", "choices": [["van", "Road trip"], ["mono", "V / monogram"], ["switch", "Cabin"], ["moon", "Stealth camp"]], "group": "extra"},
+{"name": "Secure Coms", "path": ".scratch/secure-coms/web", "fav": "Missing", "logo": "None", "reason": "Speech bubble with a sealed flap.", "color": "7cf2cb", "letter": "S", "choices": [["sealed", "Sealed note"], ["mono", "S / monogram"], ["shield", "Trust"], ["ghost", "Read receipt"]], "group": "extra"},
+{"name": "Who’s Winning Now", "path": ".scratch/whoswinningnow/frontend", "fav": "Broken", "logo": "None", "reason": "Requests /vite.svg without a matching public asset. Use a split scoreboard.", "color": "fc6965", "letter": "W", "choices": [["score", "Tally"], ["mono", "W / monogram"], ["scale", "Balance"], ["eye", "Watchlist"]], "group": "extra"},
+{"name": "Slidev deck starter", "path": "slidev-example/decks/_template", "fav": "Missing", "logo": "Mark", "reason": "The theme supplies CatalystLogo. Set a default favicon in the starter frontmatter.", "color": "b595ff", "letter": "S", "choices": [["slides", "Start here"], ["mono", "S / monogram"], ["bolt", "Catalyst"], ["robot", "Autoplay"]], "group": "extra"},
+{"name": "Swiss Army Knife", "path": "@catalyst-swiss-army-knife", "fav": "Native", "logo": "Mark", "reason": "manifest.json maps three extension sizes to public/icons/catalyst.png. Use purpose-sized exports.", "color": "fc6577", "letter": "C", "choices": [["knife", "Toolbox"], ["mono", "C / monogram"], ["switch", "Actions"], ["cat", "Nine tools"]], "group": "bonus"},
+{"name": "PR Widget / PArr", "path": "pr-widget", "fav": "Native", "logo": "Mark", "reason": "PRWidget/Resources/Assets.xcassets has app icon sets. Treat samples as menu bar ideas.", "color": "ad97ff", "letter": "P", "choices": [["branch", "Merge me"], ["mono", "P / monogram"], ["check", "Approved"], ["raccoon", "LGTM"]], "group": "bonus"},
+{"name": "Dev Overlay", "path": "dev-overlay/web", "fav": "Host", "logo": "None", "reason": "Injected UI. Use a tool badge and leave the host tab alone.", "color": "ecad62", "letter": "D", "choices": [["brackets", "Inspect"], ["mono", "D / monogram"], ["scope", "Pick element"], ["bug", "Localhost"]], "group": "bonus"},
+{"name": "Operator panels", "path": "catalyst-operator/packages", "fav": "Host", "logo": "Shared", "reason": "Memory, Engine, Images, Tickets, Workspace and Knowledge clients share Operator’s shell. Use small module badges.", "color": "ff895c", "letter": "O", "choices": [["grid", "Modules"], ["mono", "O / monogram"], ["section", "Control room"], ["alien", "Crew"]], "group": "bonus"}
+]
+const glyphs={A:"M4 19L12 5L20 19M8 14H16",B:"M6 5V19H14C20 19 20 12 14 12H6H13C19 12 19 5 13 5Z",C:"M18 7C2 -3 2 27 18 17",D:"M6 5V19H11C21 19 21 5 11 5Z",E:"M18 5H6V19H18M6 12H14",F:"M18 5H6V19M6 12H14",G:"M18 7C3 -3 0 24 18 18V13H13",H:"M6 5V19M18 5V19M6 12H18",I:"M6 5H18M12 5V19M6 19H18",K:"M6 5V19M18 5L7 13M11 10L18 19",L:"M6 5V19H17",M:"M5 19V5L12 14L19 5V19",N:"M6 19V5L18 19V5",O:"M6 9Q6 5 12 5Q18 5 18 9V15Q18 19 12 19Q6 19 6 15Z",P:"M6 19V5H13C20 5 20 14 13 14H6M17 19H18",Q:"M18 12A6 7 0 1 1 6 12A6 7 0 1 1 18 12M13 14L19 20",R:"M6 19V5H13C20 5 20 13 13 13H6M12 13L18 19",S:"M17 6C6 1 2 12 12 12S18 23 6 18",T:"M5 5H19M12 5V19",U:"M6 5V13C6 21 18 21 18 13V5",V:"M5 5L12 19L19 5",W:"M4 5L7 19L12 11L17 19L20 5"}
+const $=id=>document.getElementById(id), key="catalyst.tab-lab.1"
+let notes={},filter="priority"
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+function read(text){
+ const value=JSON.parse(text), clean={}
+ for(const [id,x] of Object.entries(value)){
+  if(!rows[id]||!Array.isArray(x.picks)||typeof x.note!=='string')throw Error()
+  clean[id]={picks:[...new Set(x.picks.filter(n=>[0,1,2,3].includes(n)))],note:x.note}
+ }
+ notes=clean
+}
+try{read(localStorage.getItem(key)||'{}')}catch{$('status').textContent='Use Save notes to keep your draft.'}
+const has=i=>!!(notes[i]?.picks.length||notes[i]?.note.trim())
+function update(){
+ const n=rows.filter((r,i)=>has(i)).length
+ $('count').textContent=n+' / 60 reviewed'
+ try{localStorage.setItem(key,JSON.stringify(notes))}catch{$('status').textContent='Local saving unavailable. Use Save notes.'}
+}
+function art(r,j){
+ const c='#'+r.color,b='#10141e', path=j===1?glyphs[r.letter]:paths[r.choices[j][0]]
+ if(!path)throw Error(r.name)
+ const tile=j===2?'<circle cx="12" cy="12" r="12" fill="'+c+'"/>':'<rect width="24" height="24" rx="'+[5,3,0,8][j]+'" fill="'+(j===1?c:b)+'"/>'
+ return '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" viewBox="0 0 24 24">'+tile+'<path fill="none" stroke="'+(j===1||j===2?b:c)+'" transform="'+(j===2?'translate(2.4 2.4) scale(.8)':'')+'" stroke-width="'+[2.15,3.1,2.35,2.25][j]+'" stroke-linecap="round" stroke-linejoin="round" d="'+path+'"/></svg>'
+}
+function render(){
+ const q=$('query').value.trim().toLowerCase()
+ document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.filter===filter))
+ $('board').innerHTML=rows.map((r,i)=>{
+  if(q?![r.name,r.path,r.fav,r.logo,...r.choices.flat()].join(' ').toLowerCase().includes(q):!(filter==='all'||filter===r.group||(filter==='priority'&&i<5)||(filter==='picked'&&has(i))))return ''
+  const entry=notes[i]||{picks:[],note:''}
+  return '<section style="--ink:#'+r.color+'"><div class="row"><span class="num">'+String(i+1).padStart(2,'0')+'</span><h2>'+esc(r.name)+'</h2><span class="tag">Icon · '+r.fav+'</span><span class="tag">Logo · '+r.logo+'</span></div><p>'+esc(r.reason)+'</p><div class="grid">'+r.choices.map(([k,label],j)=>{
+   const icon=art(r,j),chosen=entry.picks.includes(j),short=esc(r.name.split(' ')[0].slice(0,7))
+   return '<button class="pick" data-i="'+i+'" data-j="'+j+'" aria-pressed="'+chosen+'"><span class="check">'+(chosen?'✓':'')+'</span><span class="art">'+icon+'</span><span class="caption"><b>'+'ABCD'[j]+'</b>'+esc(label)+'</span><span class="tabs" aria-hidden="true"><span>'+icon+short+'</span><span>'+icon+short+'</span></span></button>'
+  }).join('')+'</div><textarea rows="1" aria-label="Notes for '+esc(r.name)+'" data-note="'+i+'" placeholder="Riff on '+esc(r.name)+'…">'+esc(entry.note)+'</textarea></section>'
+ }).join('')||'<p>No matching projects. Pick a sketch or write a note to add it to your shortlist.</p>'
+}
+$('board').onclick=e=>{
+ const b=e.target.closest('.pick');if(!b)return
+ const {i,j}=b.dataset,x=notes[i]??={picks:[],note:''},on=!x.picks.includes(+j)
+ x.picks=on?[...x.picks,+j].sort():x.picks.filter(a=>a!==+j)
+ b.setAttribute('aria-pressed',on);b.querySelector('.check').textContent=on?'✓':'';update()
+}
+$('board').oninput=e=>{const i=e.target.dataset.note;(notes[i]??={picks:[],note:''}).note=e.target.value;update()}
+document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;$('query').value='';render();window.scrollTo(0,0)})
+$('query').oninput=()=>{filter='all';render();window.scrollTo(0,0)}
+$('review').onclick=()=>{
+ $('brief').value=rows.map((r,i)=>!has(i)?'':r.name+' — '+notes[i].picks.map(j=>'ABCD'[j]+' '+r.choices[j][1]).join(' + ')+'\n'+notes[i].note.trim()).filter(Boolean).join('\n\n')
+ $('brief').placeholder='Choose one or more icons to get started.';$('copied').textContent='';document.querySelector('dialog').showModal()
+}
+$('copy').onclick=async()=>{if(!$('brief').value)return;try{await navigator.clipboard.writeText($('brief').value);$('copied').textContent='Copied'}catch{$('brief').select();$('copied').textContent='Press ⌘C or Ctrl+C'}}
+$('close').onclick=()=>document.querySelector('dialog').close()
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(notes,null,2)],{type:'application/json'}));a.download='tab-lab-picks.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$('restore').onclick=()=>$('file').click()
+$('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(rows.some((r,i)=>has(i))&&!confirm('Replace this draft with saved notes?'))return;read(await file.text());render();update();$('status').textContent='Notes loaded'}catch{$('status').textContent='Invalid notes file'}finally{e.target.value=''}}
+render();update()
+</script>
+</html>
