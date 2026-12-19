@@ -40,17 +40,16 @@ A local `v2` checkout does not identify the deployed version.
 
 Argo manages the fork's Deployment, Service, IngressRoute, data PVC, CNPG Cluster,
 Password generator and two ExternalSecrets. The namespace and shared media claims
-remain in Flux. The [legacy upstream instance](../applications/media-experimental/base/bookorbit/)
-still has separate data and a database under Flux. Do not run the fork's one-time
-seed jobs against either live instance during reconciliation.
+remain in Flux. TALOS-scrp.8 retires the legacy upstream instance, its dedicated
+database and hourly OIDC provisioner. Bibliohazard keeps the `bookorbit`
+client and issuer with only the Bibliohazard HTTPS callback.
 
 Scratch remains on hold. Keep the remaining arr-stack at its current path for now. For directory-only moves, compare fresh renders and preserve namespaces. Treat runtime or controller changes as separate migrations.
 
 ### Local configuration transfer
 
 TALOS-scrp.4 tracks a separate upload from the local development environment.
-The operator identified that environment as authoritative. Neither deployed
-instance contains application data that needs to migrate. Preserve local state,
+The operator identified that environment as authoritative. The deployed fork does not contain application data that needs to migrate. Preserve local state,
 verify compatibility with the deployed fork and keep credentials out of Git.
 Shared media claims remain outside this transfer.
 

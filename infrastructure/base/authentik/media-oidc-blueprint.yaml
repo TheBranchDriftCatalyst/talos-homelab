@@ -232,22 +232,9 @@ data:
         attrs: {enabled: true}
 
       # ===================================================================
-      # BookOrbit  (OIDC configured in its admin UI — Settings > OIDC; see
-      #   applications/media-experimental/base/bookorbit/OIDC.md).
-      #
-      #   CANNOT BE DECLARATIVE ON THE APP SIDE. BookOrbit stores its OIDC
-      #   provider config in its OWN database (table oidc_providers, schema
-      #   server/src/db/schema/oidc.ts) and exposes NO env var for issuer,
-      #   client id, client secret or redirect uri — the only OIDC_* env vars
-      #   it reads are cache/TTL tuning. So this blueprint is the whole of the
-      #   git-managed half; the operator pastes three values into the UI once.
-      #
-      #   Native OIDC, not forward_single — BookOrbit has first-party Kobo /
-      #   KOReader / OPDS sync clients that cannot satisfy a browser cookie
-      #   challenge, exactly as for komga above.
-      #
-      #   Bibliohazard and legacy BookOrbit share this client and issuer.
-      #   Both use the front-end callback. Keep each HTTPS origin explicit.
+      # Bibliohazard retains the original bookorbit client ID and issuer.
+      # Its provider settings live in the fork database. Preserve this row
+      # when importing local settings. Only the fork receives callbacks.
       # ===================================================================
       - model: authentik_providers_oauth2.oauth2provider
         id: bookorbit-oauth2-provider
@@ -269,8 +256,6 @@ data:
           redirect_uris:
             - matching_mode: strict
               url: https://bibliohazard.talos00/oauth2-callback
-            - matching_mode: strict
-              url: https://bookorbit.talos00/oauth2-callback
           property_mappings:
             - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
             - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]

@@ -82,7 +82,7 @@ table:
 | Haven            | https://haven.talos00                | Apps           | Self-hosted Discord replacement                            |
 | IRC              | https://irc.talos00                  | Apps           | The Lounge — IRC client + bouncer                          |
 | openGym          | https://opengym.talos00              | Apps           | Gym & body-weight tracker                                  |
-| BookOrbit        | https://bookorbit.talos00            | Books & Comics | Ebook / Audiobook / Comic Library + Reader                 |
+| Bibliohazard     | https://bibliohazard.talos00         | Books & Comics | Ebook / Audiobook / Comic Library + Reader                 |
 | DbGate           | https://dbgate.talos00               | Databases      | Web database manager                                       |
 | MeTube           | https://metube.talos00               | Downloads      | yt-dlp web downloader                                      |
 | TubeSync         | https://tubesync.talos00             | Downloads      | Channel/playlist sync to media library                     |
