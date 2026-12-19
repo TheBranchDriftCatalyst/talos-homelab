@@ -246,9 +246,8 @@ data:
       #   KOReader / OPDS sync clients that cannot satisfy a browser cookie
       #   challenge, exactly as for komga above.
       #
-      #   Single callback, a FRONT-END route: /oauth2-callback. The app route is
-      #   already on websecure (bookorbit/ingressroute.yaml) so this https URL
-      #   resolves today.
+      #   Bibliohazard and legacy BookOrbit share this client and issuer.
+      #   Both use the front-end callback. Keep each HTTPS origin explicit.
       # ===================================================================
       - model: authentik_providers_oauth2.oauth2provider
         id: bookorbit-oauth2-provider
@@ -269,6 +268,8 @@ data:
           issuer_mode: per_provider
           redirect_uris:
             - matching_mode: strict
+              url: https://bibliohazard.talos00/oauth2-callback
+            - matching_mode: strict
               url: https://bookorbit.talos00/oauth2-callback
           property_mappings:
             - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
@@ -279,10 +280,10 @@ data:
         identifiers:
           slug: bookorbit
         attrs:
-          name: BookOrbit
+          name: Bibliohazard
           slug: bookorbit
           provider: !KeyOf bookorbit-oauth2-provider
-          meta_launch_url: https://bookorbit.talos00
+          meta_launch_url: https://bibliohazard.talos00
           meta_description: "BookOrbit - ebook / audiobook / comic library + reader (Kobo & KOReader sync)"
           meta_publisher: "Catalyst Homelab"
           meta_icon: https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/bookorbit.png

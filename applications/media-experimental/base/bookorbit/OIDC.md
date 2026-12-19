@@ -1,5 +1,12 @@
 # BookOrbit — Authentik OIDC (operator runbook)
 
+Bibliohazard is the canonical application. It shares the `bookorbit` client and
+issuer with this legacy instance. Authentik accepts exactly two callbacks,
+`https://bibliohazard.talos00/oauth2-callback` and
+`https://bookorbit.talos00/oauth2-callback`. The CronJob described below
+targets only the legacy database. Preserve the fork's cluster OIDC provider
+when importing local settings.
+
 **TL;DR:** **Fully provisioned from git — no manual step.** The Authentik half is a
 native OIDC provider in the shared media blueprint. The BookOrbit half cannot be set
 by any manifest (the config lives in BookOrbit's own database), so an hourly CronJob

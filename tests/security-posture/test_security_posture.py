@@ -575,6 +575,15 @@ class RepositoryPosture(unittest.TestCase):
         self.assertEqual(spec['validations'][0]['expression'],
                          '!variables.claimsPublicDomain || (object.metadata.namespace in variables.allowed)')
 
+    def test_bookorbit_callbacks_are_exact_for_both_instances(self):
+        providers = oauth2_providers('infrastructure/base/authentik/media-oidc-blueprint.yaml')
+        provider, = [p['attrs'] for p in providers if p['attrs'].get('client_id') == 'bookorbit']
+        self.assertEqual(provider['client_type'], 'confidential')
+        self.assertCountEqual(provider['redirect_uris'], [
+            {'matching_mode': 'strict', 'url': f'https://{host}.talos00/oauth2-callback'}
+            for host in ('bibliohazard', 'bookorbit')
+        ])
+
     def test_no_oidc_provider_defaults_to_empty_client_secret(self):
         # TALOS-lxz5.5.2 (finding 013): a two-arg `client_secret: !Env [VAR, ""]` default
         # mints a CONFIDENTIAL OAuth2 client with an EMPTY secret whenever the env var is
