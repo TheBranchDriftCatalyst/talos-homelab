@@ -6,6 +6,8 @@
 
 Pick any combination of A through D and write what you would change. **Review & copy picks** creates a brief for chat. **Save notes** exports JSON so a review can move between browsers. Selections stay local until you share them. These are sketches, with shared shapes and palettes where useful. No project artwork was replaced.
 
+[Jump to the round one review, missed surfaces and all 33 decisions](#round-one-design-review).
+
 ## Findings
 
 The 57 visible workspace directories yielded 36 primary web surfaces, plus demos, embedded tools and non-web projects. Including hidden scratch work and templates gives **56 browser or preview entries** and **four additional badge groups**. Counts describe entry points, not unique repositories or deployed services.
@@ -61,10 +63,10 @@ Paths start at the workspace root, one level above talos-homelab. The numbers ma
 | 06 | **Hakboard** · `@hakboard-dashboard` | Broken | None | index.html declares SVG but requests absent /favicon.ico. Use a cyan split HK terminal tile. |
 | 07 | **Kasa Dashboard** · `@kasa-exporter/kasa_exporter` | Missing | Glyph | `__main__.py` renders a house emoji. Use a plug whose prongs draw a K. |
 | 08 | **Gov OS** · `_gov-os/packages/web` | Missing | None | A capitol dome over a command prompt. |
-| 09 | **Ahmia / Onion Goblin** · `ahmia` | Yes | Mark | Django context maps images/favicon.ico and light/dark Ahmia logos. Keep the matching pair or rebrand together. |
+| 09 | **Ahmia / Onion Goblin** · `ahmia` | Yes | Mark | Django context maps images/favicon.ico and the same Onion Goblin logo for both themes. Keep the matching pair. |
 | 10 | **Amberdark** · `amberdark/frontend` | Missing | Type | Neon wordmark. Use an amber eclipse with an A-shaped cutout. |
 | 11 | **Boomtime** · `boomtime/web` | Yes | Mark | index.html loads favicon.svg. Sidebar.tsx uses boomtime.svg. Keep. |
-| 12 | **CatalystBooks** · `boomtime/web` | Shared | Shared | index.books.html uses Boomtime art. Give the standalone entry a red ledger with a lit fuse. |
+| 12 | **CatalystBooks (parked)** · `boomtime/web` | Shared | Shared | index.books.html uses Boomtime art. Fold into Bibliohazard. |
 | 13 | **AntiScam console** · `catalyst-anticsam-service/src/anticsam` | Missing | Type | console.py and api.py emit HTML. Use a fishhook bent into a question mark. |
 | 14 | **Catalyst CLI web UI** · `catalyst-cli/src/internal/web/ui` | Missing | Type | NavMenu.tsx uses a text brand. Put a double chevron inside a keycap. |
 | 15 | **Media Explorer** · `catalyst-data/packages/catalyst-data-ui` | Stock | None | index.html uses /viewer/vite.svg. Replace with a broadcast eye. Preserve the /viewer/ base path. |
@@ -73,9 +75,9 @@ Paths start at the workspace root, one level above talos-homelab. The numbers ma
 | 18 | **Catalyst Onion Home** · `catalyst-onion-home/k8s/base/site` | Missing | Type | Static index.html. Use a violet onion sprout inside angle brackets. |
 | 19 | **Catalyst Operator** · `catalyst-operator/packages/operator-ui/src/client` | Local | Type | BrandHeader.tsx uses catalyst § operator. PNGs exist locally but `*.png` is ignored. Track the chosen assets and use the orange section sign. |
 | 20 | **Catalyst Portfolio** · `catalyst-portfolio` | Yes | None | public/favicon.svg has an amber center. Carry that mark into the masthead. |
-| 21 | **Trading Terminal** · `catalyst-trading-bot/frontend` | Missing | None | Two candlesticks form pause bars. Use orange to separate it from Portfoliarr. |
+| 21 | **Trading Terminal (parked)** · `catalyst-trading-bot/frontend` | Missing | None | No separate artwork planned. |
 | 22 | **Catalyst UI gallery** · `catalyst-ui/app` | Stock | None | Uses /vite.svg from the repo public folder. Replace with stacked violet UI panels. |
-| 23 | **Dungeon Library** · `dungeon-library` | File | Type | public/favicon.ico exists. SiteHeader.tsx uses gradient lettering. Verify browser fallback and add a die-shaped book. |
+| 23 | **Dungeon Library** · `dungeon-library` | File | Type | public/favicon.ico is the Vercel triangle. SiteHeader.tsx uses gradient lettering. Explore a crimson rose clasp. |
 | 24 | **Factorio Blueprint Calculator** · `factorio-calculator/app` | Yes | Type | Gear and factory PNG family linked in index.html. Reuse the gear in the title. |
 | 25 | **FChat Bouncer** · `fchat-bouncer/web` | Yes | None | Three teal message lines in public/favicon.svg. Repeat in the toolbar. |
 | 26 | **Gestalt** · `gestalt/frontend` | Missing | None | Use negative space between two profiles to form a G. |
@@ -137,6 +139,83 @@ The following directories were included in the scan. They have no separate first
 | `.scratch/catalyst-kgb`, `.scratch/conan-mod`, `.scratch/gestalt`, `.scratch/langgraph-dev`, `.scratch/sqlite-postgresql`, `.scratch/supreme-disco`, `.scratch/taproot-devtools` | No additional independent UI identified. |
 | `Tiltfile`, `~`, `.claude`, `.vscode`, `.DS_Store` | Workspace and tool metadata. |
 
+## Round one design review
+
+The saved review covers 33 of the 60 rows. **15 picks, 16 requests for a rethink and two projects to park.** Of the 15 picks, 11 were A, three were C and one was B. No D was selected. Factorio and Pytillery had both a pick and a request for more personality. The other 27 rows are unreviewed. Their absence is not a vote. Row IDs below use the canvas numbering, one greater than the JSON keys.
+
+### What the existing artwork gets right
+
+The strongest reference is Onion Goblin. The onion bulb forms the goblin’s head, the sprout identifies the onion and the expression sells the joke. The original canvas separated the subject and the gag into different columns. Keep the useful silhouette and give that object a personality of its own.
+
+| Reference in the workspace | What survives at tab size | What to borrow |
+|---|---|---|
+| `ahmia/site/onion_goblin/static/images/{favicon.ico,onion-goblin.svg}` | A green face, pointed ears and purple onion cap | Use a mascot close-up for the tab. Keep the name in the complete lockup. The context processor points both logo variants at Onion Goblin. |
+| `factorio-calculator/app/public/favicon-x-*.png` | The sunset survives better than the smokestacks | The existing 16, 32, 64, 128 and 192 px family is real. Preserve the large art. Draw the tiny version with fewer teeth, one stack and a wider gap around the factory. |
+| `boomtime/web/public/favicon.svg` | A red clock arc and a terminal prompt | Let a familiar piece of hardware do two jobs. Keep the animation optional. The watch companion uses its own raster version. |
+| `pr-widget/PRWidget/Resources/Assets.xcassets` | The hat and skull can stand alone | PArr makes a pirate pun into a whole world. Use this approach for mascots and keep the treasure, lettering and scenery for the header. |
+| `@catalyst-swiss-army-knife/public/icons/catalyst.png` and `slidev-example/decks/kitchen-sink/public/favicon.svg` | Pink and cyan edges read against nearly black ground | Reuse the lighting. Let each project have its own outline. |
+| `bookorbit/client/public/pwa-icon-source.svg` and `client/src/assets/logo.svg` | Orbit is a thin ring. The file named logo.svg is the Vue mark. | Neither is a Bibliohazard identity. Design a library warning sign from scratch. |
+| `dungeon-library/public/favicon.ico` | Vercel triangle with low contrast on dark surfaces | This is placeholder art. Try a rose clasp on an oxblood book. |
+| `catalyst-operator/packages/operator-ui/src/client/public/favicon.png` | A circuit hexagon enclosing M | The local file is Git-ignored and the letter is ambiguous. Confirm the intended brand before tracking it. |
+| `fchat-bouncer/web/public/favicon.svg` and `catalyst-portfolio/public/favicon.svg` | Three teal lines and a warm reticle respectively | Keep calm utility marks where they work. Spend the illustration budget on the projects that need it. |
+
+### Coverage corrections
+
+The original 60 IDs remain stable for loading earlier ballots. These additional deployment and companion surfaces are outside that denominator.
+
+| Additional surface | Evidence | Decision |
+|---|---|---|
+| Catalyst sign-in | [Brand assets](../infrastructure/base/authentik/catalyst-brand-assets-configmap.yaml) embed a chevron-and-dot favicon and a hexagon wordmark as encoded SVGs. | Keep. Use this palette as a family reference. |
+| Private sign-in | `talos-private/authentik-brand-talos-private/brand-assets-configmap.yaml` supplies a magenta T and a typewriter wordmark. | Keep separate from the main identity. |
+| Secure Chrome | A live file comparison found identical Selkies `web/icon.png` bytes in Secure Chrome and Tor Browser. | Split these two first. A chrome helmet and a disguised onion should never be confused. |
+| Eight Homepage variants | [Overlay settings](../applications/homepage/overlays) for apps, arrs, data, home, infra, llm, master and obs all select the Kubernetes PNG. | Use the selected H throughout. Distinguish apps with a grid, arrs with a reel, data with a stack, home with a roof, infra with a rack, llm with a spark, master with a crown and obs with a pulse. |
+| Boomtime companion icons | `boomtime/extensions/boomtime-watch` contains phone and watch icon sets. `boomtime/extensions/vscode-wakatime/package.json` selects WakaTime art. | Include both in a cross-platform review. Preserve upstream branding where required. |
+| Deployment-only UIs | Godseye, Haven, OpenCharts and OpenGym have local ingress declarations. The sibling source scan established no dedicated icon ownership for them. | Separate live host checks from authored frontend work. A dashboard shortcut or a permitted favicon route does not establish which artwork the browser receives. |
+
+### Decision log and proposed riffs
+
+The selected letter refers to the original board. The design proposals below interpret the review. They do not change or approve production assets. Parked rows stay in the original canvas for compatibility.
+
+| Canvas row | Pick | Next design direction |
+|---|---|---|
+| 01 · Research Desk | Rethink | **The peer-review goblin** · A suspicious little archivist peers through a loupe so big it replaces one eye. The lens reflection is a terminal prompt. At 16 px, keep one giant eye, one furrowed brow and a paper ear. Save the red string and corkboard for the header. |
+| 02 · Tor Browser | Rethink | **Three onions in a trench coat** · The top onion has a turned-up collar and two guilty eyes. The other two become the lapels. Lose the body in the tab. A hat, eyes and a purple onion point should still read as a very bad disguise. |
+| 03 · Portfoliarr | Rethink | **Diamond hands, portfolio on fire** · A mint diamond squeezed by two pixel fists. In the full badge the chart behind it falls straight off a cliff. The tiny version keeps the diamond and blocky knuckles. Retire the p. as the main silhouette. |
+| 04 · Bibliohazard | Rethink | **Unattended books may bite** · A public-library sign crossed with a hazard placard. A fluorescent warning triangle holds a book whose open pages are jaws. In the full sign, a library card sticks out like a tongue. Keep the book and the triangle legible first. |
+| 05 · Liberator | Rethink | **Side B ate the tape** · A battered cassette with one wild reel eye, one blinking LED and a tape loop that curls into a devil tail. On the big mark, the tape spells an L. The two little teeth should match the Bibliohazard book. |
+| 12 · CatalystBooks | Park | **Fold into Bibliohazard** · Retire the separate art direction. Keep this row as a historical pointer while the Books entry still exists. |
+| 13 · AntiScam console | C | **Keep C · Spam guard** · Preserve the shield and check. One deliberately crooked tick gives it attitude without making a security indicator hard to read. |
+| 14 · Catalyst CLI web UI | Rethink | **The command prompt bites back** · Turn the Catalyst chevron into the jaws of a tiny terminal gremlin. The cursor is its last tooth. In the full lockup let it chew a cable. |
+| 15 · Media Explorer | Rethink | **Pirate television** · A CRT with a single bloodshot eye, bent antenna and a color-bar grin. The 16 px version is an eye inside a convex monitor. |
+| 16 · Gov OS copy | Rethink | **Moloch at the hearing** · Give the capitol dome bull horns. Columns become clenched teeth and the front stairs a stamped ballot. Reuse for Gov OS #08 if both trees share the identity. |
+| 17 · Knowledge Graph | A | **Keep A · Connect facts** · Keep the three-node graph. Put the orbit glow on the selected node at header size. |
+| 18 · Catalyst Onion Home | Rethink | **An actual onion house** · The bulb is the house. A shoot bends into a chimney, the layers form an arch and one warm doorway glows at the base. The doorway survives at 16 px. |
+| 19 · Catalyst Operator | Rethink | **The operator is an octopus** · Keep the existing circuit hexagon. A sleep-deprived octopus runs six consoles inside it. At tab size show a pair of eyes and two tentacles reaching out of the frame. |
+| 20 · Catalyst Portfolio | Rethink | **Portfolio under observation** · Keep the amber sun and reticle. Give the sun a slit pupil and a single pixel of reflected code. The larger version can watch the cursor. |
+| 21 · Trading Terminal | Park | **Park this project** · Drop the trading terminal from the active art queue. This is a design decision only. |
+| 23 · Dungeon Library | Rethink | **Gothic romance** · Blackletter D formed by two crimson book covers. A thorned magenta rose doubles as the clasp. Let the rose silhouette read alone at 16 px. |
+| 24 · Factorio Blueprint Calculator | C | **Keep the factory, make it hungry** · You already have the gear, pink sunset and black factory. Keep C’s factory inside that gear. Use two furious furnace windows and a smoke plume shaped like a question mark. Redraw the tiny cut with six broad teeth and one chimney. |
+| 25 · FChat Bouncer | A | **Keep A · Night messages** · Keep three cyan strokes and the speech bubble. The short middle line already does the work. |
+| 26 · Gestalt | C | **Keep C · Overlap** · Keep two intersecting circles. A tiny face can appear in the shared space at 48 px, while the tab keeps the circles. |
+| 27 · Homepage | B | **Keep B · H monogram** · Keep the H across the eight dashboard tabs. Vary its right leg with a simple section shape and a contrasting accent. |
+| 28 · Immich Video Faces | A | **Keep A · Crop frame** · Keep the cyan frame corners. Let the face mug for the camera only on larger surfaces. |
+| 29 · logAIrr | A | **Keep A · Fatal error** · A skull made of log lines works because the joke is about the product. Keep the lower jaw and three unmistakable lines. |
+| 30 · Notebooks dashboard | A | **Keep A · Plot twist** · Keep the spiral notebook silhouette and rising plot. Use a chunkier line at 16 px. |
+| 31 · Notion blog | Rethink | **The haunted margin** · A dog-eared zine with two eyes peeking out from behind a heavy redaction bar. Use one ink block and a page fold in the tab. |
+| 32 · ProtonVPN panel | Rethink | **Totally unclassified** · A phosphor-green terminal seal. A cursor blinks inside a watcher’s eye and a document stamp reads TOTALLY UNCLASSIFIED. No microtext in the tab. |
+| 33 · Pytillery | A | **Keep A · Missed the target** · Bend the trajectory into a ridiculous ricochet that hits the test rig. At 16 px keep the single arc and impact star. |
+| 34 · Scene Engine | Rethink | **A clapperboard with horsepower** · A film clapper is the cylinder head on a V-twin engine. The stripes become cooling fins. Keep one stripe and one piston for the tab. |
+| 35 · Scene Engine private copy | Rethink | **Use the same Scene Engine mark** · One shared design for both source trees. Avoid an accidental second identity. |
+| 36 · System Graph | A | **Keep A · Mesh** · Preserve the connected nodes. A bright hub and dark satellites distinguish this from Knowledge Graph. |
+| 44 · Slidev kitchen sink | A | **Keep A · Next slide** · Keep the slide frame and triangular play cutout. Borrow the cyan-to-magenta edge from the existing hexagon. |
+| 46 · BT Radar | A | **Keep A · Ping** · The live idea is already there in the source radar rings. Add one unusually bright blip to the sweep. |
+| 47 · Watermark | A | **Keep A · Provenance** · Keep the drop. A fingerprint ridge can sit inside at larger sizes. |
+| 59 · Dev Overlay | A | **Keep A · Inspect** · Use the brackets as an overlay badge. Leave the host page’s icon alone. |
+
+### Next comparison
+
+Use four directions with different ideas for the same brief. For Bibliohazard that could be a biting library sign, an overdue stamp with fangs, a radioactive book return and a librarian’s warning placard. Skip the automatic letter option. Compare the four at 16 px in monochrome first. Each survivor gets a small hand-tuned tab mark, a larger colored app icon and a full illustrated lockup. Let the full logo carry the secondary jokes.
+
 ## Design and rollout plan
 
 1. **Choose the five priority silhouettes.** Compare at 16 px before choosing a large logo. Use different outlines and preserve the joke in the full artwork if it makes the small version noisy.
@@ -147,4 +226,4 @@ The following directories were included in the scan. They have no separate first
 
 ## Audit boundary
 
-The review combined local entry files, package manifests, rendered HTML in server source, static assets, framework conventions, inline SVGs, header components, Git tracking and the running Tor wrapper. Dependency directories, vendored apps, generated bundles, test reports and duplicate worktrees were excluded as independent products. The local checkout may differ from a deployed build. Except for the Tor spot check, these are source findings, not a live crawl of every hostname. An injected runtime icon, reverse proxy or untracked local asset can change what a browser actually displays.
+The review combined local entry files, package manifests, rendered HTML in server source, static assets, framework conventions, inline SVGs, header components, Git tracking and the running Tor wrapper. Dependency directories, vendored apps, generated bundles, test reports and duplicate worktrees were excluded as independent products. The local checkout may differ from a deployed build. Except for the Tor and Secure Chrome spot checks, these are source findings, not a live crawl of every hostname. An injected runtime icon, reverse proxy or untracked local asset can change what a browser actually displays.
