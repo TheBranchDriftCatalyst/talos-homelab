@@ -2,6 +2,8 @@
 
 19 December 2026 · TALOS-mhq2 · Workspace snapshot · Design review only
 
+**[Open Round Three](index.html)** · [Download 40 icon variants](icons.zip) · [Design review](design-review.html) · [Build instructions](README.md)
+
 **[Open Round Two](favicon-round-two.html)** · 68 illustrated mascot concepts for 17 projects. Keep the HTML file beside its three PNG sheets. The [first five](tab-lab-r2-1.png), [next six](tab-lab-r2-2.png) and [final six](tab-lab-r2-3.png) also open directly. Round Two uses its own ballot and browser storage. The 16 px and 32 px previews scale the illustrations directly. Final icons will need hand-tuned small sizes.
 
 **[Open the planning canvas](favicon-canvas.html)** in a browser. If the repository viewer displays the source, open the local file from this checkout. It runs offline. Each row has four original SVG studies, with large previews and light and dark 16 px tabs. The first screen shows the five priority projects. Choose **All 60** for the complete set.
@@ -167,10 +169,10 @@ The original 60 IDs remain stable for loading earlier ballots. These additional 
 
 | Additional surface | Evidence | Decision |
 |---|---|---|
-| Catalyst sign-in | [Brand assets](../infrastructure/base/authentik/catalyst-brand-assets-configmap.yaml) embed a chevron-and-dot favicon and a hexagon wordmark as encoded SVGs. | Keep. Use this palette as a family reference. |
+| Catalyst sign-in | [Brand assets](../../infrastructure/base/authentik/catalyst-brand-assets-configmap.yaml) embed a chevron-and-dot favicon and a hexagon wordmark as encoded SVGs. | Keep. Use this palette as a family reference. |
 | Private sign-in | `talos-private/authentik-brand-talos-private/brand-assets-configmap.yaml` supplies a magenta T and a typewriter wordmark. | Keep separate from the main identity. |
 | Secure Chrome | A live file comparison found identical Selkies `web/icon.png` bytes in Secure Chrome and Tor Browser. | Split these two first. A chrome helmet and a disguised onion should never be confused. |
-| Eight Homepage variants | [Overlay settings](../applications/homepage/overlays) for apps, arrs, data, home, infra, llm, master and obs all select the Kubernetes PNG. | Use the selected H throughout. Distinguish apps with a grid, arrs with a reel, data with a stack, home with a roof, infra with a rack, llm with a spark, master with a crown and obs with a pulse. |
+| Eight Homepage variants | [Overlay settings](../../applications/homepage/overlays) for apps, arrs, data, home, infra, llm, master and obs all select the Kubernetes PNG. | Use the selected H throughout. Distinguish apps with a grid, arrs with a reel, data with a stack, home with a roof, infra with a rack, llm with a spark, master with a crown and obs with a pulse. |
 | Boomtime companion icons | `boomtime/extensions/boomtime-watch` contains phone and watch icon sets. `boomtime/extensions/vscode-wakatime/package.json` selects WakaTime art. | Include both in a cross-platform review. Preserve upstream branding where required. |
 | Deployment-only UIs | Godseye, Haven, OpenCharts and OpenGym have local ingress declarations. The sibling source scan established no dedicated icon ownership for them. | Separate live host checks from authored frontend work. A dashboard shortcut or a permitted favicon route does not establish which artwork the browser receives. |
 

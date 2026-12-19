@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tab Lab · Round three</title>
+<style>
+:root{color-scheme:dark;--paper:#f5f4eb;--lime:#cbfa68;--rule:#343945;--muted:#adb2c1}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1160px;background:#0d1015;color:var(--paper);font:16px/1.5 system-ui,sans-serif;padding:0 28px 80px}
+a{color:var(--lime);text-underline-offset:4px}h1,h2,p{margin:0}h1{font-size:clamp(34px,5vw,60px);letter-spacing:-.065em;line-height:1.08}h2{letter-spacing:-.04em;font-size:26px}header{padding:28px 0 20px}header p{max-width:72ch;margin:12px 0;color:#c6c9d1}
+nav,.links,.controls,.line,.tools,.examples,.strip{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.links,.tools,button,input,textarea,small,.tab,.strip,.caption{font:13px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}
+.links{justify-content:space-between;margin-bottom:22px}.links div{display:flex;gap:14px}
+.links span,small,.caption{color:var(--muted)}
+button,input,textarea{border:1px solid #424856;background:#181d26;padding:9px 12px;color:inherit;border-radius:7px;min-width:0}
+button{cursor:pointer}button:hover{border-color:var(--lime)}button:focus-visible,input:focus,textarea:focus{outline:2px solid var(--lime);outline-offset:2px}
+button[aria-pressed=true],.cta{color:#10151a;background:var(--lime);border-color:var(--lime)}
+nav{position:sticky;top:0;z-index:2;background:#0d1015f7;border-block:1px solid var(--rule);padding:12px 0}
+nav input{flex:1;min-width:120px}
+section{padding:24px 0;border-bottom:1px solid var(--rule)}
+.line{margin-bottom:14px}.line small{color:var(--lime)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.card{background:#191f29;overflow:hidden;position:relative;text-align:left;padding:0;display:block;width:100%;color:var(--paper)}
+.card[aria-pressed=true]{background:#232d26;box-shadow:0 0 0 1px var(--lime);color:var(--paper)}
+.art{display:flex;align-items:center;justify-content:space-evenly;background:#07090d;padding:14px 0}
+.pane{text-align:center;display:grid;justify-items:center;gap:9px;font-size:11px;color:#aab3c3}
+canvas,.sample{width:144px;height:144px;display:block}
+canvas{image-rendering:pixelated}
+.sample{background-repeat:no-repeat;border-radius:7px}
+.pane>canvas{background:conic-gradient(#171b24 25%,#11141a 0 50%,#171b24 0 75%,#11141a 0) 0 0/36px 36px}
+.pick{position:absolute;top:9px;right:9px;width:22px;height:22px;background:#13171f;border:1px solid #535966;border-radius:50%;display:grid;place-items:center}
+.card[aria-pressed=true] .pick{background:var(--lime);color:black;border-color:var(--lime)}
+.card[aria-pressed=true] .pick:after{content:'✓';font-weight:bold}
+.strip{padding:8px 12px;justify-content:space-between;color:#e5e6f1}
+.strip b{color:var(--lime)}
+.examples{gap:0;flex-wrap:nowrap}.tab{display:flex;align-items:center;justify-content:center;gap:7px;flex:1;min-width:0;background:#303541;color:#e4e7eb;padding:11px 6px;font-size:12px}
+.tab.light{background:#e6e8ec;color:#232939}.tab canvas,.tab .sample{width:16px;height:16px;border-radius:0;flex:none}
+.tab.large{padding:3px;flex:.54;background:#11151c}
+.tab.large canvas{width:32px;height:32px}
+textarea{width:100%;resize:vertical;display:block;margin-top:12px;background:#10141a}
+#summary{color:var(--lime)}#status{color:#ffc271}
+dialog{background:#171b23;color:var(--paper);border:1px solid #485263;border-radius:15px;width:min(680px,94vw)}dialog::backdrop{background:#030408da}dialog textarea{height:48vh;margin-bottom:16px}
+.compact .art{display:none}.compact .examples{border-top:1px solid #424856}
+footer{padding-top:20px;color:var(--muted);font-size:14px}
+@media(max-width:880px){canvas,.sample{width:112px;height:112px}.tab{font-size:11px}.tab.large{font-size:0;gap:0}.tab.large canvas{width:32px;height:32px}}
+@media(max-width:730px){body{padding:0 14px 48px}.grid{grid-template-columns:1fr}.line{gap:6px}h2{font-size:22px}.links{margin-bottom:14px}nav{position:static}.art{padding:9px 0}.links,.controls,nav{gap:7px}.tab{font-size:11px}button,input{padding:8px;font-size:12px}.strip{font-size:12px}header{padding:18px 0}.tab.large{flex:.45}}
+</style>
+<header>
+<div class="links"><span>Tab Lab / Round 03</span><div><a href="icons.zip" download>Download icons ↓</a><a href="favicon-canvas.html">Round one</a><a href="favicon-round-two.html">Round two</a><a href="design-review.html">Art review</a> <a href="favicon-audit.md">Audit</a></div></div>
+<h1>How small can we go?</h1>
+<p>Compare the original art with a magnified view of the exact pixels in the tabs below. Pick a favorite or two. Switch to <strong>Tabs only</strong> to judge them at 16 and 32 pixels.</p>
+<div class="controls"><button class="cta" id="review">Review picks</button><button id="save">Save notes</button><button id="load">Load notes</button><input type="file" id="file" accept=".json" hidden><small id="summary"></small><small role="status" id="status"></small></div>
+</header>
+<nav><button data-set="all" aria-pressed="true">All 17</button><button data-set="open">Still open · 3</button><button data-set="voted">Your picks · 14</button><button data-set="shortlist">Shortlist</button><input type="search" id="search" placeholder="Find a mascot…" aria-label="Search projects"><button id="compact" aria-pressed="false">Tabs only</button></nav>
+<main id="board"></main>
+<footer>Round Three saves locally in this browser. Export notes to keep a portable copy. The two Scene Engine entries share one design. No icons have been installed.</footer>
+<dialog><h2>Round three picks</h2><textarea readonly id="brief" aria-label="Review notes"></textarea><button class="cta" id="copy">Copy brief</button> <button id="close">Close</button> <small id="msg"></small></dialog>
+<script src="pixel-studies.js"></script>
+<script src="board.js"></script>
+</html>
