@@ -109,11 +109,18 @@ def middleware(path, name):
     raise AssertionError(f'Middleware {name} not found in {path}')
 
 
-def clusterpolicy(path, name):
-    for doc in documents(path):
-        if doc.get('kind') == 'ClusterPolicy' and doc['metadata']['name'] == name:
-            return doc
-    raise AssertionError(f'ClusterPolicy {name} not found in {path}')
+def ingress_guard(test, name):
+    path = f'infrastructure/base/kyverno-policies/{name}-cel.yaml'
+    policy = next(d for d in documents(path)
+                  if d['kind'] == 'ValidatingPolicy' and d['metadata']['name'] == name)
+    spec = policy['spec']
+    test.assertIn('Deny', spec['validationActions'])
+    rule, = spec['matchConstraints']['resourceRules']
+    test.assertIn('traefik.io', rule['apiGroups'])
+    test.assertIn('v1alpha1', rule['apiVersions'])
+    test.assertIn('ingressroutes', rule['resources'])
+    test.assertCountEqual(rule['operations'], ['CREATE', 'UPDATE'])
+    return spec
 
 
 def zipline_container_image():
@@ -242,11 +249,11 @@ def assert_scope(test, config):
         rules = config[stage]
         test.assertTrue(rules, f'{stage}: expected telemetry exception is missing')
         expressions = [r['filter'] for r in rules]
-        for host in ('boomtime.knowledgedump.space', 'dev.boomtime.knowledgedump.space', 'boomtime.talos00'):
+        for host in ('boomtime.knowledgedump.space', 'boomtime.talos00'):
             for path in paths:
                 test.assertTrue(any(predicate(e, host, path, True) for e in expressions), (stage, host, path))
         for host in ('registry.knowledgedump.space', 'auth.knowledgedump.space',
-                     'evil.boomtime.knowledgedump.space', 'boomtime.knowledgedump.space.evil.invalid'):
+                     'dev.boomtime.knowledgedump.space', 'evil.boomtime.knowledgedump.space', 'boomtime.knowledgedump.space.evil.invalid'):
             for path in paths:
                 test.assertFalse(any(predicate(e, host, path, True) for e in expressions),
                                  f'Telemetry bypass PRESENT on unrelated host {host}')
@@ -298,7 +305,7 @@ class RepositoryPosture(unittest.TestCase):
         self.assertNotIn('web', entrypoints, 'Dashboard must NOT be on the plaintext web entrypoint')
         self.assertEqual(entrypoints, ['websecure'], 'Dashboard must be HTTPS-only on websecure')
         mw = {(m['namespace'], m['name']) for m in dashboard.get('middlewares', [])}
-        self.assertIn(('authentik', 'authentik'), mw, 'Authentik forward-auth middleware MISSING on dashboard')
+        self.assertIn(('authentik', 'authentik-lan'), mw, 'Authentik forward-auth middleware MISSING on dashboard')
         self.assertIn(('traefik', 'lan-only'), mw, 'lan-only middleware MISSING on dashboard')
 
     def test_traefik_forwarded_trusted_ips_exclude_pod_cidr(self):
@@ -343,21 +350,20 @@ class RepositoryPosture(unittest.TestCase):
     def test_ingressroute_combined_entrypoints_denied(self):
         # TALOS-lxz5.6.2 (finding 014): a validating policy must deny web+websecure on one router
         # (the tls-default mutate would then break the plaintext :80 path silently).
-        pol = clusterpolicy('infrastructure/base/kyverno-policies/ingressroute-no-combined-entrypoints.yaml', 'ingressroute-no-combined-entrypoints')
-        self.assertEqual(pol['spec'].get('failurePolicy'), 'Ignore', 'guardrail must fail-open, not block all IngressRoute admission')
-        rule = pol['spec']['rules'][0]
-        self.assertEqual(rule['validate'].get('failureAction'), 'Enforce', 'policy must Enforce (prevent the broken state)')
-        conds = rule['validate']['deny']['conditions']['all']
-        keys = ' '.join(c['key'] for c in conds)
-        self.assertIn("'web'", keys); self.assertIn("'websecure'", keys)
+        spec = ingress_guard(self, 'ingressroute-no-combined-entrypoints')
+        self.assertEqual(spec['failurePolicy'], 'Ignore')
+        expression = spec['validations'][0]['expression']
+        self.assertEqual(' '.join(expression.split()),
+                         "!(has(object.spec.entryPoints) && 'web' in object.spec.entryPoints "
+                         "&& 'websecure' in object.spec.entryPoints)")
 
     def test_boomtime_exemption_absent_on_other_hosts(self):
         assert_scope(self, yaml.safe_load(crowdsec_values()['appsec']['configs']['appsec-detect.yaml']))
 
     def test_honeypot_and_tarpit_have_no_api_token(self):
-        for app in ('honeypot', 'iocaine'):
+        for app in ('honeypots', 'iocaine'):
             with self.subTest(app=app):
-                assert_no_api_token(self, document(f'infrastructure/base/{app}/deployment.yaml')['spec']['template']['spec'])
+                assert_no_api_token(self, document(f'infrastructure/base/security/{app}/deployment.yaml')['spec']['template']['spec'])
 
     def test_enforcement_has_no_unbounded_fail_open(self):
         plugin = document('infrastructure/base/security/crowdsec/bouncer-middleware.yaml')['spec']['plugin']['bouncer']
@@ -531,8 +537,8 @@ class RepositoryPosture(unittest.TestCase):
         # throttle, no body cap — on a mutable :latest image. It must now keep
         # security-headers AND carry the rate-limit + body-cap middlewares, and
         # the image must be pinned to an immutable digest (not the floating tag).
-        route = next(r for r in ingressroute('applications/zipline/ingressroute.yaml', 'zipline-priv-domain')['spec']['routes']
-                     if 'zipline.amberdark.net' in r['match'])
+        route = next(r for r in ingressroute('applications/zipline/ingressroute.yaml', 'zipline-public')['spec']['routes']
+                     if 'Host(`zipline.knowledgedump.space`)' in r['match'])
         mw = route_middleware_names(route)
         for name in ('security-headers', 'rate-limit', 'request-body-limit'):
             self.assertIn(('traefik', name), mw, f'zipline public route missing {name} middleware')
@@ -560,18 +566,14 @@ class RepositoryPosture(unittest.TestCase):
         # claim it (or any *.amberdark.net) under the valid wildcard cert. A
         # validating Kyverno policy must ENFORCE that only allowlisted namespaces
         # may create an IngressRoute referencing an amberdark.net host.
-        policy = clusterpolicy('infrastructure/base/kyverno-policies/restrict-public-hostname-claims.yaml',
-                               'restrict-public-hostname-claims')
-        rule = next(r for r in policy['spec']['rules'] if 'validate' in r)
-        self.assertEqual(rule['validate']['failureAction'], 'Enforce',
-                         'hostname-claim policy must ENFORCE, not merely Audit')
-        conditions = rule['validate']['deny']['conditions']['all']
-        # One condition keys on amberdark.net; one restricts the namespace.
-        self.assertTrue(any('amberdark.net' in str(c.get('key', '')) for c in conditions),
-                        'policy does not key on amberdark.net hosts')
-        ns_cond = next(c for c in conditions if str(c.get('key', '')).strip() == '{{ request.namespace }}')
-        self.assertIn(ns_cond['operator'], ('AnyNotIn', 'NotIn'), 'namespace guard must be a not-in-allowlist check')
-        self.assertIn('media-private', ns_cond['value'], 'zipline namespace must stay allowlisted (no self-lockout)')
+        spec = ingress_guard(self, 'restrict-public-hostname-claims')
+        variables = {v['name']: v['expression'] for v in spec['variables']}
+        self.assertCountEqual(ast.literal_eval(variables['allowed']), ['media-private', 'authentik'])
+        self.assertEqual(' '.join(variables['claimsPublicDomain'].split()),
+                         "has(object.spec.routes) && object.spec.routes.exists(r, "
+                         "has(r.match) && r.match.contains('amberdark.net'))")
+        self.assertEqual(spec['validations'][0]['expression'],
+                         '!variables.claimsPublicDomain || (object.metadata.namespace in variables.allowed)')
 
     def test_no_oidc_provider_defaults_to_empty_client_secret(self):
         # TALOS-lxz5.5.2 (finding 013): a two-arg `client_secret: !Env [VAR, ""]` default
