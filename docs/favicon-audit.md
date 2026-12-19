@@ -2,6 +2,8 @@
 
 19 December 2026 · TALOS-mhq2 · Workspace snapshot · Design review only
 
+**[Open Round Two](favicon-round-two.html)** · 68 illustrated mascot concepts for 17 projects. Keep the HTML file beside its three PNG sheets. The [first five](tab-lab-r2-1.png), [next six](tab-lab-r2-2.png) and [final six](tab-lab-r2-3.png) also open directly. Round Two uses its own ballot and browser storage. The 16 px and 32 px previews scale the illustrations directly. Final icons will need hand-tuned small sizes.
+
 **[Open the planning canvas](favicon-canvas.html)** in a browser. If the repository viewer displays the source, open the local file from this checkout. It runs offline. Each row has four original SVG studies, with large previews and light and dark 16 px tabs. The first screen shows the five priority projects. Choose **All 60** for the complete set.
 
 Pick any combination of A through D and write what you would change. **Review & copy picks** creates a brief for chat. **Save notes** exports JSON so a review can move between browsers. Selections stay local until you share them. These are sketches, with shared shapes and palettes where useful. No project artwork was replaced.
@@ -212,9 +214,9 @@ The selected letter refers to the original board. The design proposals below int
 | 47 · Watermark | A | **Keep A · Provenance** · Keep the drop. A fingerprint ridge can sit inside at larger sizes. |
 | 59 · Dev Overlay | A | **Keep A · Inspect** · Use the brackets as an overlay badge. Leave the host page’s icon alone. |
 
-### Next comparison
+### Round two comparison
 
-Use four directions with different ideas for the same brief. For Bibliohazard that could be a biting library sign, an overdue stamp with fangs, a radioactive book return and a librarian’s warning placard. Skip the automatic letter option. Compare the four at 16 px in monochrome first. Each survivor gets a small hand-tuned tab mark, a larger colored app icon and a full illustrated lockup. Let the full logo carry the secondary jokes.
+The second board covers the 16 rethink rows plus Factorio and Pytillery. Both Scene Engine rows share one design set. IDs retain the original numbering. Bibliohazard compares a warning placard, a book biting a library card, a biohazard symbol growing out of a book and a skull wearing a book. Skip the automatic letter option. Compare the four at 16 px in monochrome first. Each survivor gets a small hand-tuned tab mark, a larger colored app icon and a full illustrated lockup. Let the full logo carry the secondary jokes.
 
 ## Design and rollout plan
 

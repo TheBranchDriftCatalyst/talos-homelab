@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tab lab / Round two</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c0e13;color:#e7ebf6;font:15px/1.5 system-ui,sans-serif}
+main,header{max-width:1240px;margin:auto;padding:24px 32px}header{padding-top:40px}
+h1,h2,p{margin:0}h1{font-size:clamp(34px,5vw,62px);letter-spacing:-.065em;line-height:1.2}
+h2{font-size:24px;letter-spacing:-.035em}p{color:#a6afc2;max-width:78ch}header p{margin:10px 0 18px}
+small,.eyebrow,button,input,textarea,.tag,.num{font:12px/1.5 ui-monospace,monospace}
+.eyebrow{color:#97f4c7;letter-spacing:.14em;margin-bottom:12px}
+button,input,textarea{border:1px solid #353b48;background:#191e28;color:inherit;border-radius:7px;padding:8px 12px;min-height:38px}
+button{cursor:pointer}button:hover{background:#283140}button:focus-visible,input:focus,textarea:focus{outline:2px solid #9effcb;outline-offset:2px}
+button[aria-pressed=true],.primary{color:#0a1915;background:#97f4c7;border-color:#97f4c7}
+nav{position:sticky;top:0;background:#10131af7;z-index:2;border-block:1px solid #2a303d}
+.bar,.row,.tools,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar{max-width:1240px;margin:auto;padding:12px 32px}.bar input{min-width:140px;flex:1}
+.tools{margin-top:14px}.tools small,.tag,.num{color:#a6afc2}
+section{border-bottom:1px solid #333a46;padding:24px 0 30px;--ink:#9df}
+section:first-child{padding-top:0}.row{gap:12px}.num{color:var(--ink);font-weight:bold}
+.tag{border:1px solid #363c49;border-radius:5px;padding:2px 7px}
+section p{margin-top:4px;font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0 12px}
+.pick{padding:0;border:1px solid #343a46;overflow:hidden;border-radius:12px;background:#161a23;text-align:left;position:relative}
+.pick:hover{border-color:var(--ink)}.pick[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink);background:#1a202b;color:white}
+.check{position:absolute;right:10px;top:10px;color:var(--ink);font-size:18px}
+.art{display:grid;place-items:center;height:110px;background:radial-gradient(ellipse at center,#262b36,#151921)}
+.art svg{width:68px;height:68px}
+.caption{display:block;padding:8px 12px;font-weight:bold;color:#e7ebf6}
+.caption b{color:var(--ink);margin-right:8px}
+.tabs{display:flex}.tabs span{width:50%;display:flex;gap:6px;align-items:center;overflow:hidden;padding:8px 10px;background:#30343e;font:11px system-ui,sans-serif}
+.tabs svg{flex:none;width:16px;height:16px}.tabs span+span{background:#e8ebf3;color:#272c37}
+textarea{width:100%;resize:vertical;display:block;min-height:42px;background:#10131a}
+#count{color:#97f4c7}#status{color:#ffcd70}dialog{background:#141822;color:white;border:1px solid #384459;width:min(700px,95vw);border-radius:14px}dialog::backdrop{background:#05060bdd}dialog textarea{height:45vh;margin:16px 0}
+@media(max-width:760px){main,header,.bar{padding:16px}.grid{grid-template-columns:repeat(2,1fr);gap:8px}.bar button{font-size:11px;padding:6px 8px}.tabs span{padding:6px;font-size:10px}.caption{font-size:11px;padding:8px}nav{position:static}.art{height:90px}}
+
+.art{height:clamp(155px,16vw,217px);background:black}
+.sprite{display:block;flex:none;width:16px;height:16px;background-color:black;background-repeat:no-repeat}
+.art .sprite{height:90%;width:auto;max-width:99%;aspect-ratio:1}
+.pick[aria-pressed=true] .check{background:var(--ink);color:#101218;font-weight:bold;line-height:1;padding:5px;border-radius:50%}
+header{padding:22px 32px 18px}header p{margin:5px 0 12px}
+h1{font-size:clamp(34px,4vw,50px)}.bar a{font:13px monospace;color:#97f4c7}
+main{padding-top:18px}.caption{font-size:14px}.pick{min-width:0}
+.pick:hover .art .sprite{transform:scale(1.05)}
+body.tiny .art{height:68px}body.tiny .art .sprite{width:32px;height:32px}
+body.tiny .art{background:#212732}body.tiny .pick:hover .art .sprite{transform:none}
+@media(max-width:760px){header{padding:16px}.art{height:38vw}.caption{font-size:12px}.bar{gap:6px}.bar input{min-width:120px}.bar a{padding:6px}.tabs span{padding:6px 4px}}
+</style>
+<header>
+<h1>Tab lab / Round two</h1>
+<p>17 projects, 68 suspects. Vote for any mix. Check the 16 px tabs under each illustration before you decide.</p>
+<div class="actions"><button class="primary" id="review">Review &amp; copy picks</button><button id="save">Save notes</button><button id="restore">Load notes</button><input id="file" type="file" accept=".json" hidden><span id="count"></span></div>
+<div class="tools"><small>Picks stay in this browser. Save notes to share your Round Two JSON. Round One stays separate.</small><small role="status" id="status"></small></div>
+</header>
+<nav><div class="bar"><button data-filter="priority">Top five</button><button data-filter="all">All 17</button><button data-filter="picked">Shortlist</button><button id="tiny" aria-pressed="false">32 px mode</button><input id="query" type="search" aria-label="Search projects and names" placeholder="Find an app or a mascot…"><a href="favicon-canvas.html">Round one</a></div></nav>
+<main id="board"></main>
+<dialog><h2>Design brief</h2><p>Paste these picks into chat to refine the next round.</p><textarea aria-label="Selected concepts" id="brief" readonly></textarea><div class="actions"><button class="primary" id="copy">Copy to clipboard</button><button id="close">Close</button><small id="copied"></small></div></dialog>
+<script>
+const rows = [
+{"id": "01", "name": "Research Desk", "color": "ffb544", "reason": "Pick the face you’d trust with 87 open tabs and one extremely dubious source.", "path": "research-desk/frontend", "choices": [[0, "Peer review"], [1, "Lab accident"], [2, "Tin foil thesis"], [3, "Case file 404"]], "sheet": 1, "y": 0},
+{"id": "02", "name": "Tor Browser", "color": "ce8bff", "reason": "One trench coat, three relays. Which disguise reads clearly next to Secure Chrome?", "path": "talos-homelab/infrastructure/base/vpn-gateway", "choices": [[0, "Onion noir"], [1, "Totally normal"], [2, "Three hops"], [3, "Stealth mode"]], "sheet": 1, "y": 1},
+{"id": "03", "name": "Portfoliarr", "color": "76e1ca", "reason": "The chart is on fire. You’re fine. Everyone is fine.", "path": "portfoliarr/frontend", "choices": [[0, "Diamond hands"], [1, "Still holding"], [2, "Unrealized pain"], [3, "Bull thesis"]], "sheet": 1, "y": 2},
+{"id": "04", "name": "Bibliohazard", "color": "c5f55b", "reason": "A library sign with a very specific warning. Which one still says “book” when tiny?", "path": "bookorbit/client", "choices": [[0, "Warning label"], [1, "Card declined"], [2, "Toxic stacks"], [3, "Dead languages"]], "sheet": 1, "y": 3},
+{"id": "05", "name": "Liberator", "color": "60a5fa", "reason": "Look for a companion to the book monster. Pick a matching expression or a completely different attitude.", "path": "bookorbit/liberator/internal/transport/httpapi/web", "choices": [[0, "Tape tantrum"], [1, "Side B"], [2, "Night shift"], [3, "Reel trouble"]], "sheet": 1, "y": 4},
+{"id": "14", "name": "Catalyst CLI web UI", "color": "5ee7ca", "reason": "Who actually lives behind the prompt?", "path": "catalyst-cli/src/internal/web/ui", "choices": [[0, "Cursor crunch"], [1, "Cable eater"], [2, "Root frog"], [3, "Exit 137"]], "sheet": 2, "y": 0},
+{"id": "15", "name": "Media Explorer", "color": "fe9576", "reason": "An old screen with a questionable broadcast license.", "path": "catalyst-data/packages/catalyst-data-ui", "choices": [[0, "Dead air"], [1, "Test pattern"], [2, "Pirate feed"], [3, "Signal detected"]], "sheet": 2, "y": 1},
+{"id": "16", "name": "Gov OS", "color": "91beff", "reason": "Moloch at the hearing. This direction covers both Gov OS source trees.", "path": "catalyst-data/packages/govos/packages/web", "choices": [[0, "Capitol gains"], [1, "House of teeth"], [2, "Vote consumed"], [3, "Uncle Bull"]], "sheet": 2, "y": 2},
+{"id": "18", "name": "Catalyst Onion Home", "color": "d087ff", "reason": "Look for a front door and a sprout that survive at tab size.", "path": "catalyst-onion-home/k8s/base/site", "choices": [[0, "Layer cottage"], [1, "Spore address"], [2, "Home sweet bulb"], [3, "Onion keep"]], "sheet": 2, "y": 3},
+{"id": "19", "name": "Catalyst Operator", "color": "ff915a", "reason": "Eight arms and somehow still short-staffed.", "path": "catalyst-operator/packages/operator-ui/src/client", "choices": [[0, "Pager fatigue"], [1, "Hex mechanic"], [2, "Ship it"], [3, "Cable incident"]], "sheet": 2, "y": 4},
+{"id": "20", "name": "Catalyst Portfolio", "color": "ffb627", "reason": "Keep the warm reticle from the portfolio. Decide how much attitude it deserves.", "path": "catalyst-portfolio", "choices": [[0, "Solar focus"], [1, "Eclipse.exe"], [2, "Bright future"], [3, "Orbital shutter"]], "sheet": 2, "y": 5},
+{"id": "23", "name": "Dungeon Library", "color": "cf9dff", "reason": "Choose a dark romance cover that will read on a near-black bookshelf.", "path": "dungeon-library", "choices": [[0, "Rosebound"], [1, "Love bites"], [2, "Under lock"], [3, "Midnight bloom"]], "sheet": 3, "y": 0},
+{"id": "24", "name": "Factorio Blueprint Calculator", "color": "ffa426", "reason": "The original gear and sunset are worth keeping. Pick the detail that earns its pixels.", "path": "factorio-calculator/app", "choices": [[0, "Main bus"], [1, "Gear gremlin"], [2, "Iron shortage"], [3, "Hot fix"]], "sheet": 3, "y": 1},
+{"id": "31", "name": "Notion blog", "color": "f3f4ee", "reason": "A blog with an unreliable narrator.", "path": "notion-cloudflare-blog-worker/src", "choices": [[0, "Redacted"], [1, "Night mail"], [2, "Ghostwriter"], [3, "Off the record"]], "sheet": 3, "y": 2},
+{"id": "32", "name": "ProtonVPN panel", "color": "77debd", "reason": "Phosphor green, late shift, absolutely nothing to see here.", "path": "protonvpn-cert-manager/internal/panel", "choices": [[0, "Eyes only"], [1, "Green screen"], [2, "No comment"], [3, "Listening post"]], "sheet": 3, "y": 3},
+{"id": "33", "name": "Pytillery", "color": "ff7b50", "reason": "Choose the failure mode you’d put on a performance report.", "path": "pytillery/web", "choices": [[0, "Return to sender"], [1, "Peak load"], [2, "Fast path"], [3, "Bent benchmark"]], "sheet": 3, "y": 4},
+{"id": "34", "name": "Scene Engine", "color": "f59283", "reason": "One mark for both Scene Engine copies. How much motor should show through the movie gear?", "path": "scene-engine/frontend", "choices": [[0, "V-twin take"], [1, "Clap back"], [2, "Rolling camera"], [3, "Fast forward"]], "sheet": 3, "y": 5}
+]
+const $=id=>document.getElementById(id), key="catalyst.tab-lab.2"
+let notes={},filter="priority"
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+function read(text){
+ const payload=JSON.parse(text), clean={}
+ if(payload.round!==2 || !payload.entries)throw Error()
+ const value=payload.entries
+ for(const [id,x] of Object.entries(value)){
+  if(!Object.hasOwn(rows,id)||!/^[0-9]+$/.test(id)||!rows[id]||!Array.isArray(x.picks)||typeof x.note!=='string')throw Error()
+  clean[id]={picks:[...new Set(x.picks.filter(n=>[0,1,2,3].includes(n)))],note:x.note}
+ }
+ notes=clean
+}
+try{read(localStorage.getItem(key)||'{"round":2,"entries":{}}' )}catch{$('status').textContent='Use Save notes to keep your draft.'}
+const has=i=>!!(notes[i]?.picks.length||notes[i]?.note.trim())
+function ballot(){
+ return {round:2,entries:Object.fromEntries(Object.entries(notes).filter(([i])=>has(i)).map(([i,x])=>[i,{...x,project:rows[i].name,originalRow:rows[i].id,selected:x.picks.map(j=>'ABCD'[j]+' '+rows[i].choices[j][1])}]))}
+}
+function update(){
+ const n=rows.filter((r,i)=>has(i)).length
+ $('count').textContent=n+' / 17 reviewed'
+ try{localStorage.setItem(key,JSON.stringify(ballot()))}catch{$('status').textContent='Local saving unavailable. Use Save notes.'}
+}
+// Display the generated illustrations directly from their original contact sheets.
+function art(r,j){
+ const height=r.sheet===1?5:6
+ const x=j*100/3, y=r.y*100/(height-1)
+ return '<i aria-hidden="true" class="sprite" style="background-image:url(tab-lab-r2-'+r.sheet+'.png);background-size:400% '+(height*100)+'%;background-position:'+x+'% '+y+'%"></i>'
+}
+$('tiny').onclick=()=> $('tiny').setAttribute('aria-pressed',document.body.classList.toggle('tiny'))
+function render(){
+ const q=$('query').value.trim().toLowerCase()
+ document.querySelectorAll('[data-filter]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.filter===filter))
+ $('board').innerHTML=rows.map((r,i)=>{
+  if(q?![r.name,r.path,...r.choices.flat()].join(' ').toLowerCase().includes(q):!(filter==='all'||(filter==='priority'&&i<5)||(filter==='picked'&&has(i))))return ''
+  const entry=notes[i]||{picks:[],note:''}
+  return '<section style="--ink:#'+r.color+'"><div class="row"><span class="num">'+r.id+'</span><h2>'+esc(r.name)+'</h2></div><p>'+esc(r.reason)+'</p><div class="grid">'+r.choices.map(([k,label],j)=>{
+   const icon=art(r,j),chosen=entry.picks.includes(j),short=esc(r.name.split(' ')[0].slice(0,7))
+   return '<button class="pick" data-i="'+i+'" data-j="'+j+'" aria-pressed="'+chosen+'"><span class="check">'+(chosen?'✓':'')+'</span><span class="art">'+icon+'</span><span class="caption"><b>'+'ABCD'[j]+'</b>'+esc(label)+'</span><span class="tabs" aria-hidden="true"><span>'+icon+short+'</span><span>'+icon+short+'</span></span></button>'
+  }).join('')+'</div><textarea rows="1" aria-label="Notes for '+esc(r.name)+'" data-note="'+i+'" placeholder="Riff on '+esc(r.name)+'…">'+esc(entry.note)+'</textarea></section>'
+ }).join('')||'<p>No matching projects. Pick a sketch or write a note to add it to your shortlist.</p>'
+}
+$('board').onclick=e=>{
+ const b=e.target.closest('.pick');if(!b)return
+ const {i,j}=b.dataset,x=notes[i]??={picks:[],note:''},on=!x.picks.includes(+j)
+ x.picks=on?[...x.picks,+j].sort():x.picks.filter(a=>a!==+j)
+ b.setAttribute('aria-pressed',on);b.querySelector('.check').textContent=on?'✓':'';update()
+}
+$('board').oninput=e=>{const i=e.target.dataset.note;(notes[i]??={picks:[],note:''}).note=e.target.value;update()}
+document.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;$('query').value='';render();window.scrollTo(0,0)})
+$('query').oninput=()=>{filter='all';render();window.scrollTo(0,0)}
+$('review').onclick=()=>{
+ $('brief').value=rows.map((r,i)=>!has(i)?'':r.name+' — '+notes[i].picks.map(j=>'ABCD'[j]+' '+r.choices[j][1]).join(' + ')+'\n'+notes[i].note.trim()).filter(Boolean).join('\n\n')
+ $('brief').placeholder='Choose one or more icons to get started.';$('copied').textContent='';document.querySelector('dialog').showModal()
+}
+$('copy').onclick=async()=>{if(!$('brief').value)return;try{await navigator.clipboard.writeText($('brief').value);$('copied').textContent='Copied'}catch{$('brief').select();$('copied').textContent='Press ⌘C or Ctrl+C'}}
+$('close').onclick=()=>document.querySelector('dialog').close()
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(ballot(),null,2)],{type:'application/json'}));a.download='tab-lab-round-two.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
+$('restore').onclick=()=>$('file').click()
+$('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(rows.some((r,i)=>has(i))&&!confirm('Replace this draft with saved notes?'))return;read(await file.text());render();update();$('status').textContent='Notes loaded'}catch{$('status').textContent='Choose a Round Two JSON file'}finally{e.target.value=''}}
+render();update()
+</script>
+</html>
