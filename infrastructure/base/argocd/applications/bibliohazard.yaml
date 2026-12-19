@@ -1,0 +1,42 @@
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: bibliohazard
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: bibliohazard
+    app.kubernetes.io/part-of: media-experimental
+  annotations:
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+spec:
+  project: default
+  source:
+    repoURL: http://forgejo.forgejo.svc.cluster.local:3000/panda/bookorbit.git
+    # This branch builds bookorbit-next:bibliohazard in Forgejo.
+    targetRevision: catalyst/amazon-connectors
+    path: deploy/overlays/talos00
+    kustomize:
+      patches:
+        - target:
+            kind: "Cluster|PersistentVolumeClaim|ExternalSecret|Password"
+          patch: |
+            apiVersion: v1
+            kind: List
+            metadata:
+              name: protected
+              annotations:
+                argocd.argoproj.io/sync-options: Prune=confirm,Delete=false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: media-experimental
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true
+      - PruneLast=true
+      - PrunePropagationPolicy=foreground
