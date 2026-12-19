@@ -22,19 +22,41 @@ All seven enabled indexer connections passed. Prowlarr indexer 6 and the corresp
 
 Separate HTTP and HTTPS routes restored automatic sync for `arr-stack-private` (TALOS-1xyh). The updated offline security checks cover the current Kyverno CEL policies, workloads, dashboard middleware, Boomtime hosts and Zipline route (TALOS-jkft). The selected suites had 85 passes, 13 skips and one deselection.
 
-## Next work under TALOS-scrp
+## Controller ownership and archive review
 
-| Order | Bead | Scope and decision |
-|---|---|---|
-| 1 | TALOS-scrp.1 | **Kasa ownership, item 23.** Both [Flux monitoring](../infrastructure/base/monitoring/v2-otel/kustomization.yaml) and [Argo kasa-exporter](../infrastructure/base/argocd/applications/kasa-exporter.yaml) track the live `monitoring/kasa-credentials` ExternalSecret. Flux pruning is enabled. Compare specs and protect the resource before detaching Flux. Verify both UIDs, secret sync and exporter health. |
-| 2 | TALOS-scrp.2 | **Hybrid LLM, item 20.** None of the declared namespaces (`hybrid-llm`, `nebula-system`, `llm-inference`) exists in the cluster. Check provisioning scripts and cloud dependencies before archiving any files. |
-| 3 | TALOS-scrp.3 | **BookOrbit, item 2.** Compare the sibling project build with the deployed image and map storage and secret ownership before deciding whether to move deployment to Argo. |
+| Bead | Decision |
+|---|---|
+| TALOS-scrp.1 | [Argo kasa-exporter](../infrastructure/base/argocd/applications/kasa-exporter.yaml) owns the ExternalSecret `monitoring/kasa-credentials`. ESO maintains the generated Secret. Keep both outside the Flux monitoring inventory. |
+| TALOS-scrp.2 | [Hybrid LLM review](hybrid-llm-review.md) recommends archiving all 15 files together. The tree remains in place. Cloud resources and external automation have not been verified. |
+| TALOS-scrp.3 | [Bibliohazard](../infrastructure/base/argocd/applications/bibliohazard.yaml) is the canonical BookOrbit fork. Argo follows [the Forgejo overlay](https://forge.knowledgedump.space/panda/bookorbit/src/branch/catalyst/amazon-connectors/deploy/overlays/talos00) in `panda/bookorbit` on `catalyst/amazon-connectors`. |
+
+### BookOrbit deployment boundary
+
+Use [Bibliohazard](https://bibliohazard.talos00) for the fork. The build publishes
+`registry.talos00/talos00-registry/bookorbit-next:bibliohazard`. At adoption the
+running digest matched `bibliohazard-sha-3c2bc5b`. The overlay uses a moving tag
+with an Always pull policy. Replacing a pod can pick up a newer build.
+A local `v2` checkout does not identify the deployed version.
+
+Argo manages the fork's Deployment, Service, IngressRoute, data PVC, CNPG Cluster,
+Password generator and two ExternalSecrets. The namespace and shared media claims
+remain in Flux. The [legacy upstream instance](../applications/media-experimental/base/bookorbit/)
+still has separate data and a database under Flux. Do not run the fork's one-time
+seed jobs against either live instance during reconciliation.
 
 Scratch remains on hold. Keep the remaining arr-stack at its current path for now. For directory-only moves, compare fresh renders and preserve namespaces. Treat runtime or controller changes as separate migrations.
 
+### Local configuration transfer
+
+TALOS-scrp.4 tracks a separate upload from the local development environment.
+The operator identified that environment as authoritative. Neither deployed
+instance contains application data that needs to migrate. Preserve local state,
+verify compatibility with the deployed fork and keep credentials out of Git.
+Shared media claims remain outside this transfer.
+
 ## Original recommendations
 
-The paths below describe the original scan. Items 10, 11, 19, 24–27, 30–31, 33 and 36–37 are implemented. Scratch remains on hold. The downloads runtime move extends item 30. The other recommendations are proposals.
+The paths below describe the original scan. Items 10, 11, 19, 24–27, 30–31, 33 and 36–37 are implemented. Scratch remains on hold. The downloads runtime move extends item 30. The ownership decisions above supersede items 2 and 23. Item 20 has been reviewed only. The other recommendations are proposals.
 
 ## How to read the inventory
 
