@@ -83,10 +83,19 @@ data:
       #
       # The daemon resolves these source paths against ITS OWN filesystem, which
       # is why the DinD container mounts /data and /zotcfg too.
-      options: -v /data/bin/docker:/usr/local/bin/docker:ro -v /zotcfg:/zotcfg:ro
+      #
+      # docker-buildx rides along for the same reason, into the SYSTEM plugin
+      # directory rather than $DOCKER_CONFIG/cli-plugins — DOCKER_CONFIG here is
+      # /zotcfg, a read-only Secret mount, so nothing can be added to it. Engine
+      # 29 dropped the in-daemon BuildKit path, so without this every
+      # `docker build` with DOCKER_BUILDKIT=1 fails with "the buildx component
+      # is missing or broken". Docker creates the intermediate directories for a
+      # file bind-mount, so the job image needs no such path of its own.
+      options: -v /data/bin/docker:/usr/local/bin/docker:ro -v /data/bin/docker-buildx:/usr/local/libexec/docker/cli-plugins/docker-buildx:ro -v /zotcfg:/zotcfg:ro
       valid_volumes:
         - /data/cache
         - /data/bin/docker
+        - /data/bin/docker-buildx
         - /zotcfg
 ---
 # Forgejo Actions runner + a Docker daemon for it to build with.
@@ -136,6 +145,30 @@ spec:
               cp -f /usr/local/bin/docker /data/bin/docker
               chmod 0755 /data/bin/docker
               echo "staged $(/data/bin/docker --version)"
+              # BUILDX IS NOT OPTIONAL ANY MORE (2026-12-18).
+              #
+              # This runner never had buildx and that used to be fine, because
+              # dockerd carried BuildKit in-process and DOCKER_BUILDKIT=1 used
+              # it. Engine 29 removed that path. The day the sidecar reached
+              # 29.10 every `docker build` on this runner started failing with
+              #   ERROR: BuildKit is enabled but the buildx component is
+              #          missing or broken
+              # and nothing else changed to explain it, which makes it a nasty
+              # one to diagnose from a workflow log.
+              #
+              # buildx is a CLI PLUGIN, not a subcommand, so staging the docker
+              # binary alone does not help: it has to land on the plugin search
+              # path INSIDE the job container. $DOCKER_CONFIG/cli-plugins is not
+              # usable for that here - DOCKER_CONFIG is /zotcfg, a read-only
+              # Secret mount - so it goes to the system plugin dir instead, via
+              # container.options in the ConfigMap above.
+              #
+              # Statically linked, like the docker binary: `ldd` reports "not a
+              # valid dynamic program", so the copy taken from this Alpine image
+              # runs unmodified on the Debian job image.
+              cp -f /usr/local/libexec/docker/cli-plugins/docker-buildx /data/bin/docker-buildx
+              chmod 0755 /data/bin/docker-buildx
+              echo "staged buildx $(/data/bin/docker-buildx version 2>&1 | head -1 || echo unknown)"
           volumeMounts:
             - { name: data, mountPath: /data }
 
