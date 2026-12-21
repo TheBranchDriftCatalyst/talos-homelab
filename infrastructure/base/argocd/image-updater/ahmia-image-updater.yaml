@@ -39,7 +39,10 @@ spec:
     # Zot DOES need a credential despite defaultPolicy ["read"]: that policy covers
     # repositories, but the updater's first call is the /v2/ base endpoint, which
     # challenges anyway and returns UNAUTHORIZED rather than an empty tag list.
-    pullSecret: pullsecret:argocd-image-updater-system/zot-secret
+    # MUST live in the Application's namespace (`argocd`), not the controller's. A
+    # cross-namespace reference is rejected before any registry call and reported
+    # as errors=N with images_updated=0. See zot-credentials-argocd.yaml.
+    pullSecret: pullsecret:argocd/zot-secret
     forceUpdate: false
   writeBackConfig:
     # Patches spec.source.kustomize.images on the Application -- a LIVE override that
