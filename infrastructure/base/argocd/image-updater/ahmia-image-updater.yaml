@@ -1,0 +1,77 @@
+---
+# Auto-rolls ahmia when Forgejo Actions publishes new images to Zot.
+#
+# WHY THIS IS THE MISSING HALF. ahmia's ArgoCD Application has reported Synced and
+# Healthy continuously while the running code was three commits stale -- correctly,
+# because the manifests it syncs were unchanged; only the image digests pinned inside
+# them were old, and those were pasted in by hand. There was no build pipeline and no
+# updater, so "Synced" meant "the YAML matches git", never "the cluster runs this
+# commit". That gap is also what hid a WIP commit which disabled every content guard
+# in the stack. The build pipeline (ahmia .forgejo/workflows/docker-publish.yml) is
+# the other half; this file is what turns a published tag into a rollout.
+#
+# Same shape and same chain as system-graph / logairr / dev-overlay: built in this
+# cluster, from a Forgejo repo, published to the in-cluster registry, nothing off-site.
+# Read those files for the long-form notes; the finalizer, the Zot credential and the
+# allowTags reasoning all apply here verbatim and are summarised below.
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: ahmia
+  namespace: argocd
+  # DECLARED, because the controller cannot add it itself: v1.2.2 fails its own
+  # finalizer-add with "spec.namespace: Required value" on an object that HAS
+  # spec.namespace, and the reconcile aborts before any registry work happens.
+  finalizers:
+    - resources-finalizer.argocd-image-updater.argoproj.io
+spec:
+  namespace: argocd
+  commonUpdateSettings:
+    updateStrategy: newest-build
+    # ONLY the immutable per-commit tag -- no `latest`. CI tags one build twice, so
+    # `latest` and `sha-<7>` share a creation timestamp and newest-build has no
+    # defined order for a tie. A mutable tag also produces no manifest diff on the
+    # next push, so ArgoCD never syncs and the pods never restart -- while the
+    # updater log still reads errors=0. THIS REGEX IS A CONTRACT with the `sha-`
+    # prefix in ahmia's workflow: rename the tag there and auto-deploy stops
+    # silently, with no error on either side.
+    allowTags: "regexp:^sha-[a-f0-9]{7,40}$"
+    # Zot DOES need a credential despite defaultPolicy ["read"]: that policy covers
+    # repositories, but the updater's first call is the /v2/ base endpoint, which
+    # challenges anyway and returns UNAUTHORIZED rather than an empty tag list.
+    pullSecret: pullsecret:argocd-image-updater-system/zot-secret
+    forceUpdate: false
+  writeBackConfig:
+    # Patches spec.source.kustomize.images on the Application -- a LIVE override that
+    # never touches the repo. Verified against kustomize v5.8.1 that this beats the
+    # digest-pinned image set in ahmia's k8s/vpn/kustomization.yaml inline patches:
+    # the images transformer runs after patches and REPLACES the whole `:tag@digest`
+    # suffix, so the hand-pasted `goblin-<sha>@sha256:...` pins become inert starting
+    # hints rather than a conflict. `argocd app get ahmia` is where the deployed tag
+    # is true; the repo is not.
+    method: argocd
+  applicationRefs:
+    - namePattern: ahmia
+      # Each imageName must match the name used in the manifests -- the IN-CLUSTER
+      # registry (registry.talos00/...), the same form every sibling CR uses, NOT the
+      # public registry.knowledgedump.space alias that CI pushes to. Same Zot, two
+      # routes; see the REGISTRY comment in ahmia's workflow.
+      images:
+        - alias: site
+          imageName: registry.talos00/talos00-registry/ahmia-site
+          manifestTargets:
+            kustomize:
+              name: registry.talos00/talos00-registry/ahmia-site
+        - alias: crawler
+          imageName: registry.talos00/talos00-registry/ahmia-crawler
+          manifestTargets:
+            kustomize:
+              name: registry.talos00/talos00-registry/ahmia-crawler
+        # torfleet currently runs the `fork-<sha>` lineage, which allowTags does NOT
+        # match. It stays pinned until CI publishes its first sha- tag, at which point
+        # this entry starts tracking it with no further change here.
+        - alias: torfleet
+          imageName: registry.talos00/talos00-registry/ahmia-torfleet
+          manifestTargets:
+            kustomize:
+              name: registry.talos00/talos00-registry/ahmia-torfleet
