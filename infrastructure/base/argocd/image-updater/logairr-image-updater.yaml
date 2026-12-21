@@ -44,7 +44,11 @@ spec:
     # repositories; the updater's first call is the /v2/ base endpoint, which challenges
     # anyway. Measured again while adding this: an anonymous GET of
     # /v2/talos00-registry/logairr/tags/list returns UNAUTHORIZED, not an empty tag list.
-    pullSecret: pullsecret:argocd-image-updater-system/zot-secret
+    # MUST share the Application's namespace (`argocd`), not the controller's. A
+    # cross-namespace reference is rejected before any registry call and reported as
+    # errors=N with images_updated=0, while Ready still reads "Reconciled 1
+    # applications". See zot-credentials-argocd.yaml and updater-secret-rbac.yaml.
+    pullSecret: pullsecret:argocd/zot-secret
     forceUpdate: false
   writeBackConfig:
     # Patches spec.source.kustomize.images on the Application — a LIVE override that never

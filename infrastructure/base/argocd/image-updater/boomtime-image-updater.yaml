@@ -17,7 +17,11 @@ spec:
   commonUpdateSettings:
     updateStrategy: newest-build
     allowTags: "regexp:^(latest|main|sha-[a-f0-9]{7,40})$"
-    pullSecret: pullsecret:argocd-image-updater-system/ghcr-secret
+    # MUST share the Application's namespace (`argocd`), not the controller's. A
+    # cross-namespace reference is rejected before any registry call and reported as
+    # errors=N with images_updated=0, while Ready still reads "Reconciled 1
+    # applications". See zot-credentials-argocd.yaml and updater-secret-rbac.yaml.
+    pullSecret: pullsecret:argocd/ghcr-secret
   writeBackConfig:
     method: argocd
   applicationRefs:

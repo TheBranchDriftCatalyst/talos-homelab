@@ -56,7 +56,11 @@ spec:
     # covers repositories; the updater's first call is the /v2/ base endpoint,
     # which challenges anyway — measured 401 from inside the cluster. Dropping
     # this on the strength of that policy is exactly why no tag was ever seen.
-    pullSecret: pullsecret:argocd-image-updater-system/zot-secret
+    # MUST share the Application's namespace (`argocd`), not the controller's. A
+    # cross-namespace reference is rejected before any registry call and reported as
+    # errors=N with images_updated=0, while Ready still reads "Reconciled 1
+    # applications". See zot-credentials-argocd.yaml and updater-secret-rbac.yaml.
+    pullSecret: pullsecret:argocd/zot-secret
   writeBackConfig:
     method: argocd
   applicationRefs:

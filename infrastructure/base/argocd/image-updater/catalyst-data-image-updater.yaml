@@ -22,7 +22,13 @@ spec:
   commonUpdateSettings:
     updateStrategy: newest-build
     allowTags: "regexp:^(latest|main|[a-f0-9]{7,40})$"
-    pullSecret: pullsecret:argocd-image-updater-system/ghcr-secret
+    # MUST share the Application's namespace (`argocd`). NOTE: this app does not
+    # currently reach the credential at all -- it reports images_considered=0 with
+    # images_skipped=6, so the cross-namespace reference never got the chance to
+    # fail and the app reads as 0 errors. Corrected here so that fixing the skip
+    # does not immediately surface a second, already-known bug. The skip itself is
+    # a SEPARATE issue -- start with allowTags vs the tags GHCR actually serves.
+    pullSecret: pullsecret:argocd/ghcr-secret
   writeBackConfig:
     method: argocd
   applicationRefs:
