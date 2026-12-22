@@ -1,0 +1,24 @@
+---
+# Namespace for the samson CSI driver.
+#
+# SEPARATE FROM `samson` ON PURPOSE. The node plugin must be privileged to open
+# dm-crypt devices: it needs /dev/mapper/control, loop devices, and
+# Bidirectional mount propagation back to the kubelet. The `samson` namespace
+# holding the key custodian is pod-security `restricted` and rejects it.
+#
+# The easy fix would have been to relax `samson`. That is the wrong fix: it
+# would hand the custodian — an unprivileged process whose entire job is
+# holding secrets — the same host access as the thing that calls it. Splitting
+# the namespace keeps the blast radius where it belongs.
+#
+# So: privileged here, restricted there, and the two must not be merged.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: samson-csi
+  labels:
+    app.kubernetes.io/managed-by: flux
+    app.kubernetes.io/part-of: samson
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
