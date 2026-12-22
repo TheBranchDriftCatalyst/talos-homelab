@@ -1,0 +1,44 @@
+---
+# samson — key custody for samson-backed encrypted PVCs.
+#
+# Flux's half is deliberately thin. This Kustomization delivers only the Zot
+# pull secret; the namespace comes from the `namespaces` Kustomization, and the
+# custodian, canary, policy and ingress are ArgoCD's, synced from the sister
+# repo panda/samson-option at k8s/samson. Source lives in that repo, only the
+# bootstrap infrastructure is here.
+#
+# A COMPONENT DIRECTORY IS NOT PICKED UP WITHOUT THIS FILE. infrastructure/base
+# is not globbed, so a perfectly valid kustomization sitting in that tree is
+# simply never applied -- one of the silent gates that makes a new component
+# look deployed when it is not.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: samson
+  namespace: flux-system
+spec:
+  interval: 30m
+  retryInterval: 2m
+  timeout: 5m
+  path: ./infrastructure/base/samson
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+  dependsOn:
+    # The namespace must exist with its pod-security labels before anything is
+    # applied into it.
+    - name: namespaces
+    # Without external-secrets the ExternalSecret resolves to nothing, the
+    # dockerconfigjson Secret never materialises, and every samson pod sits in
+    # ImagePullBackOff while this Kustomization still reports applied.
+    - name: external-secrets
+  # NO healthChecks on purpose.
+  #
+  # There is nothing here whose readiness this Kustomization owns. The only
+  # resource is an ExternalSecret, and the workloads it unblocks are applied by
+  # ArgoCD from another repo -- so a healthCheck naming them would make this
+  # Kustomization's health depend on a controller it does not drive. Note also
+  # that `wait: true` would NOT help: it waits on every applied object rather
+  # than on spec.healthChecks, which is the trap recorded elsewhere in this
+  # repo. Verify samson's health with `argocd app get samson`.

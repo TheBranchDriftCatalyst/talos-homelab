@@ -1,0 +1,32 @@
+---
+# Namespace for the samson key custodian and its canary.
+#
+# DECLARED HERE, NOT BY ARGOCD. The Application that syncs samson-option's
+# k8s/samson carries CreateNamespace=true as a safety net, but a namespace
+# created that way arrives with NO pod-security labels. Declaring it with Flux
+# means the labels below are in place before the first sync, rather than being
+# retrofitted onto a namespace that already admitted pods under default rules.
+#
+# RESTRICTED, not privileged — unlike most namespaces in this repo.
+#
+# Both workloads run non-root with `capabilities: drop: [ALL]`, a read-only
+# root filesystem and RuntimeDefault seccomp, so they satisfy `restricted`
+# today. Copying the privileged label from a neighbouring file would have been
+# easier and would have silently given a key custodian far more room than it
+# needs.
+#
+# THIS WILL NEED RELAXING for the CSI node plugin (TALOS-uf4k), which must be
+# privileged to open dm-crypt devices and needs Bidirectional mount
+# propagation. When that lands, the honest move is a SEPARATE namespace for the
+# node plugin rather than loosening this one — the custodian should not inherit
+# the privilege surface of the thing that calls it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: samson
+  labels:
+    app.kubernetes.io/managed-by: flux
+    app.kubernetes.io/part-of: samson
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,72 @@
+---
+# samson — key custodian + canary for samson-backed encrypted PVCs.
+#
+# Source is the Forgejo repo panda/samson-option at k8s/samson, built by that
+# repo's .forgejo/workflows/docker-publish.yml and auto-rolled by
+# ../image-updater/samson-image-updater.yaml.
+#
+# WHAT THIS DEPLOYS IS A DEMONSTRATION, NOT THE DESIGN. The custodian runs
+# inside the cluster whose volumes it protects, so anyone with cluster admin can
+# read the keystore PVC and the master-key PVC and therefore every volume key.
+# The custodian's entire value is being somewhere the cluster cannot reach into
+# -- a dedicated Pi (TALOS-196x). Treat this as proof of the mechanism.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: samson
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: samson
+    app.kubernetes.io/part-of: catalyst
+  annotations:
+    # Required for managedFieldsManagers in ignoreDifferences to take effect --
+    # without it Argo does a legacy client-side diff that ignores managed-field
+    # ownership, and controller-owned fields still show as drift.
+    argocd.argoproj.io/compare-options: ServerSideDiff=true
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  info:
+    - name: Canary
+      value: http://samson.talos00
+
+  source:
+    # In-cluster Forgejo. Private repo, so this needs the forgejo-repo-creds
+    # prefix credential that scene-engine / dev-overlay / system-graph already
+    # use -- it matches on the host prefix, so no per-app secret is required.
+    repoURL: http://forgejo.forgejo.svc.cluster.local:3000/panda/samson-option.git
+    targetRevision: main
+    path: k8s/samson
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: samson
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+      allowEmpty: false
+
+    syncOptions:
+      # CreateNamespace IS A SAFETY NET, NOT THE PLAN. A namespace created this
+      # way arrives with no pod-security labels. `samson` is declared by Flux in
+      # infrastructure/base/namespaces/samson.yaml with enforce=restricted, and
+      # that is what should actually create it.
+      - CreateNamespace=true
+      # The policy ConfigMap is generated with a hash suffix, so each policy
+      # change produces a new object and the old one must be pruned rather than
+      # accumulating.
+      - PrunePropagationPolicy=foreground
+
+  ignoreDifferences:
+    # The Image Updater's writeBackConfig method is `argocd`, which patches
+    # spec.source.kustomize.images on THIS object. Without ignoring it, Argo
+    # sees its own override as drift against git and selfHeal fights the
+    # updater -- the app flaps between the git tag and the published one.
+    - group: argoproj.io
+      kind: Application
+      jsonPointers:
+        - /spec/source/kustomize
