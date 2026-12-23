@@ -5,6 +5,50 @@ retention window (last 10). Newest first. Nothing is deleted here.
 
 ## Sessions
 
+### 2026-09-25/26 — Three silent failures found by reading the alert list
+
+**Commits:** 22 · **Scope:** `infrastructure/base/{security,aws,analytics,traefik,forgejo-runner,themepark,monitoring}`
+
+**Filed:** `TALOS-uy6a`, `TALOS-eecg`, `TALOS-soub`, `TALOS-cdec`, `TALOS-z16b`, `TALOS-c4l1`
+**Closed:** `TALOS-a8vo.1` (P0), `TALOS-kb2f` (P1), `TALOS-1gp`, `TALOS-a83x`, `TALOS-3g8f`, `TALOS-2o6e`, `TALOS-y7qg`, `TALOS-0jx`
+**Carried:** `TALOS-a8vo.4` (P0 — Host-spoof reaches everything; the exemption inventory is the safe first half), `TALOS-uy6a` (analytics injects nothing), `TALOS-eecg` (the class behind two of today's outages)
+
+Three things had been broken for days while every dashboard looked fine, and all three were
+sitting in the firing-criticals list unread. **CrowdSec had ingested no cowrie logs for 94
+hours** — the tail does not survive kubelet log rotation without `poll_without_inotify`, and it
+was the only container source missing it, so the honeypot contributed zero bans while attacks
+landed and were written to disk unparsed. **boomtime served a bare 404 for five days** because
+two Traefik plugin keys differed by one capital letter (`rewritebody` vs `rewriteBody`); Traefik
+logged `Plugins loaded.` with five plugins, silently dropped the sixth, and disabled every router
+referencing it. **falcosidekick-ui errored every few seconds for five days** showing `1/1 Running,
+0 restarts` — its redis OOMed, and with no persistence the RediSearch index went with it, which
+the UI only creates at startup.
+
+The AWS work produced the sharpest lesson. An ExternalSecret named a 1Password item that never
+existed (`aws-crossplane`; the credentials are `aws-credentials`), so the ProviderConfig had no
+credentials for 33 days and every AWS managed resource sat `SYNCED=False`. **That broken
+credential was acting as an undeclared brake.** Repointing it — a one-string fix — immediately
+began creating real infrastructure nobody had reviewed: caught before either `g5.xlarge` launched
+(`vllm-8b` is on-demand, ~$1/hr), after a 200 GB gp3 volume had already been created. The POC GPU
+stack is now switched off via the kustomization's own "file = on-switch" idiom, and both claims
+still carry `vpc-REPLACE-ME`, so they could never have come up anyway.
+
+Costs, stated plainly. Two tickets' premises were wrong and so was my own advice: `TALOS-a83x`
+claimed the 7 d TTL was unreachable (it is applied — measured 7.0 d) and I recommended setting
+`allkeys-lru` before checking that it was already set. Deleting the "orphaned" PVC in
+`TALOS-y7qg` **re-broke the UI minutes after I documented that exact failure class** — no pod
+mounted it, but the StatefulSet still owned it via `volumeClaimTemplates`. And the new Falco
+test false-passed on its first run, matching a pre-existing breach event and reporting "fired in
+0s", then failed for a second reason that was also mine: a 63 ms node-vs-workstation clock skew.
+
+`TALOS-a8vo.1` (P0) turned out to be already remediated and was closed with live proof rather
+than on the ticket's word. Its sibling `TALOS-a8vo.4` is the carried P0 and the surface has grown
+since it was written — a broader sweep now counts 182 of 263 routes without `lan-only`/auth.
+
+---
+
+---
+
 ### 2026-09-19 — Docs as projection: the tool, the sections, and what grounding found
 
 **Commits:** 25 (+98 files uncommitted for one review pass) · **Scope:** `dev/docs-generator/`, `docs/**`, `infrastructure/base/security/**`, lint config

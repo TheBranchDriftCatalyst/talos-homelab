@@ -2,8 +2,8 @@
 
 <!-- closeout:header -->
 
-**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-12-18
-**Pick up here:** `TALOS-noc2` (P0 — 122 of 123 local-NVMe volumes are hostPath and structurally invisible to Velero; the previous pointer `TALOS-fxo2.4` is closed) · **Deadline item:** none
+**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-12-23
+**Pick up here:** `TALOS-e6r4` (P0 — the samson master key is the only copy; the escrow tool is built and verified but **no backup has been taken**, so the exposure is unchanged) · **Deadline item:** none
 
 <!-- /closeout:header -->
 
@@ -46,16 +46,54 @@ that all say the same thing from different angles.
 
 | | |
 |---|---|
-| **Now — `TALOS-noc2`** | 122 of 123 local-NVMe volumes are hostPath, which Velero's filesystem backup **cannot** capture by design. Not a misconfiguration; a structural gap. |
-| **Same root, read together** | `TALOS-yu9h` (both schedules back up manifests only), `TALOS-3nza` (every backup path lands on one Synology), `TALOS-hzgs` (dead-man's switch unarmed — the Secret does not exist). |
-| **Why now** | This session corroborated it sideways: the Ahmia stack's sqlite DB and its 50 GiB index had **zero** PodVolumeBackups and structurally could not have any. That was discovered while renaming, not while auditing backups. |
-| **Next — `TALOS-3267`** | Fourteen scattered safety mechanisms in the fork, and `is_banned` — the field five of them key off — is present on **0 of 40,861** documents. Consolidate to one layer before building on it. |
-| **Then — `TALOS-l36a`** | The analysis surface (link graph, pgvector at 1024 dims, clustering). Blocked on nothing; deliberately after the safety layer. |
-| **Explicitly not next — `TALOS-jsml`** | Moving pushed secrets to Bitwarden Secrets Manager. The SSM stopgap now restores byte-for-byte and is verified. Check first whether Secrets Manager is self-hostable separately from the password vault, and prove writes with a round-trip — the same assumption produced both the read-only 1Password PushSecret and the corrupted SSM one. |
-| **Explicitly not next — renaming the rest of `ahmia`** | Three PVCs, the ES StatefulSet, the registry repository paths, the ArgoCD app and the VPNConsumer credential key keep the old name **on purpose**. Each is load-bearing: the StatefulSet derives its PVC name, the ArgoCD finalizer cascades to PVCs, and the credential key names a live WireGuard session. |
+| **Now — `TALOS-e6r4`** | The samson master key is one 32-byte file on one disk. `pkg/escrow` + `samsonctl custody export-master` are built and verified end-to-end, and **the backup has still not been taken**. A verified tool and a taken backup are different things; only the second survives a dead disk. |
+| **Blocks it — `TALOS-t9ng`** | `samsonctl` is not in the samsond image (verified by exec, not assumed), so `export-master` cannot run inside the pod. Two-line Dockerfile change. |
+| **Same root, read together** | `TALOS-noc2` (122 of 123 local-NVMe volumes are hostPath and structurally invisible to Velero), `TALOS-yu9h`, `TALOS-3nza` (every backup path lands on one Synology), `TALOS-hzgs`. The samson keystore inherits all of these. |
+| **Next — `TALOS-w83j`** | `authority.threshold = 1`, so the CSI node key also satisfies `ShredKey`; only the passphrase separates a machine from an operator. `config.Signer.role` already exists and is unused. Do **not** raise the threshold before the role split — it would lock the CSI driver out of every volume. |
+| **Then — `TALOS-0vyr`** | The `SamsonVolume` CRD and operator. The StorageClass half already works, so this is policy and inventory, not plumbing. |
+| **Explicitly not next — HA for the custodian** | Three replicas would be _broken_, not merely unhelpful: the approval cache is a per-process map, so approve lands on one pod and unseal on another. Real HA is k-of-3 Shamir across independent hosts — and **not** a k3s cluster, which re-creates the very problem the Pi move exists to fix. Recorded on `TALOS-196x`. |
 | **[Directory refactor](docs/structure-refactor-project.md) · TALOS-scrp** | Argo owns the canonical Bibliohazard fork and Kasa credentials declaration. TALOS-scrp.4 tracks the separate upload of authoritative local dev configuration. TALOS-scrp.8 retired legacy BookOrbit. Keep the bookorbit OIDC client for Bibliohazard. [Hybrid LLM review](docs/hybrid-llm-review.md) complete, archival deferred. Downloads and follow-ups complete. Scratch stays on hold. |
 
 <!-- closeout:sessions -->
+
+### 2026-12-21/23 — Encrypted PVCs: key custody, a CSI driver, and a master key with no backup
+
+**Commits:** 23 (19 `workspace/samson-option`, 4 here) · **Scope:** `workspace/samson-option` (relocated + published), `infrastructure/base/{samson,namespaces,argocd}`, `clusters/catalyst-cluster`
+
+**Filed:** `TALOS-laz8` (epic), `TALOS-886b`, `TALOS-9h40`, `TALOS-tho9`, `TALOS-uf4k`, `TALOS-0vyr`, `TALOS-kwv5`, `TALOS-196x`, `TALOS-qnr0`, `TALOS-pbzi`, `TALOS-w83j`, `TALOS-btmf`, `TALOS-pnxh`, `TALOS-e6r4`, `TALOS-t9ng`, `TALOS-irhl`, `TALOS-sgfw`
+**Closed:** `TALOS-886b`, `TALOS-9h40`, `TALOS-tho9`, `TALOS-qnr0`, `TALOS-uf4k`
+**Carried:** `TALOS-e6r4` (P0 — the master key still has no taken backup), `TALOS-t9ng` (take it; blocked on samsonctl not being in the image), `TALOS-0vyr` (the CRD), `TALOS-w83j` (threshold is 1, so the node key also satisfies ShredKey)
+
+**Landed.** PVCs on `samson-encrypted` now get a LUKS2 container whose key lives with an
+off-cluster-by-design custodian. A pod blocks at `MountVolume.MountDevice` with
+`FailedPrecondition … is SEALED … approve it with samsonctl custody approve`, mounts once
+approved, and re-seals on custodian restart — the rebind gate enforced by the kubelet, verified
+on hardware, not in a harness. `pkg/escrow` seals the master key under the operator passphrase
+for offline/1Password storage, every sink read back and compared before anything reports success.
+The custodian deliberately stays **single-replica**: the approval cache is a per-process map, so
+three replicas would refuse ~⅔ of unseals — the Authentik outpost bug in a new costume.
+
+**Found rather than built, and these were the valuable part.** `proto/samsonpb/` was gitignored
+by a _directory_ rule, so `samson.proto` — the source of the entire gRPC API — had **never been
+committed**. No clone of that repo could build, which is the real reason every image in its
+history was hand-built on a workstation. Separately: the master key sat on one node's local disk
+with `reclaimPolicy: Delete` and no verified backup, which made encryption a **net negative** —
+without samson a dead disk loses one node's data; with samson in front, the same disk loses every
+encrypted volume cluster-wide.
+
+**Costs, plainly.** Five deploy-time faults each of which built clean: a `go mod tidy` that
+bumped the toolchain past every Dockerfile, a guessed `csi-provisioner` version that did not
+exist, a missing `fsGroup` that made a 0400 key unreadable, an unbounded LUKS PBKDF that
+OOM-killed the node plugin mid-format (surfacing only as "connection refused"), and — the
+humbling one — **standing gotcha #3 in this very file**, a kustomization `namespace:` silently
+rewriting the CSI objects' namespace. Knowing a gotcha is written down did not stop me walking
+into it. Three of my own cryptdev guards collapsed "definitely blank" with "could not read",
+which would have _formatted_ a device we merely lacked permission to probe. Four mutation probes
+scored as "caught" when they had only failed to compile, and three verifications passed
+vacuously — including a ciphertext check whose control also found nothing, and a CI watcher that
+reported TIMEOUT because its credential file had been wiped by a session-directory rotation.
+
+---
 
 ### 2026-12-17 — Ahmia became ONION GOBLIN: a 1:1 React port, a rename, and four backups that were not backups
 
@@ -451,48 +489,6 @@ Opened the big effort **`TALOS-iymy`**: a SOTA GPU node — Qwen3-235B-A22B-GPTQ
 
 **Found, not built (the costly lessons):** upjet provider-aws rejects `resolve:ssm:` AMI aliases (needs a concrete region ami-id) and the DL GPU AMI needs a ≥75GB root; the dual-layer **S3→EBS cache never actually worked** (instance role had no S3 read → `s5cmd` AccessDenied → `set -eu` aborted before vLLM; the "successful" 14B run had silently bypassed S3 via HF-direct); and bulk HF→S3 must run on an in-AWS EC2, never the on-prem cluster (123GB over the home uplink = hours). Caught pre-build: `mac-sdlc-node` had no `.dockerignore`, so the ComfyUI image would have baked a 32M host-venv into public GHCR — added one. Cost: several short EC2 launches (~a few dollars), all torn down/self-terminating; only the ~$0.34 seeder + ~$3/mo S3 remain. No GPU is billing. Mid-effort reversal: dropped the EBS-snapshot pre-seed from the MVP (same-region S3→EBS at boot is ~1-2 min) — snapshot is now Phase 4.
 
-### 2026-09-25/26 — Three silent failures found by reading the alert list
-
-**Commits:** 22 · **Scope:** `infrastructure/base/{security,aws,analytics,traefik,forgejo-runner,themepark,monitoring}`
-
-**Filed:** `TALOS-uy6a`, `TALOS-eecg`, `TALOS-soub`, `TALOS-cdec`, `TALOS-z16b`, `TALOS-c4l1`
-**Closed:** `TALOS-a8vo.1` (P0), `TALOS-kb2f` (P1), `TALOS-1gp`, `TALOS-a83x`, `TALOS-3g8f`, `TALOS-2o6e`, `TALOS-y7qg`, `TALOS-0jx`
-**Carried:** `TALOS-a8vo.4` (P0 — Host-spoof reaches everything; the exemption inventory is the safe first half), `TALOS-uy6a` (analytics injects nothing), `TALOS-eecg` (the class behind two of today's outages)
-
-Three things had been broken for days while every dashboard looked fine, and all three were
-sitting in the firing-criticals list unread. **CrowdSec had ingested no cowrie logs for 94
-hours** — the tail does not survive kubelet log rotation without `poll_without_inotify`, and it
-was the only container source missing it, so the honeypot contributed zero bans while attacks
-landed and were written to disk unparsed. **boomtime served a bare 404 for five days** because
-two Traefik plugin keys differed by one capital letter (`rewritebody` vs `rewriteBody`); Traefik
-logged `Plugins loaded.` with five plugins, silently dropped the sixth, and disabled every router
-referencing it. **falcosidekick-ui errored every few seconds for five days** showing `1/1 Running,
-0 restarts` — its redis OOMed, and with no persistence the RediSearch index went with it, which
-the UI only creates at startup.
-
-The AWS work produced the sharpest lesson. An ExternalSecret named a 1Password item that never
-existed (`aws-crossplane`; the credentials are `aws-credentials`), so the ProviderConfig had no
-credentials for 33 days and every AWS managed resource sat `SYNCED=False`. **That broken
-credential was acting as an undeclared brake.** Repointing it — a one-string fix — immediately
-began creating real infrastructure nobody had reviewed: caught before either `g5.xlarge` launched
-(`vllm-8b` is on-demand, ~$1/hr), after a 200 GB gp3 volume had already been created. The POC GPU
-stack is now switched off via the kustomization's own "file = on-switch" idiom, and both claims
-still carry `vpc-REPLACE-ME`, so they could never have come up anyway.
-
-Costs, stated plainly. Two tickets' premises were wrong and so was my own advice: `TALOS-a83x`
-claimed the 7 d TTL was unreachable (it is applied — measured 7.0 d) and I recommended setting
-`allkeys-lru` before checking that it was already set. Deleting the "orphaned" PVC in
-`TALOS-y7qg` **re-broke the UI minutes after I documented that exact failure class** — no pod
-mounted it, but the StatefulSet still owned it via `volumeClaimTemplates`. And the new Falco
-test false-passed on its first run, matching a pre-existing breach event and reporting "fired in
-0s", then failed for a second reason that was also mine: a 63 ms node-vs-workstation clock skew.
-
-`TALOS-a8vo.1` (P0) turned out to be already remediated and was closed with live proof rather
-than on the ticket's word. Its sibling `TALOS-a8vo.4` is the carried P0 and the surface has grown
-since it was written — a broader sweep now counts 182 of 263 routes without `lan-only`/auth.
-
----
-
 <!-- closeout:gotchas -->
 
 ## Standing gotchas
@@ -772,6 +768,22 @@ worth keeping is distilled up into this list first. Fuller detail lives in
     object; the next apply fails to match and creates a _second_ provider while the outpost union
     still points at the first. Discovery also reads the mounted file, which can lag the ConfigMap by
     seconds — check the mount timestamp, and read the record back rather than the exit code.
+
+74. **`cryptsetup luksFormat` sizes argon2id to available RAM (up to 1 GiB) and OOM-kills a
+    normal container mid-format.** The kill surfaces as an unrelated "connection refused" and is
+    visible only in the pod's `lastState`. Worse, the header is written before the kill, leaving
+    a valid LUKS container with no usable keyslot — unopenable _and_ unformattable, because that
+    is indistinguishable from a real volume whose key was lost. Bound `--pbkdf-memory` and assert
+    it in a test.
+75. **A gitignore _directory_ rule swallows hand-written source living beside generated code.**
+    `proto/samsonpb/` ignored the `.proto` itself, so the repo could not be built from a clone and
+    every image was hand-built. If a build works only on the machine that wrote the files, check
+    what is tracked before believing the pipeline.
+76. **A mutation that fails to compile is not a caught mutation, and an exit code after a pipe
+    belongs to the last command.** Four probes scored as "caught" on build errors; several
+    `$?` readings reported the status of `head`. A mutate/verify harness must reject a non-zero
+    exit with zero _test_ failures, and a containment check needs a control that demonstrably
+    finds what it is looking for before its absence means anything.
 
 <!-- /closeout:gotchas -->
 
