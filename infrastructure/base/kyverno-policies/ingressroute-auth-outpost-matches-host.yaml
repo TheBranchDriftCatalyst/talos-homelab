@@ -1,0 +1,151 @@
+---
+# The forward-auth middleware must match the host's reachability domain.
+#
+# WHY THIS EXISTS. There are two forward-auth middlewares and they differ ONLY in
+# which outpost they forward to — and therefore in which host the BROWSER is sent
+# to in order to log in:
+#
+#   authentik@authentik      -> embedded outpost inside authentik-server
+#                               -> https://auth.knowledgedump.space   (PUBLIC)
+#   authentik-lan@authentik  -> talos00-outpost (AUTHENTIK_HOST_BROWSER)
+#                               -> https://auth.talos00               (LAN)
+#
+# Attaching the public one to a LAN-only *.talos00 host sends the login round trip
+# out through Cloudflare and back for a service that is not reachable from there in
+# the first place. Found 2026-12-23: 12 of 62 *.talos00 routes were on the public
+# outpost while 50 were already correct.
+#
+# THE SYMPTOM DOES NOT LOOK LIKE AN AUTH PROBLEM, which is why this needs a policy
+# rather than care. A single-page app on such a host renders fine, then its
+# fetch() to /api/* receives a 302 to a DIFFERENT ORIGIN. The browser blocks the
+# cross-origin redirect for CORS and reports a bare network failure, so the UI says
+# "BACKEND UNREACHABLE / Failed to fetch" while the API is healthy and answering
+# /api/health 200 OK on every probe. Nothing in the app's logs, the pod status, the
+# Traefik router or the ArgoCD sync says anything is wrong.
+#
+# WHY VALIDATE AND NOT MUTATE, unlike its sibling ingressroute-lan-only-talos00.
+# A mutate that rewrote authentik -> authentik-lan would be self-healing and DRY,
+# and it would have BROKEN TWO APPS the day it landed: goblin.talos00 and
+# liberator.talos00 had no provider attached to the talos00 outpost, and an outpost
+# answers 400/404 — not a redirect — for an external_host it does not know. The
+# correct middleware depends on state Kyverno cannot see (the outpost's provider
+# union), so the only safe automation is to surface the mismatch for a human who
+# can also register the provider. Probe before flipping:
+#
+#   curl -o /dev/null -w '%{http_code}' -H 'X-Forwarded-Proto: https' \
+#        -H 'X-Forwarded-Host: <host>' -H 'X-Forwarded-Uri: /' \
+#        http://talos00-outpost.authentik.svc.cluster.local:9000/outpost.goauthentik.io/auth/traefik
+#
+#   302 -> safe to use authentik-lan.   400/404 -> add the provider to the union in
+#   infrastructure/base/authentik/talos00-outpost-blueprint.yaml FIRST.
+#
+# SCOPE GUARDS, inherited from ingressroute-lan-only-talos00 because the same
+# landmines apply:
+#   - 'knowledgedump' / 'amberdark' excluded so a mixed-domain `||` route that
+#     happens to list a talos00 host is never flagged.
+#   - HostRegexp excluded. The authentik outpost callback route is
+#     HostRegexp(`^...talos00$` || `^...priv.knowledgedump.space$`) and is SHARED;
+#     judging it by either domain alone gives the wrong answer.
+#
+# Audit, not Enforce, and failurePolicy Ignore: a route that is already wrong must
+# still be able to apply (otherwise GitOps cannot deliver the fix), and a wedged
+# webhook must never block an IngressRoute. Read results with:
+#   kubectl get policyreport -A -o json | jq '..|select(.policy?=="ingressroute-auth-outpost-matches-host" and .result=="fail")'
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: ingressroute-auth-outpost-matches-host
+  labels:
+    app.kubernetes.io/part-of: kyverno
+  annotations:
+    policies.kyverno.io/title: Forward-auth outpost must match the host's domain
+    policies.kyverno.io/category: Traefik
+    policies.kyverno.io/subject: IngressRoute
+    policies.kyverno.io/description: >-
+      Flags any traefik.io IngressRoute whose forward-auth middleware sends the browser to
+      an auth host it cannot reach: a literal Host(*.talos00) route using the PUBLIC
+      authentik middleware, or a public route using the LAN-only authentik-lan one. The
+      failure mode is silent and misleading — the app's SPA reports "backend unreachable"
+      because its XHR gets a cross-origin 302 the browser blocks for CORS, while the API is
+      healthy. Audit only: the correct value depends on the outpost's provider union, which
+      the policy cannot see, so a human must confirm the provider is attached before flipping.
+spec:
+  failurePolicy: Ignore
+  admission: true
+  background: true
+  validationFailureAction: Audit
+  rules:
+    # ── internal host must NOT use the public outpost ──────────────────────────────
+    - name: talos00-must-not-use-public-outpost
+      match:
+        any:
+          - resources:
+              kinds:
+                - traefik.io/v1alpha1/IngressRoute
+      validate:
+        message: >-
+          This route serves a LAN-only *.talos00 host but attaches `authentik`, the PUBLIC
+          outpost, which sends browsers to https://auth.knowledgedump.space to log in. Use
+          `authentik-lan` (talos00-outpost -> https://auth.talos00) instead. VERIFY FIRST
+          that the LAN outpost knows this host — it answers 400/404, not a redirect, for an
+          external_host it does not have — by curling talos00-outpost's
+          /outpost.goauthentik.io/auth/traefik with X-Forwarded-Host set. If it is not 302,
+          add the provider to the union in authentik/talos00-outpost-blueprint.yaml first.
+        foreach:
+          - list: "request.object.spec.routes"
+            preconditions:
+              all:
+                - key: "{{ contains(element.match, 'talos00') }}"
+                  operator: Equals
+                  value: true
+                - key: "{{ contains(element.match, 'knowledgedump') }}"
+                  operator: Equals
+                  value: false
+                - key: "{{ contains(element.match, 'amberdark') }}"
+                  operator: Equals
+                  value: false
+                - key: "{{ contains(element.match, 'HostRegexp') }}"
+                  operator: Equals
+                  value: false
+                - key: "{{ contains(keys(element), 'middlewares') }}"
+                  operator: Equals
+                  value: true
+            deny:
+              conditions:
+                all:
+                  - key: "{{ contains(element.middlewares[].name || to_array('_none'), 'authentik') }}"
+                    operator: Equals
+                    value: true
+    # ── public host must NOT use the LAN-only outpost ──────────────────────────────
+    # The mirror image, and just as broken: an off-net browser would be redirected to
+    # https://auth.talos00, which does not resolve outside the LAN.
+    - name: public-must-not-use-lan-outpost
+      match:
+        any:
+          - resources:
+              kinds:
+                - traefik.io/v1alpha1/IngressRoute
+      validate:
+        message: >-
+          This route serves a PUBLIC host but attaches `authentik-lan`, which sends browsers
+          to https://auth.talos00 — a name that does not resolve off-net, so remote logins
+          cannot complete. Use `authentik` (the embedded outpost) for public hosts.
+        foreach:
+          - list: "request.object.spec.routes"
+            preconditions:
+              all:
+                - key: "{{ contains(element.match, 'talos00') }}"
+                  operator: Equals
+                  value: false
+                - key: "{{ contains(element.match, 'HostRegexp') }}"
+                  operator: Equals
+                  value: false
+                - key: "{{ contains(keys(element), 'middlewares') }}"
+                  operator: Equals
+                  value: true
+            deny:
+              conditions:
+                all:
+                  - key: "{{ contains(element.middlewares[].name || to_array('_none'), 'authentik-lan') }}"
+                    operator: Equals
+                    value: true
