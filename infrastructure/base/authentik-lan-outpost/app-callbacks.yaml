@@ -1155,6 +1155,13 @@ spec:
 #  loops — which reads as "the new middleware is broken" and sends you
 #  debugging the wrong thing.
 #
+#  DAGSTER, MEDIA-EXPLORER and NEO4J ARE DELIBERATELY ABSENT. Their middleware
+#  lives in the catalyst-data repo, which has ~79 unpushed local commits, so the
+#  authentik-lan half cannot be delivered yet. A callback route here WITHOUT that
+#  half is the same split in mirror image — auth answered by the embedded outpost,
+#  callback by the LAN one — so adding them early would break three working apps.
+#  Add all three the moment catalyst-data's ingressroute change is pushed.
+#
 #  goblin and liberator additionally needed their providers added to the LAN
 #  outpost's union (authentik/talos00-outpost-blueprint.yaml); before that the
 #  outpost answered 400 for them, not a redirect.
@@ -1176,72 +1183,6 @@ spec:
     - websecure
   routes:
     - match: Host(`fchat.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
-      kind: Rule
-      priority: 2000
-      services:
-        - name: talos00-outpost
-          port: 9000
-
----
-# Dagster
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: dagster-outpost-lan
-  namespace: authentik
-  labels:
-    app.kubernetes.io/name: authentik-outpost
-    app.kubernetes.io/instance: talos00
-    app.kubernetes.io/component: callback-route
-spec:
-  entryPoints:
-    - websecure
-  routes:
-    - match: Host(`dagster.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
-      kind: Rule
-      priority: 2000
-      services:
-        - name: talos00-outpost
-          port: 9000
-
----
-# Media Explorer
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: media-explorer-outpost-lan
-  namespace: authentik
-  labels:
-    app.kubernetes.io/name: authentik-outpost
-    app.kubernetes.io/instance: talos00
-    app.kubernetes.io/component: callback-route
-spec:
-  entryPoints:
-    - websecure
-  routes:
-    - match: Host(`media-explorer.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
-      kind: Rule
-      priority: 2000
-      services:
-        - name: talos00-outpost
-          port: 9000
-
----
-# Neo4j browser
-apiVersion: traefik.io/v1alpha1
-kind: IngressRoute
-metadata:
-  name: neo4j-outpost-lan
-  namespace: authentik
-  labels:
-    app.kubernetes.io/name: authentik-outpost
-    app.kubernetes.io/instance: talos00
-    app.kubernetes.io/component: callback-route
-spec:
-  entryPoints:
-    - websecure
-  routes:
-    - match: Host(`neo4j.talos00`) && PathPrefix(`/outpost.goauthentik.io/`)
       kind: Rule
       priority: 2000
       services:
