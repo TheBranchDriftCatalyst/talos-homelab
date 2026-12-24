@@ -63,7 +63,13 @@ spec:
   # Grafana configuration
   config:
     server:
-      root_url: http://grafana.talos00
+      # https, NOT http. Grafana builds its OAuth redirect_uri from root_url, and
+      # the route is websecure with redirect-https on the web entrypoint — so the
+      # browser is always on https while Grafana believed it was on http. It then
+      # advertised redirect_uri=http://... at authorize time and rebuilt a different
+      # one from X-Forwarded-Proto at token exchange, the two disagreed, and the
+      # login bounced back to the login page with no server-side error anywhere.
+      root_url: https://grafana.talos00
     # Anonymous viewer access stays ON (unauthenticated read-only dashboards).
     auth.anonymous:
       enabled: 'true'
@@ -79,6 +85,10 @@ spec:
     # config fails token exchange with "Failed to get token from provider".
     # Grafana's generic_oauth does not enforce id_token issuer matching, so the
     # host mismatch between auth_url and token_url is harmless.
+    #
+    # token_url/api_url stay http:// on purpose: they are POD-SIDE calls to
+    # in-cluster service DNS, which has no certificate and needs none. Only the
+    # two BROWSER-facing URLs (root_url, auth_url) became https.
     auth.generic_oauth:
       enabled: 'true'
       name: Authentik
@@ -86,7 +96,11 @@ spec:
       client_id: grafana
       # client_secret comes from GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET env (above)
       scopes: 'openid profile email'
-      auth_url: http://auth.talos00/application/o/authorize/
+      # Browser-facing, so https: auth.talos00 is an explicit SAN on the talos00
+      # cert and has a websecure route. Leaving this http forced an https -> http
+      # downgrade mid-flow, which browsers may silently upgrade and which is a
+      # place for the oauth_state cookie to go missing.
+      auth_url: https://auth.talos00/application/o/authorize/
       token_url: http://authentik-server.authentik.svc.cluster.local/application/o/token/
       api_url: http://authentik-server.authentik.svc.cluster.local/application/o/userinfo/
       use_pkce: 'true'

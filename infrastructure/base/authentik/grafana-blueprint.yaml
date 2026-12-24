@@ -33,8 +33,8 @@
 #   with no manual coordination.
 #
 # URL NOTE (internal/external split):
-#   Grafana is internal-only (http://grafana.talos00). All OAuth URLs point at
-#   http://auth.talos00 so the browser redirect and the pod-side token exchange
+#   Grafana is internal-only (https://grafana.talos00). Browser-facing OAuth URLs
+#   point at https://auth.talos00 so the browser redirect and the pod-side exchange
 #   hit the same host, keeping the id_token `iss` claim consistent. The Grafana
 #   pod reaches auth.talos00 by hairpinning through Traefik (192.168.1.54).
 #   Redirect URI must match Grafana's {root_url}/login/generic_oauth.
@@ -111,11 +111,18 @@ data:
           # http:// RETAINED (TALOS-lxz5.5.3 / finding 015): Grafana is genuinely HTTP-only
           # on the LAN — its only IngressRoute (monitoring/grafana-instances) serves
           # grafana.talos00 on the plaintext `web` entrypoint with NO TLS/websecure route.
-          # There is no HTTPS endpoint to redirect to, so switching this to https:// would
-          # break login. Left as-is until Grafana gets a websecure route + valid cert.
+          # https as of 2026-12-24. The note that used to live here said there was no
+          # HTTPS endpoint to redirect to — true when written, and no longer: grafana
+          # has a websecure route and grafana.talos00 is an explicit SAN on the talos00
+          # cert (verified: https://grafana.talos00/login returns 200).
+          #
+          # THIS MUST MATCH Grafana's {root_url}/login/generic_oauth EXACTLY, and both
+          # halves ship together. With root_url https and this http, the authorize
+          # request and the token exchange advertise different redirect_uris and the
+          # login silently loops back to the login page.
           redirect_uris:
             - matching_mode: strict
-              url: http://grafana.talos00/login/generic_oauth
+              url: https://grafana.talos00/login/generic_oauth
           property_mappings:
             - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-openid]]
             - !Find [authentik_providers_oauth2.scopemapping, [managed, goauthentik.io/providers/oauth2/scope-profile]]
@@ -133,7 +140,7 @@ data:
           name: Grafana
           slug: grafana
           provider: !KeyOf grafana-oauth2-provider
-          meta_launch_url: http://grafana.talos00
+          meta_launch_url: https://grafana.talos00
           meta_icon: https://raw.githubusercontent.com/walkxcode/dashboard-icons/main/png/grafana.png
           meta_description: "Grafana - metrics, logs, and traces visualization"
           meta_publisher: "Catalyst Homelab"
