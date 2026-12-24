@@ -60,7 +60,7 @@ spec:
       containers:
         - name: operator
           # Runtime schedules persist in VPNConsumer status. Flux owns the interval.
-          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-f3dd82e@sha256:e7392742517d3157d14c0b066277e4b22cbfdff8f28c273678cd4ebac483ff31
+          image: registry.talos00/talos00-registry/protonvpn-cert-manager:sha-14cdc42@sha256:46cf90a16f79fbe8b8d8f1353a1e61556b4d86f56874e5a48b02565aa12ad05d
           # THE MODE SELECTOR. One image, one digest, two modes; the default entrypoint
           # is the config-file loop, which stays as the rollback path.
           args: [operator, --chains]
@@ -77,6 +77,9 @@ spec:
             # because the ConfigMap it decompresses is empty.
             #
             # Add a namespace here whenever a VPNConsumer is created in a new one.
+            # Stagger stale startup file replacements in UTC. tor-onion has no matching Deployment.
+            - name: GLUETUN_CATALOG_ROLLOUTS
+              value: "downloads/qbittorrent=11:00,vpn-gateway/tor-browser=11:30,vpn/goblin-crawler=12:00"
             - name: GLUETUN_CATALOG_NAMESPACES
               value: vpn-gateway,downloads,tor-onion,vpn
             # Include boot filters as well as the ISO codes in VPNConsumers.
