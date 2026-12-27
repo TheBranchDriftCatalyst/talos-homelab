@@ -117,3 +117,49 @@ spec:
       services:
         - name: zipline
           port: 3000
+---
+# PUBLIC SETUP LOCKDOWN — TALOS-zipsetup.
+#
+# Zipline gates /api/setup on its `firstSetup` flag ALONE, with no authentication.
+# That flag stayed true from 2026-09-14 19:36 to 2026-12-27 16:30, because the
+# instance was always entered through OIDC and the wizard was never run. For 103
+# days any anonymous visitor to https://zipline.knowledgedump.space/setup could
+# have POSTed themselves a SUPERADMIN account on a Cloudflare-public host.
+# (Nobody did — only two accounts ever existed, both ours; verified from the User
+# and UserSession tables.)
+#
+# Completing setup closed it for THIS database, which is exactly why the route
+# below exists: the hole is a property of DB STATE, not of the deployment, so a
+# restore from backup, a CNPG recovery, or any fresh DB silently re-opens it.
+# Pinning the setup surface to the LAN makes that unreachable for good.
+#
+# `lan-only` is an ipAllowList, and this host is Cloudflare-proxied, so on the
+# public route it denies everything — which is the intent. Run setup via the LAN
+# surface (zip.talos00), which is already lan-only on every path.
+#
+# priority beats zipline-public explicitly rather than relying on Traefik's
+# longest-rule-wins ordering. websecure only — Kyverno
+# ingressroute-no-combined-entrypoints forbids pairing it with `web`, and the
+# existing zipline-public-http redirect already covers plaintext.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: zipline-public-setup-lockdown
+  labels:
+    app: zipline
+spec:
+  entryPoints:
+    - websecure
+  routes:
+    - match: Host(`zipline.knowledgedump.space`) && (PathPrefix(`/setup`) || PathPrefix(`/api/setup`))
+      kind: Rule
+      priority: 100
+      middlewares:
+        - name: lan-only
+          namespace: traefik
+        - name: security-headers
+          namespace: traefik
+      services:
+        - name: zipline
+          port: 3000
+  tls: {}
