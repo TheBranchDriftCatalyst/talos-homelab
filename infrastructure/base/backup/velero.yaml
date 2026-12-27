@@ -237,13 +237,33 @@ spec:
             # and has no CSI snapshots — with ZERO file-level backups. They were
             # invisible because daily-all/weekly-full are opt-in via pod annotation
             # and none of these charts carry one.
-            - forgejo         # forgejo-data: the git REPOSITORIES (280Mi). forgejo-postgres
-                              #   is skipped automatically — CNPG sets the
-                              #   velero.io/exclude-from-backup label and owns its own
-                              #   barman backups (see backup-coverage-demarcation).
-            - haven           # haven-data (/data)
-            - irc             # thelounge-data (132Mi) — MOVED here from daily-all, which
-                              #   listed irc but backed up nothing: no pod annotation.
+            - forgejo         # VERIFIED WORKING: 261.9MiB PodVolumeBackup of the git
+                              #   repositories. Note the pod mounts forgejo-data-NFS as
+                              #   /data — the 20Gi local-path `forgejo-data` PVC is an
+                              #   unmounted leftover holding nothing. forgejo-postgres is
+                              #   skipped automatically: CNPG sets
+                              #   velero.io/exclude-from-backup and owns its barman
+                              #   backups (see backup-coverage-demarcation).
+            #
+            # THE TWO BELOW ARE CURRENTLY NO-OPS. Listing them is deliberate but it does
+            # NOT yet produce a backup, and the reason is a hard Velero limitation rather
+            # than a config mistake:
+            #
+            #   "Volume data in pod haven/... is a hostPath volume which is not supported
+            #    for pod volume backup, skipping"
+            #
+            # local-path PVs are hostPath-type, and Velero's Kopia fs-backup refuses
+            # hostPath outright. There is no CSI driver for local-path either, so volume
+            # snapshots are unavailable too. NO Velero mechanism can back up a local-path
+            # volume -- which means every non-CNPG app on local-path is unprotected, not
+            # just these two. (CNPG is fine: 3 replicas + barman to MinIO.)
+            #
+            # They stay listed so coverage begins the moment their PVCs move to
+            # fatboy-nfs-appdata -- exactly how forgejo is already set up. Until then,
+            # treat these as KNOWN-UNPROTECTED, not as covered. Verify with
+            # `kubectl -n backup get podvolumebackups`, never with this list.
+            - haven           # haven-data, local-path -> hostPath -> skipped
+            - irc             # thelounge-data (132Mi), local-path -> hostPath -> skipped
           excludedResources:
             - events
           storageLocation: default
