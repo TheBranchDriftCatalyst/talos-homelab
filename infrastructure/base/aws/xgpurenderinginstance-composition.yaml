@@ -1,0 +1,76 @@
+---
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: xgpurenderinginstance-aws
+  labels: {catalyst.io/stage: render}
+spec:
+  compositeTypeRef: {apiVersion: aws.catalyst.io/v1alpha1, kind: XGPURenderingInstance}
+  mode: Pipeline
+  pipeline:
+    - step: patch-and-transform
+      functionRef: {name: function-patch-and-transform}
+      input:
+        apiVersion: pt.fn.crossplane.io/v1beta1
+        kind: Resources
+        resources:
+          - name: sg
+            base:
+              apiVersion: ec2.aws.upbound.io/v1beta1
+              kind: SecurityGroup
+              spec:
+                forProvider:
+                  region: us-east-2
+                  name: cycles-render
+                  vpcId: vpc-0fa8197c81c9c151f
+                  description: xgpurenderinginstance (managed by crossplane, render)
+          - name: sg-egress
+            base:
+              apiVersion: ec2.aws.upbound.io/v1beta1
+              kind: SecurityGroupRule
+              spec:
+                forProvider:
+                  region: us-east-2
+                  type: egress
+                  protocol: "-1"
+                  fromPort: 0
+                  toPort: 0
+                  cidrBlocks: ["0.0.0.0/0"]
+                  securityGroupIdSelector: {matchControllerRef: true}
+          - name: instance
+            base:
+              apiVersion: ec2.aws.upbound.io/v1beta1
+              kind: Instance
+              spec:
+                forProvider:
+                  region: us-east-2
+                  vpcSecurityGroupIdSelector: {matchControllerRef: true}
+                  metadataOptions:
+                    - httpEndpoint: enabled
+                      httpTokens: required
+                      httpPutResponseHopLimit: 1
+                  rootBlockDevice:
+                    - volumeSize: 150
+                      encrypted: true
+                      deleteOnTermination: true
+                  ami: ami-059ac32deae89a373
+                  instanceType: g6e.2xlarge
+                  iamInstanceProfile: catalyst-ssm
+                  associatePublicIpAddress: true
+                  instanceInitiatedShutdownBehavior: stop
+                  tags: {Name: cycles-render, Workload: blender}
+                  userData: |
+                    #!/bin/bash
+                    set -eu
+                    shutdown -h +360
+                    systemctl enable --now amazon-ssm-agent
+                    systemctl start sshd
+                    nvidia-smi -L
+            patches:
+              - type: FromCompositeFieldPath
+                fromFieldPath: spec.subnetId
+                toFieldPath: spec.forProvider.subnetId
+                policy: {fromFieldPath: Required}
+              - type: ToCompositeFieldPath
+                fromFieldPath: metadata.annotations[crossplane.io/external-name]
+                toFieldPath: status.instanceId

@@ -1,0 +1,28 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: CompositeResourceDefinition
+metadata:
+  name: xgpurenderinginstances.aws.catalyst.io
+spec:
+  group: aws.catalyst.io
+  names: {kind: XGPURenderingInstance, plural: xgpurenderinginstances}
+  defaultCompositionRef: {name: xgpurenderinginstance-aws}
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-validations:
+            - rule: "self.metadata.name == 'cycles-render'"
+              message: Only one temporary renderer is permitted
+          properties:
+            spec:
+              type: object
+              required: [subnetId]
+              properties:
+                subnetId: {type: string, pattern: '^subnet-[0-9a-f]{8,17}$'}
+            status:
+              type: object
+              properties:
+                instanceId: {type: string}

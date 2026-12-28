@@ -1,0 +1,58 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cycles-render-reaper
+  namespace: crossplane-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cycles-render-reaper
+rules:
+  - apiGroups: ["aws.catalyst.io"]
+    resources: ["xgpurenderinginstances"]
+    resourceNames: ["cycles-render"]
+    verbs: ["get", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cycles-render-reaper
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cycles-render-reaper}
+subjects:
+  - {kind: ServiceAccount, name: cycles-render-reaper, namespace: crossplane-system}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cycles-render-reaper
+  namespace: crossplane-system
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: cycles-render-reaper
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: reaper
+              image: alpine/k8s:1.37.4
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: ["ALL"]}}
+              resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 64Mi}}
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  kind=xgpurenderinginstances.aws.catalyst.io
+                  stamp=$(kubectl get "$kind" cycles-render --ignore-not-found -o jsonpath='{.metadata.creationTimestamp}')
+                  [ -n "$stamp" ] || exit 0
+                  born=$(date -u -D '%Y-%m-%dT%H:%M:%SZ' -d "$stamp" +%s)
+                  if [ "$(($(date +%s) - born))" -ge 21600 ]; then
+                    kubectl delete "$kind" cycles-render --wait=false
+                  fi
