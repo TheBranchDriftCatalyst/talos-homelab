@@ -102,6 +102,23 @@ spec:
           - name: host-var-log
             mountPath: /host-var-log
             readOnly: true
+          # POSITIONS. storage.path is /tmp/alloy and NOTHING was mounted there,
+          # so loki.source.file's position file lived in the container's writable
+          # layer and died with every container restart -- meaning the next start
+          # re-read every host file FROM BYTE 0.
+          #
+          # That is not theoretical: renaming alloy-node -> alloy-hostlogs created
+          # a brand-new DaemonSet with no positions, and it replayed the entire
+          # kernel-capture backlog as 104,134 "new" error rows inside ONE hour
+          # (07:00 2026-12-29) -- 27 copies of the talos.platform=metal boot
+          # banner among them. It inflated the error census by ~8% and would have
+          # recurred on EVERY restart forever.
+          #
+          # hostPath, not emptyDir: positions describe node-local files, so they
+          # belong to the node. A DaemonSet pod always returns to the same node,
+          # so this survives pod replacement AND the next rename.
+          - name: positions
+            mountPath: /tmp/alloy
       configMap:
         create: true
         content: |
@@ -322,6 +339,12 @@ spec:
             hostPath:
               path: /var/log
               type: Directory
+          # DirectoryOrCreate: the path will not exist on a freshly provisioned
+          # node, and `Directory` would leave the pod stuck in ContainerCreating.
+          - name: positions
+            hostPath:
+              path: /var/lib/alloy-hostlogs
+              type: DirectoryOrCreate
 
     # No cluster API scraping is done by alloy-hostlogs, so minimal RBAC needed.
     # The default ServiceAccount + ClusterRole from the chart still gets

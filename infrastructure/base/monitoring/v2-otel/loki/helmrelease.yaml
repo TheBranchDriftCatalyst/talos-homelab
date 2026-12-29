@@ -158,7 +158,14 @@ spec:
         retention_enabled: true
         retention_delete_delay: 2h
         retention_delete_worker_count: 150
-        delete_request_store: filesystem
+        # MUST MATCH THE STORAGE BACKEND, which is s3. With `filesystem` the
+        # chart emits no storage_config.filesystem.directory, so the compactor
+        # resolves the delete-requests path RELATIVE to its CWD (/) and then
+        # hits readOnlyRootFilesystem:
+        #   failed to upload delete requests file err="mkdir index: read-only file system"
+        # 2,021 of those in 7d, a metronomic 1 per 5 minutes. Retention itself
+        # stays enabled -- it is the only bound on the MinIO `loki` bucket.
+        delete_request_store: s3
         compaction_interval: 10m
         # OTLP endpoint enabled by default in Loki 3.x
         # Accessible at /otlp/v1/logs
