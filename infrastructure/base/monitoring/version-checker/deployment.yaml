@@ -173,7 +173,24 @@ spec:
             # How long a resolved image->tags lookup is cached before re-querying
             # the registry. Long TTL keeps us well under registry rate limits;
             # version drift changes slowly so freshness isn't a concern.
-            - --image-cache-timeout=30m
+            # 8h, raised from 30m on 2026-12-29. version-checker was the #2
+            # error source in the cluster: 210,067 ghcr.io TOOMANYREQUESTS in
+            # 7d (18.6% of ALL cluster error volume) plus 22,609 registry.talos00
+            # tag-fetch failures.
+            #
+            # The ghcr throttling is a VOLUME problem, not an auth gap -- NOISE
+            # GUARD (b) below establishes those images are public and resolve
+            # anonymously. --test-all-containers walks every container in the
+            # cluster, so a 30m cache meant re-fetching every manifest 48x/day
+            # and periodically tripping the anonymous rate limit, after which
+            # every retry logged at ERROR. At 8h that is 3x/day: a 16x cut in
+            # upstream requests for a check whose subject (is there a newer
+            # image tag?) does not move on a 30-minute timescale.
+            #
+            # This does NOT fix the registry.talos00 failures -- those retry on
+            # a ~10s loop independent of this cache, and need the hostAliases +
+            # VERSION_CHECKER_SELFHOSTED_* work described in NOISE GUARD (b).
+            - --image-cache-timeout=8h
             - --log-level=info
           # NOISE GUARD (a): Docker Hub anonymous pulls are rate-limited
           # (~100 manifest reqs / 6h / IP). --test-all-containers across the whole
