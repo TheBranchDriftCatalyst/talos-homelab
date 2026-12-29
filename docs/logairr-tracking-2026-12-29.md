@@ -245,3 +245,155 @@ the Finding column when they land.
   in the `alloy` release, NOT `alloy-hostlogs`. Both cost real time today.
 - A HelmRelease can sit `Released=False` for weeks while its workload stays
   happily Ready on the OLD release. Check `lastAttemptedRevision` vs history.
+
+## Agent findings — round 1 (4 of 5 reported)
+
+### INCIDENT: I caused a metrics outage fixing the DNS bucket
+
+The CoreDNS rewrite in `64cf47a5` (17:02 UTC) **wedged `mimir-gateway` for ~23
+minutes** and Alloy dropped metrics the whole time. Not the rewrite itself —
+the **pod replacement**. CoreDNS has a `reload` plugin but the pods were
+replaced (both started 17:03-17:04, restartCount 0), so the old pod IPs died.
+`mimir-gateway`'s nginx holds `resolver kube-dns.kube-system.svc...` resolved
+**once at pod start, 15 days ago**, and all 14 `proxy_pass` directives use
+runtime variables — so every route broke at once. `nslookup` from that same pod
+worked fine (fresh socket), which is exactly why normal probing cannot see it.
+
+Observed `499` on every POST; fixed by `kubectl delete pod`; verified 0
+`Dropping data` lines in 60s and `count(up)` live again.
+
+**The durable fix is already in git and has NEVER applied.** `mimir/helmrelease.yaml:340`
+sets `resolver: "10.96.0.10"` under a top-level `nginx:` key that chart 6.0.0
+REMOVED (we run 6.2.3) — the file's own comment calls it a DEAD BLOCK, verified
+2026-08-24, and defers the move because it "changes live gateway behaviour for
+the whole metrics write path". That deferred decision came due today. Correct
+key is `gateway.nginx.config.resolver`.
+
+**Generalise:** anything holding a long-lived resolver socket breaks when
+CoreDNS pods are replaced. Prefer a reload over a restart, and find out why a
+ConfigMap-only edit replaced the pods at all.
+
+### kube-apiserver — 95,515/7d — MY HYPOTHESIS WAS WRONG
+
+I briefed the agent to test whether these were downstream of the broken CNPG
+replica, because they fell ~32% when fchat-postgres was repaired. **Refuted.**
+That 32% was an artifact of a 02:00 spike (1,212) sitting inside the pre-repair
+window. Post-repair is **374/hr — identical to the prior day's 374/hr
+baseline**. The repair removed a real operator hot loop (3,195 lines at 06:00
+-> 0 from 08:00) and left the apiserver bucket untouched.
+
+**Real root cause: talos00's etcd member has a catastrophic disk-latency tail.**
+
+| member | backend_commit p999 | wal_fsync >64ms | slow_apply_total |
+|---|---|---:|---:|
+| **talos00** | **1.024 s** | **129,831** | **566,442** |
+| talos01 (leader) | 0.008 s | 19 | 1,572 |
+| talos03 | 0.008 s | 216 | 32 |
+
+128x worse at p999, 360x the leader's slow applies. Peer RTT is clean, so not
+network — talos00 is the Synology VMM guest and its etcd sits on virtualised
+NAS storage that also serves all cluster NFS. The CNPG instance manager issues
+~2 uncached `GET clusters` /s with a ~500ms deadline (failure latency p50
+0.504s, max 0.548s = a hard cancellation boundary; `apiserver.latency/etcd`
+498ms of a 503ms total, APF queue wait 61us so NOT contention). It is a
+high-rate probe of a degraded member, not a fault of its own.
+
+Also: the 95,515 headline is **~5x log amplification** — `writers.go:123` and
+`:136` are EXACTLY equal at 18,715 each, proving one event emits 4-5 lines.
+True failure count is ~19-20k, i.e. 0.88% of CNPG cluster GETs.
+
+Quieter victims of the same tail on talos00: 976 `pods PATCH` 504s, 329
+`secrets GET`, and dry-run APPLY 504s that are **Flux/ArgoCD diff operations
+silently failing**.
+
+**Land this:** `baseline-alerts/etcd-snapshot-alerts.yaml` covers snapshots and
+quota but has NO alert on `etcd_disk_backend_commit_duration_seconds`,
+`etcd_disk_wal_fsync_duration_seconds` or `etcd_server_slow_apply_total`. A
+566,442 slow-apply count on one member went unnoticed until now.
+Cheap mitigation first: etcd is **70% fragmented** (634MB allocated / 190MB in
+use) on all three members — defrag one member at a time.
+**Blocking question: is talos00 keepable as an etcd member?**
+
+### blackbox-exporter — 46,466/7d — FIXED TODAY (`17cd4d14`)
+
+97.9% was ONE target. `probe_success{instance="ingress-boomtime"}` was EXACTLY
+0 every day since 2026-11-14 — **46 days** — and `IngressPathDown` (critical)
+fired on 44 of the last 60 days with nobody acting. The alert file's own
+comment warns "a permanently-firing alert is what hid the boomtime one"; that
+has now happened a second time, to the boomtime alert itself.
+
+Never a broken app: without a CoreDNS rewrite the probe egressed to the public
+internet and died at Cloudflare bot protection. Proven from the probe's own pod
+on the same URL seconds apart — default wget UA 200, `Blackbox Exporter/0.27.0`
+UA 403 — with Cloudflare anycast DNS and Cloudflare Universal SSL rather than
+our cert-manager cert. From the LAN both UAs return 200.
+
+**So the canary was testing the wrong thing.** TALOS-65i2 added it to cross
+entrypoint -> middlewares -> service; that holds for auth.knowledgedump.space
+(which IS rewritten) and was false here. Fixed with the rewrite, deliberately
+NOT by allowing 403 or spoofing a UA — both make it green while still testing
+Cloudflare. **Alert-acknowledgement is a separate, unfixed problem.**
+
+### argocd-notifications-controller — 18,048/7d — FIXED TODAY (`17cd4d14`)
+
+Two signatures at 9,018 each. `on-sync-succeeded` and `on-sync-failed` both
+deref `app.status.operationState.phase` with no nil guard. Verified why exactly
+two: three triggers are subscribed, and exactly two touch `.phase`;
+`on-health-degraded` is nil-safe and `on-deployed` has the same bug but is NOT
+subscribed. **The log spam was the small half — both triggers were silently
+dead, so Discord sync notifications never fired for any app with a nil
+operationState.**
+
+### The Alloy prose-severity fallback mis-grades ~7,750/7d across 5 buckets
+
+`alloy/helmrelease.yaml:390` uses `\b\w*(error|exception)s?\b` to catch
+`ConnectionResetError` — and also matches the word **"Terror"**, the KEY in
+`{"error":0}`, and `errors=0`. Line 393 has no trailing boundary so **movie
+titles** match: "Fatal Attraction", "Satanic Panic", "Emergency". The `debug`
+rule sits BELOW these, so anything without a recognised structured shape has
+its severity decided by prose and loses.
+
+| bucket | misgraded /7d | of total | what it really is |
+|---|---:|---:|---|
+| stash | 4,555 | 99.3% | `{"error":0}` in a browserless heartbeat |
+| aws-inventory-exporter | 1,685 | 40.5% | `errors=0` SUCCESS line |
+| unifi-port-forward | 1,328 | 33.3% | app-declared `INFO` |
+| alertmanager-discord | 1,722 | 99.8% | **delivery SUCCESS graded `fatal`** because `crit` is a prefix of the alert's own `"severity":"critical"` payload |
+| kometa | ~511 | 2.8% | "The Terror", "Panic (2021)" |
+| seerr | 136 | 4.7% | ANSI `[debug]`/`[info]` |
+
+This is the comment at `:332-339` coming true a second time — that block exists
+because upstream matched `err` inside "clusterroles". Narrower, still not
+narrow enough. Fix: case-sensitive `\b[A-Z]\w*(Error|Exception)s?\b`, a
+zero-guard for `error":0`/`errors=0`, and structured matchers for Go-slog,
+`[tubesync/INFO]` and seerr's post-ANSI `[level][`.
+
+### Other confirmed, not yet fixed
+
+- **seerr** 2,688/7d — holds a STALE Plex pod IP `10.244.0.149`; Plex is
+  host-networked at `192.168.1.144`. **Plex library sync has been dead >=7d.**
+  Fix is in seerr's PVC settings, not this repo — point it at
+  `plex.media.svc.cluster.local`.
+- **kometa** 12,945/7d — `rating1: user` with `rating1_image: imdb` and NO
+  `operations:` block anywhere, so nothing populates the field the overlay
+  reads. `mass_user_rating_update: imdb` fixes the logs AND the feature.
+- **mimir** 17,675/7d — ONE line: the `watchdog-heartbeat` receiver posts to
+  the literal placeholder `https://heartbeat.invalid/configure-me`. 100%
+  self-inflicted.
+- **loki** 2,021/7d — `delete_request_store: filesystem` with `s3` storage, so
+  the chart emits no directory, the path resolves relative to `/`, and the
+  rootfs is read-only. One-line fix to `s3`.
+- **loki was NEVER removed** and is load-bearing: 76.9 entries/sec from 4
+  writers (including falcosidekick writing DIRECTLY), 8 of 37 dashboards, and
+  ZERO dashboards on ClickHouse yet. Removal is correctly gated behind P1
+  TALOS-atkc. The deletion checklist omits the falcosidekick writer and the
+  blackbox target.
+- **grafana-operator** 4,993/7d, 0/24h — stopped because it was FIXED, not
+  because it died. 4,947 of it is one 7-minute window matching the Grafana pod
+  `startTime` to the second; all 56 dashboards now report Synchronized.
+- **kernel-capture** — confirmed my own diagnosis: `alloy-hostlogs` was created
+  07:28:42 with NO persistent positions volume, so it re-read from byte 0.
+  **It will replay on EVERY restart** until positions get a hostPath.
+- **exporters** — aws-inventory-exporter and tdarr-exporter both fail to
+  override `handle_error`, so a Prometheus scrape disconnect dumps a full
+  traceback. tdarr's 1,992 is really 664 events x 3 lines.
