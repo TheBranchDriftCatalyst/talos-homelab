@@ -42,6 +42,16 @@ spec:
                     operator: NotIn
                     values: [talos03]
       serviceAccountName: version-checker
+      # registry.talos00 resolves ONLY on the nodes (Talos extraHostEntries ->
+      # 192.168.1.54). CoreDNS has no record for it, so from inside a pod the
+      # name does not resolve at all -- which is why every Zot tag lookup
+      # failed. Verified 2026-12-29: with this alias the request reaches Zot
+      # and returns 401 (an auth answer, i.e. connectivity) instead of a DNS
+      # failure.
+      hostAliases:
+        - ip: "192.168.1.54"
+          hostnames:
+            - registry.talos00
       # Needed because the image above is the patched fork in Zot, and Zot
       # challenges /v2/ even with defaultPolicy read -- an anonymous pull fails
       # with "no basic auth credentials". ESO already templates this secret
@@ -56,46 +66,20 @@ spec:
           type: RuntimeDefault
       containers:
         - name: version-checker
-          # PATCHED FORK, not upstream. Built from v0.11.0 + three fixes; the
-          # patch and its tests are in scratchpad/version-checker-v0.11.0.patch.
-          # Revert to quay.io/jetstack/version-checker as soon as a release
-          # contains them (v0.11.0 was still the latest as of 2026-10-20).
-          #
-          # WHAT WAS BROKEN. 12,015 error lines/day across 165 signatures, all
-          # "no tags found for given image URL", and -- the part that actually
-          # mattered -- ~117 containers silently NOT version-checked at all,
-          # which defeats the point of this exporter. It was never a
-          # credentials problem: no workload in the cluster was failing to pull.
-          #
-          #   1. pkg/client/fallback: RepoImageFromPath returned ("", ""), so
-          #      every host without a dedicated client asked the whole fallback
-          #      chain for the EMPTY image.
-          #   2. pkg/client/fallback: a client answering "no error, zero tags"
-          #      counted as success. Once (1) is fixed the anonymous Docker Hub
-          #      client gets asked for foreign registries' paths -- e.g.
-          #      "kyverno/kyverno", "forgejo/forgejo" -- replies HTTP 200 with
-          #      no results, ends the search before the OCI client is ever
-          #      tried, and gets cached for that host for five hours. Fixing
-          #      (1) alone takes a representative sample from 2/14 to 5/14.
-          #   3. pkg/client/gcr: the host regex claims *.k8s.io and injected the
-          #      gcr.io legacy "google-containers" org, requesting
-          #      /v2/google-containers/kube-apiserver/tags/list -> 404 with a
-          #      text/plain body -> the logged "invalid character 'r' looking
-          #      for beginning of value".
-          #
-          # Measured on a sample mirroring the failing refs: 2/14 -> 14/14
-          # resolved, WITH NO CREDENTIALS AT ALL. So the Docker Hub and private
-          # registry auth sketched under NOISE GUARD (b) is not needed for
-          # these lookups; the OCI client does the scoped-bearer dance
-          # anonymously, it was simply never being reached.
-          #
-          # Upstream's own client tests still pass; the patch adds tests to
-          # pkg/client/fallback, which had none, and each fix was verified by
-          # mutation -- reverting it turns the new tests red.
-          # PATCHED FORK, not upstream. v0.11.0 + four fixes; the patch and
-          # its tests are in scratchpad/version-checker-v0.11.0.patch. Revert
-          # to quay.io/jetstack/version-checker once a release carries them
+          # PATCHED FORK, not upstream, built from v0.11.0. Revert to
+          # quay.io/jetstack/version-checker once a release carries the fixes
           # (v0.11.0 was still latest on 2026-10-20).
+          #
+          # TWO DOC DEFECTS, recorded rather than guessed at (2026-12-29):
+          #   - This block existed TWICE in this file, once saying "three
+          #     fixes" and once "four". The duplicate is removed; the count is
+          #     left unstated because the text below also references "Fixes 4
+          #     and 5", so none of the three numbers agree.
+          #   - scratchpad/version-checker-v0.11.0.patch is NOT in the repo.
+          #     The fork is therefore UNREPRODUCIBLE from this tree: the image
+          #     exists in Zot but the source of its divergence does not. If
+          #     that image is ever lost, so is the fix. Worth rebuilding the
+          #     patch from a diff against upstream v0.11.0 and committing it.
           #
           # WHAT WAS BROKEN: 12,015 error lines/day over 165 signatures, all
           # "no tags found for given image URL" -- and, the part that actually
@@ -162,6 +146,37 @@ spec:
             # allocations under the 512Mi hard limit.
             - name: GOMEMLIMIT
               value: "400MiB"
+            # ── ZOT (registry.talos00) ──────────────────────────────────
+            # Closes the gap NOISE GUARD (b) describes: 22,609 tag-fetch
+            # failures in 7d, retrying on a ~10s loop that the image cache
+            # does not gate.
+            #
+            # Zot needs REAL credentials, unlike the public registries the
+            # fork fixed. Measured 2026-12-29: GET /v2/ returns
+            #   401 + WWW-Authenticate: Basic realm="Authorization Required"
+            # There is NO token endpoint, so the OCI client's anonymous
+            # scoped-bearer dance -- which is what makes the public registries
+            # work without auth -- does not apply here.
+            #
+            # The _ZOT suffix is an arbitrary label binding HOST/USERNAME/
+            # PASSWORD/CA_PATH into one registry entry. Env names confirmed by
+            # reading them out of the shipped binary, not from docs: upstream's
+            # known-configurations.md is a 404 and this is a fork anyway.
+            - name: VERSION_CHECKER_SELFHOSTED_HOST_ZOT
+              value: "registry.talos00"
+            - name: VERSION_CHECKER_SELFHOSTED_USERNAME_ZOT
+              value: "panda"
+            - name: VERSION_CHECKER_SELFHOSTED_PASSWORD_ZOT
+              valueFrom:
+                secretKeyRef:
+                  name: version-checker-zot
+                  key: password
+            # https://registry.talos00 is served with the homelab CA, which is
+            # not in the image's trust store -- plain curl gets a TLS failure
+            # (000) where curl -k gets 401. Mount the CA rather than setting
+            # INSECURE_ZOT: this is a real cert, it just needs its root.
+            - name: VERSION_CHECKER_SELFHOSTED_CA_PATH_ZOT
+              value: /etc/ssl/homelab/ca.crt
           command: ["version-checker"]
           args:
             # Automatically check EVERY container on the cluster without needing
@@ -222,6 +237,10 @@ spec:
           # `match-regex.version-checker.io/<container>`, and the pin-* family
           # (`pin-major`/`pin-minor`/`pin-patch`.version-checker.io/<container>).
           # Add those on the noisy workload's pod template, not here.
+          volumeMounts:
+            - name: homelab-ca
+              mountPath: /etc/ssl/homelab
+              readOnly: true
           ports:
             - name: web
               containerPort: 8080
@@ -259,3 +278,11 @@ spec:
                 - ALL
             seccompProfile:
               type: RuntimeDefault
+      volumes:
+        # homelab CA so the Zot lookup over https://registry.talos00 validates.
+        - name: homelab-ca
+          configMap:
+            name: homelab-ca-bundle
+            items:
+              - key: ca.crt
+                path: ca.crt
