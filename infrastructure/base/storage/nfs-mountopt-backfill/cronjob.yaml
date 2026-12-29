@@ -1,0 +1,131 @@
+---
+# Appends `nosharecache` to the mountOptions of existing fatboy-nfs-appdata PVs.
+#
+# WHY THIS EXISTS AT ALL. NFS IO cannot be attributed to a workload by any
+# metric this cluster has -- node_nfs_* is per-node, container_fs_* does not
+# cover network filesystems, kubelet_volume_stats_* reports the backing
+# filesystem, and node_mountstats_* reports the shared SUPERBLOCK (measured: 78
+# series, 9 distinct values, 35 mounts sharing one counter). `nosharecache`
+# gives each mount its own superblock and therefore its own counters; proven
+# with a probe PV that reported exactly the 100 MiB its test pod wrote while 20
+# siblings shared one value. See the long note in nfs-provisioner/helmrelease.yaml.
+#
+# WHY A CRONJOB AND NOT A JOB. This Kustomization sets `wait: true`, which makes
+# Flux wait on EVERY applied object; a Job that has completed and been TTL-reaped
+# stalls the whole Kustomization for its 5m timeout. A CronJob is Ready
+# immediately. It also self-heals: new PVs inherit the option from the
+# StorageClass, but anything created during the rollout window, or restored from
+# an older manifest, gets picked up on the next run.
+#
+# PATCHING A PV DOES NOT REMOUNT IT. The option takes effect only when the
+# volume is next mounted, i.e. when the consuming pod restarts. That is
+# deliberate: this job is safe to run at any time and changes nothing about a
+# running workload. The pod restarts are a separate, batched, operator-driven
+# step -- see docs/nfs-nosharecache-rollout.md.
+#
+# EVERY `$` IS DOUBLED. This Kustomization runs postBuild/substituteFrom, so
+# Flux envsubst rewrites bare $VAR and ${VAR} to empty BEFORE the shell ever
+# sees them. `$$` reaches the container as a literal `$`.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nfs-mountopt-backfill
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: nfs-mountopt-backfill
+    app.kubernetes.io/component: maintenance
+spec:
+  schedule: "17 5 * * 0"          # weekly, Sunday 05:17 -- off the 02:00-03:30 backup window
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: nfs-mountopt-backfill
+        spec:
+          restartPolicy: Never
+          serviceAccountName: nfs-mountopt-backfill
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile: { type: RuntimeDefault }
+          tolerations:
+            - key: node-role.kubernetes.io/control-plane
+              operator: Exists
+              effect: NoSchedule
+          containers:
+            - name: backfill
+              # alpine/k8s ships kubectl AND a shell. Do NOT use
+              # registry.k8s.io/kubectl (distroless, no shell) or bitnami/kubectl
+              # (pulled from Docker Hub in Aug 2025).
+              image: alpine/k8s:1.31.7
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ['ALL'] }
+              resources:
+                requests: { cpu: 10m, memory: 64Mi }
+                limits: { memory: 128Mi }
+              command: ['/bin/sh', '-c']
+              args:
+                - |
+                  set -eu
+                  SC=fatboy-nfs-appdata
+                  OPT=nosharecache
+
+                  # Enumerate BOUND PVs on the class. Released PVs are skipped on
+                  # purpose: 43 of them are orphaned fossils (28 postgres, from
+                  # the move onto local-path) and patching them is pointless.
+                  PVS=$$(kubectl get pv -o json \
+                    | jq -r --arg sc "$$SC" \
+                      '.items[] | select(.spec.storageClassName==$$sc)
+                                | select(.status.phase=="Bound")
+                                | .metadata.name')
+
+                  TOTAL=$$(printf '%s\n' "$$PVS" | grep -c . || true)
+                  echo "[backfill] candidates on $$SC (Bound): $$TOTAL"
+
+                  # FAIL LOUD ON AN EMPTY SELECTOR. A silent zero here is
+                  # indistinguishable from "everything is already done", which is
+                  # how a maintenance job reports success forever while doing
+                  # nothing. There are ~83 Bound PVs on this class; zero means the
+                  # selector or the class name is wrong.
+                  if [ "$$TOTAL" -eq 0 ]; then
+                    echo "[backfill] FATAL: no Bound PVs matched storageClassName=$$SC" >&2
+                    exit 1
+                  fi
+
+                  PATCHED=0; SKIPPED=0; FAILED=0
+                  for pv in $$PVS; do
+                    OPTS=$$(kubectl get pv "$$pv" -o jsonpath='{.spec.mountOptions}')
+                    case "$$OPTS" in
+                      *"$$OPT"*) SKIPPED=$$((SKIPPED+1)); continue ;;
+                    esac
+                    # A PV with NO mountOptions needs the array created, not
+                    # appended to -- `add /spec/mountOptions/-` fails on a missing
+                    # parent. Every fatboy PV inherits options from the SC so this
+                    # is defensive, but a silent failure here would be invisible.
+                    if [ -z "$$OPTS" ] || [ "$$OPTS" = "[]" ]; then
+                      PATCH='[{"op":"add","path":"/spec/mountOptions","value":["'"$$OPT"'"]}]'
+                    else
+                      PATCH='[{"op":"add","path":"/spec/mountOptions/-","value":"'"$$OPT"'"}]'
+                    fi
+                    if kubectl patch pv "$$pv" --type=json -p "$$PATCH" >/dev/null 2>&1; then
+                      PATCHED=$$((PATCHED+1))
+                    else
+                      echo "[backfill] WARN: patch failed for $$pv" >&2
+                      FAILED=$$((FAILED+1))
+                    fi
+                  done
+
+                  echo "[backfill] patched=$$PATCHED already=$$SKIPPED failed=$$FAILED of $$TOTAL"
+                  echo "[backfill] NOTE: options apply on NEXT MOUNT. Restart consuming pods in batches to convert."
+                  [ "$$FAILED" -eq 0 ]

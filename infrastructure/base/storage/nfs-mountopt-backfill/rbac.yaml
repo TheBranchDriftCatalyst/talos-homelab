@@ -1,0 +1,49 @@
+---
+# RBAC for the nosharecache backfill. Deliberately the narrowest grant that can
+# do the job: persistentvolumes only, and no `delete`.
+#
+# WHY NOT KYVERNO. A mutateExisting ClusterPolicy would have been the idiomatic
+# choice here, and it CANNOT work: kyverno's background-controller ClusterRole
+# has no persistentvolumes rule at all, so the policy would have reported
+# healthy and mutated nothing. Granting kyverno cluster-wide PV write to fix
+# that is a far larger privilege increase than this one ServiceAccount.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: nfs-mountopt-backfill
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: nfs-mountopt-backfill
+    app.kubernetes.io/component: maintenance
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nfs-mountopt-backfill
+  labels:
+    app.kubernetes.io/name: nfs-mountopt-backfill
+    app.kubernetes.io/component: maintenance
+rules:
+  # list -> enumerate candidates; get -> read current mountOptions before
+  # deciding; patch -> append the option. No delete, no create: this job must
+  # never be able to remove a PV, which is the only genuinely dangerous verb on
+  # this resource given every NFS PV here is reclaimPolicy Retain.
+  - apiGroups: ['']
+    resources: ['persistentvolumes']
+    verbs: ['get', 'list', 'patch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nfs-mountopt-backfill
+  labels:
+    app.kubernetes.io/name: nfs-mountopt-backfill
+    app.kubernetes.io/component: maintenance
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nfs-mountopt-backfill
+subjects:
+  - kind: ServiceAccount
+    name: nfs-mountopt-backfill
+    namespace: kube-system
