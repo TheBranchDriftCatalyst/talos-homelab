@@ -17,6 +17,22 @@ spec:
   providerRef:
     name: discord
   eventSeverity: info
+  # EXCLUSIONS ARE LOAD-BEARING, not tidiness. Without them this Alert is a
+  # firehose: eventSeverity info across Kustomization '*' + HelmRelease '*'/'*'
+  # + GitRepository '*' is 87 Kustomizations and 41 HelmReleases, so every
+  # routine "Reconciliation finished in 436ms, next run in 30m" is POSTed to one
+  # Discord webhook. Measured live 2026-12-29: 267 dispatches in 10 min
+  # (~1,600/hr) against Discord's ~30/min webhook limit, with 120 of 267 (45%)
+  # failing "context deadline exceeded".
+  #
+  # THE COST IS NOT THE LOG LINES. The critical-errors Alert below shares this
+  # provider and webhook, so GENUINE failure notifications queue behind reconcile
+  # chatter and get dropped -- and it degrades hardest during heavy commit
+  # activity, i.e. exactly when a real failure notification matters most. Today's
+  # 643 errors against a 104-150/day baseline tracks today's commit volume.
+  exclusionList:
+    - 'Reconciliation finished'
+    - 'Health check passed'
   eventSources:
     - kind: GitRepository
       name: '*'

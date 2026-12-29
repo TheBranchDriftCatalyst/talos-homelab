@@ -397,3 +397,131 @@ zero-guard for `error":0`/`errors=0`, and structured matchers for Go-slog,
 - **exporters** — aws-inventory-exporter and tdarr-exporter both fail to
   override `handle_error`, so a Prometheus scrape disconnect dumps a full
   traceback. tdarr's 1,992 is really 664 events x 3 lines.
+
+## Agent findings — round 2 (controllers + long tail). All five reported
+
+### 🔴 THE HEADLINE: 1.49M Postgres ERROR/FATAL lines are hidden at `info`
+
+```
+error census (all services, 7d)                          : 1,230,681
+postgres lines with record.error_severity ERROR/FATAL     : 1,487,933   <- stored as info
+   of which SeverityText='error'                          : 0
+```
+
+**More Postgres ERROR/FATAL is hidden than the entire error census contains.**
+CNPG wraps every Postgres line as
+`{"level":"info","logger":"postgres","record":{…,"error_severity":"FATAL"}}`.
+The Alloy ladder matches the OUTER `"level":"info"` first
+(`alloy/helmrelease.yaml:341`) and every later rule is gated on
+`severity_text == ""`, so the inner field is never read. The 11 CNPG services
+in the census contributed 1,488 lines — 0.12% — and all 1,488 are noise.
+
+This means **every number in this document's census is measuring the wrong
+population for Postgres.** The proposed fix (one rule reading
+`record.error_severity` for `logger=="postgres"`, excluding benign sqlstates
+`57P03|57P01|08006|08003|08P01`) promotes 128,266 over the same 7d and leaves
+1,360,160 correctly at info.
+
+### 🔴 fchat-postgres: a 6-day unrecoverable WAL loop, invisible, while Ready 3/3
+
+Hidden at `info` by the above: `58P01 requested WAL segment already been
+removed` 127,791 on the primary, `08P01 could not receive data from WAL stream`
+113,907 and `57P03 the database system is starting up` **1,245,436** on
+fchat-postgres-2. Dead steady ~2.6 lines/sec for 6+ days, stopping 07:01-07:05
+today when I deleted and re-cloned the replica PVC. **The Cluster reported
+Ready 3/3 the entire time.** The standby fell behind with no WAL archive to
+fall back on, so no `restore_command` — it could only stream, and could never
+catch up. Exactly the [[probe-returns-200-while-broken]] shape.
+
+### 🔴 THREE CNPG CLUSTERS HAVE NO BACKUP. One has none via ANY mechanism
+
+Verified directly against the live cluster, 23 CNPG clusters total:
+
+| cluster | storageClass | instances | velero-excluded |
+|---|---|---:|---|
+| `fchat-bouncer/fchat-postgres` | local-path | 3 | **true** |
+| `media-experimental/bibliohazard-postgres` | local-path | 2 | — |
+| **`vpn/goblin-history`** | local-path | **1** | — |
+
+No `spec.backup`, no `spec.plugins`, and `No resources found` for
+ObjectStore/ScheduledBackup in fchat-bouncer.
+
+- **fchat-postgres** sets `velero.io/exclude-from-backup: "true"` while having
+  no CNPG backup — the label exists to hand responsibility to barman, and
+  barman was never configured. **Zero coverage via any mechanism**, six days
+  after an outage it could only escape by hand.
+- **goblin-history is the most fragile database in the cluster**: a SINGLE
+  replica on local-path. local-path is hostPath with `reclaimPolicy: Delete`,
+  has no CSI driver, and Velero structurally cannot back up hostPath
+  ([[local-path-cannot-be-velero-backed-up]]). One PVC deletion is total loss.
+  It also violates the standing rule in [[cnpg-always-local-nvme]] — the fix
+  for "never 1 instance on local-path" is SCALE TO 3.
+
+Also missing: `cnpg-backup-alerts.yaml` has four rules, all about WAL
+ARCHIVING. **Nothing alerts on a replica that cannot stream.**
+
+### Corrections to my own briefing
+
+- **Zot's auth change is innocent, and my fix worked.** Verified anonymous
+  `GET /v2/` = 200 and `scene-engine-app/tags/list` = 200. Zot's 10,703 is a
+  flat 49-64/hr metronome unchanged across the 16:50 restart — a CORRUPT ORPHAN
+  REPO `talos00-registry/scene-engine` (missing blobs + `invalid index.json`),
+  re-scanned every 6h by the CVE scanner. Nothing in the cluster pulls it;
+  live workloads use `scene-engine-app`/`-face-worker`/`-postgres`.
+- **My signature counts are inflated by embedded identifiers.**
+  kube-controller-manager's "61 sigs" is ONE shape across 26 CronJob names
+  (94%); zot's "9" is ONE shape across 5 digests. Real distinct causes across
+  all ten primary buckets: about **eleven**, not 140.
+- **traefik is DONE** — the logAIrr typo was 99.75% and stopped 07:13:30. The
+  37 remaining events are mostly one real thing: the `bot-wrangler` plugin has
+  a REQUEST-PATH dependency on `cdn.jsdelivr.net`.
+
+### Landed this round
+
+- **notification-controller** (`exclusionList`) — was 1,600/hr against Discord's
+  ~30/min limit with 45% timing out, and ACCELERATING (643 today vs 104-150
+  baseline). The cost was never the log lines: `critical-errors` shares that
+  provider and webhook, so **genuine failure notifications were being dropped**,
+  worst during heavy commit activity.
+
+### Confirmed, not yet fixed — ranked
+
+1. CNPG severity promotion rule (would have caught fchat in hour one)
+2. CNPG replica-streaming alert (nothing watches it)
+3. **Kyverno lan-only** — N×M fan-out: `existing-*` rules declare `targets:`
+   with NO namespace/name selector, so every change to any of ~270
+   IngressRoutes re-evaluates both rules against all of them; two sibling rules
+   read the same resourceVersion and collide (1,960 / 1,601, near-equal as
+   expected). AND there was a real gap: `hubble-ui`/`hubble-ui-http` lacked
+   `lan-only` entirely and **self-healed by attrition after ~3,900
+   generations** — its protection exists only in cluster state, not git.
+   Fix: declare it in `cilium/ingressroute.yaml` (already the pattern in that
+   file) + scope the policy targets to exclude kube-system (its siblings
+   document that carve-out; this policy never got it).
+4. **beelzebub honeypot is BROKEN** — `plugin "LLMHoneypot" execute error: no
+   choices`; LiteLLM reports `gpt-5-nano` deprecated with no live deployment.
+   The SSH honeypot accepts the session then returns NOTHING to every command,
+   so the deception fails precisely when an attacker engages.
+5. **external-secrets / boomtime — DO NOT TOUCH BLIND.** The guard uses
+   `{{ fail "..." }}` and **ESO's template engine has no `fail` function**, so
+   it is a PARSE error: the guard never evaluates and the ExternalSecret can
+   NEVER sync, for any key. Check whether 1Password `boomtime/encryption-key`
+   holds a valid 44-char key FIRST — this guards every user's encrypted
+   credentials and a careless fix could overwrite an unrecoverable key.
+6. zot orphan repo delete; cainjector 7 orphan Secrets (the two risky ones
+   verified unreferenced); seerr stale Plex IP; prowlarr `chaptarr`->`livrarr`.
+
+### Do nothing (resolved or self-resolved today)
+
+helm-controller (fixed 15:52:33 by `d5554d4a`), traefik logAIrr sig,
+kustomize-controller (`b98ad69c`), sabnzbd, cowrie, kernel-capture, tubesync,
+KubeVirt, source-controller. **KubeVirt specifically is NOT the known
+cert-rotation gotcha** — no `failed calling webhook` shape in 7d, so
+`delete pod -l kubevirt.io=virt-api` would be a misapplied fix.
+
+### Method caveat that affects every number above
+
+The 7d window is effectively ~6.7d — ClickHouse retention starts mid-day
+2026-12-22. **Any "onset" dated 2026-11-29 is the retention edge, not a true
+start.** And several 7d figures straddle fixes that landed today, so the
+24h/6h columns are the only honest read on whether something is still live.
