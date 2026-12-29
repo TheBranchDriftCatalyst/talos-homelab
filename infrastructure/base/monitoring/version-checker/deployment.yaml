@@ -136,30 +136,31 @@ spec:
             # allocations under the 512Mi hard limit.
             - name: GOMEMLIMIT
               value: "400MiB"
-            # ── ZOT (registry.talos00) ──────────────────────────────────
-            # Closes the gap NOISE GUARD (b) describes: 22,609 tag-fetch
-            # failures in 7d, retrying on a ~10s loop that the image cache
-            # does not gate.
+            # ── registry.talos00 (Zot) ─────────────────────────────────
+            # NO VERSION_CHECKER_SELFHOSTED_* entry, deliberately. One was
+            # added and then removed the same day because it MIS-ROUTED: with
+            # HOST_ZOT=registry.talos00 set, 339 lookups for registry.k8s.io
+            # images were handled by `client=selfhosted-registry.talos00` while
+            # ZERO real Zot lookups happened. The selfhosted matcher is greedy
+            # enough to capture other registries, so it broke working lookups
+            # to fix a broken one.
             #
-            # Zot needs REAL credentials, unlike the public registries the
-            # fork fixed. Measured 2026-12-29: GET /v2/ returns
-            #   401 + WWW-Authenticate: Basic realm="Authorization Required"
-            # There is NO token endpoint, so the OCI client's anonymous
-            # scoped-bearer dance -- which is what makes the public registries
-            # work without auth -- does not apply here.
+            # It is not needed anyway, because both underlying causes are now
+            # fixed properly rather than worked around here:
+            #   - registry.talos00 resolves cluster-wide (CoreDNS rewrite ->
+            #     Traefik), so no hostAliases and no special host entry.
+            #   - Zot allows anonymous reads (accessControl.anonymousPolicy),
+            #     so no credentials. Verified: GET /v2/ and tags/list both 200
+            #     unauthenticated.
+            # The generic OCI client reaches it like any other registry.
             #
-            # The _ZOT suffix is an arbitrary label binding HOST/USERNAME/
-            # PASSWORD/CA_PATH into one registry entry. Env names confirmed by
-            # reading them out of the shipped binary, not from docs: upstream's
-            # known-configurations.md is a 404 and this is a fork anyway.
-            - name: VERSION_CHECKER_SELFHOSTED_HOST_ZOT
-              value: "registry.talos00"
-            # https://registry.talos00 is served with the homelab CA, which is
-            # not in the image's trust store -- plain curl gets a TLS failure
-            # (000) where curl -k gets 401. Mount the CA rather than setting
-            # INSECURE_ZOT: this is a real cert, it just needs its root.
-            - name: VERSION_CHECKER_SELFHOSTED_CA_PATH_ZOT
-              value: /etc/ssl/homelab/ca.crt
+            # The ONLY thing still required is trusting the homelab CA that
+            # signs *.talos00. SSL_CERT_DIR is colon-separated and ADDITIVE, so
+            # this keeps the image's public bundle AND adds ours -- unlike
+            # SSL_CERT_FILE, which would replace the public roots and break
+            # every public registry lookup.
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/etc/ssl/homelab
           command: ["version-checker"]
           args:
             # Automatically check EVERY container on the cluster without needing
