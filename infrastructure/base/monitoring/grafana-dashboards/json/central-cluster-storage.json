@@ -5149,6 +5149,368 @@
       ],
       "title": "PVC filesystem statistics and pod references",
       "type": "row"
+    },
+    {
+      "id": 70,
+      "type": "row",
+      "title": "Workload IO attribution \u2014 which workload writes to which volume",
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 140
+      },
+      "collapsed": false,
+      "panels": []
+    },
+    {
+      "id": 71,
+      "type": "text",
+      "title": "How to read this row (and when NOT to trust it)",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 141
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "### Per-PVC NFS attribution is only valid for **converted** volumes\n\nNFS IO is performed by the kernel on the node, not by the pod, so no network flow and no `container_fs_*` series can attribute it. Four metrics were tried and none is per-PVC: `node_nfs_*` is per-node, `container_fs_*` excludes network filesystems, `kubelet_volume_stats_*` reports the **backing filesystem**, and `node_mountstats_*` reports the **shared NFS superblock**.\n\n`nosharecache` gives each mount its own superblock and therefore its own counters. It is set on the `fatboy-nfs-appdata` StorageClass for new PVs and backfilled onto existing ones, but **the option only takes effect when the volume is next mounted** \u2014 i.e. when its pod restarts. See `docs/nfs-nosharecache-rollout.md`.\n\n**The artifact is its own tell.** An unconverted volume reports its superblock's aggregate, so several different PVCs show *byte-identical* values. If you see rows with the same number, those rows are **not yet converted** and their labels are fiction. Distinct values are real.\n\nThe namespace/PVC labels are derived from the export path, which is reliable because the provisioner is configured with `pathPattern: ${.PVC.namespace}/${.PVC.name}`. Hand-made `synology-nfs` shares (`/volume1/media/*`, `/volume1/downloads/*`) do not follow that pattern and will show blank labels \u2014 expected, not a bug."
+      }
+    },
+    {
+      "id": 72,
+      "type": "timeseries",
+      "title": "NFS write throughput by workload volume (converted volumes only are meaningful)",
+      "description": "Derived from the export path via pathPattern. Identical values across different PVCs = those volumes are not yet converted to nosharecache.",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 148
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "topk(15, sum by (namespace, pvc) (label_replace(label_replace(rate(node_mountstats_nfs_total_write_bytes_total[10m]), \"namespace\", \"$1\", \"export\", \".*/volume1/appdata/([^/]+)/.*\"), \"pvc\", \"$1\", \"export\", \".*/volume1/appdata/[^/]+/(.+)\")))",
+          "legendFormat": "{{namespace}}/{{pvc}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 73,
+      "type": "timeseries",
+      "title": "NFS read throughput by workload volume",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 148
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "topk(15, sum by (namespace, pvc) (label_replace(label_replace(rate(node_mountstats_nfs_total_read_bytes_total[10m]), \"namespace\", \"$1\", \"export\", \".*/volume1/appdata/([^/]+)/.*\"), \"pvc\", \"$1\", \"export\", \".*/volume1/appdata/[^/]+/(.+)\")))",
+          "legendFormat": "{{namespace}}/{{pvc}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 74,
+      "type": "table",
+      "title": "NFS operations/s by volume and operation \u2014 the GETATTR question",
+      "description": "The cluster does ~2,266 NFS RPC/s against the Synology and ~975/s of it is GETATTR (43% of all ops against 2.7% writes). This panel is where that finally gets an owner. Only converted volumes report their own counts.",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 157
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Value",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "topk(30, sum by (namespace, pvc, operation) (label_replace(label_replace(rate(node_mountstats_nfs_operations_requests_total[10m]), \"namespace\", \"$1\", \"export\", \".*/volume1/appdata/([^/]+)/.*\"), \"pvc\", \"$1\", \"export\", \".*/volume1/appdata/[^/]+/(.+)\")))",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 75,
+      "type": "timeseries",
+      "title": "LOCAL disk writes by pod (container_fs \u2014 NVMe only, excludes NFS by design)",
+      "description": "cAdvisor does not track network filesystems, so this is the local-path/NVMe half of the picture and is complete for those volumes without any mount-option work.",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 167
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "topk(15, sum by (namespace, pod) (rate(container_fs_writes_bytes_total{namespace=~\"${namespace:regex}\", pod!=\"\"}[10m])))",
+          "legendFormat": "{{namespace}}/{{pod}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 76,
+      "type": "timeseries",
+      "title": "Physical disk writes by node and device",
+      "description": "Ground truth for what actually reaches the hardware. Compare against the per-pod panel: a gap means writes are going to NFS (not counted by container_fs) or to a path cAdvisor does not attribute.",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 167
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "fillOpacity": 8,
+            "lineWidth": 1
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "mean",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "sum by (instance, device) (rate(node_disk_written_bytes_total{device=~\"nvme.*|sd.*\"}[10m]))",
+          "legendFormat": "{{instance}} {{device}}",
+          "refId": "A",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "id": 77,
+      "type": "table",
+      "title": "Workload -> PVC -> storage map (kube-state-metrics, always accurate)",
+      "description": "Pure API data, independent of any mount-option work: which pod mounts which PVC, on which StorageClass. job is pinned to kube-state-metrics because KSM is double-scraped here and the generic service-endpoints job overwrites namespace.",
+      "gridPos": {
+        "h": 11,
+        "w": 24,
+        "x": 0,
+        "y": 176
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "mimir"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "editorMode": "code",
+          "expr": "kube_pod_spec_volumes_persistentvolumeclaims_info{job=\"kube-state-metrics\", namespace=~\"${namespace:regex}\"} * on (namespace, persistentvolumeclaim) group_left(storageclass) kube_persistentvolumeclaim_info{job=\"kube-state-metrics\"}",
+          "legendFormat": "",
+          "refId": "A",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "job": true,
+              "instance": true,
+              "__name__": true,
+              "container": true,
+              "endpoint": true,
+              "service": true,
+              "uid": true
+            }
+          }
+        }
+      ]
     }
   ],
   "refresh": "1m",
