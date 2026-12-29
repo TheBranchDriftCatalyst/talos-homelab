@@ -8,7 +8,7 @@
 #     cilium-operator, traefik, mimir rules sync, OTLP receiver, etc.
 #     These are single-instance things that should only be scraped once.
 #
-#   alloy-node (DaemonSet, this) — per-node scraping:
+#   alloy-hostlogs (DaemonSet, this) — per-node scraping:
 #     - kernel-capture logs (/var/log/kernel-capture/<node>.log)
 #     - netconsole-receiver logs (on the receiver node only)
 #     - (future) kubelet/cadvisor local scraping (avoids API proxy overhead)
@@ -28,7 +28,7 @@
 apiVersion: helm.toolkit.fluxcd.io/v2
 kind: HelmRelease
 metadata:
-  name: alloy-node
+  name: alloy-hostlogs
   namespace: monitoring
 spec:
   interval: 30m
@@ -57,7 +57,7 @@ spec:
     # Use a distinct fullnameOverride so resources don't collide with
     # the existing `alloy` HelmRelease (which has its own SA, Deployment,
     # ConfigMap, Service all named `alloy`).
-    fullnameOverride: alloy-node
+    fullnameOverride: alloy-hostlogs
 
     alloy:
       # Lower resources than the Deployment because this only does file
@@ -106,7 +106,7 @@ spec:
         create: true
         content: |
           // ============================================
-          // alloy-node — per-node telemetry collector
+          // alloy-hostlogs — per-node telemetry collector
           // ============================================
 
           // ----------------------------------------
@@ -303,6 +303,16 @@ spec:
     # Controller: DaemonSet so we run on every node
     controller:
       type: daemonset
+      # Renamed from `alloy-hostlogs` 2026-12-29. "node" read as "a per-node copy of
+      # alloy", which is wrong and cost real debugging time: someone (me) grepped
+      # this release for a pod-log severity rule, found nothing, and concluded a
+      # config change had not deployed. It had -- just in the OTHER release.
+      extraAnnotations:
+        catalyst.io/role: "host-log-collector"
+        catalyst.io/collects: "host files only: /var/log/kernel-capture/*.log, /var/log/netconsole-receiver/*.log"
+        catalyst.io/does-not-collect: "pod logs -- those belong to the `alloy` Deployment, which is the only release with loki.source.kubernetes and the severity ladder"
+        catalyst.io/why-daemonset: "these files are node-local and invisible to the Kubernetes API, so a single Deployment physically cannot reach them"
+        catalyst.io/exposes-service: "none -- nothing resolves this by DNS, it only writes outbound"
       tolerations:
         - operator: Exists   # run on all nodes including control plane
       # `volumes.extra` adds entries to the pod's spec.volumes.
@@ -313,7 +323,7 @@ spec:
               path: /var/log
               type: Directory
 
-    # No cluster API scraping is done by alloy-node, so minimal RBAC needed.
+    # No cluster API scraping is done by alloy-hostlogs, so minimal RBAC needed.
     # The default ServiceAccount + ClusterRole from the chart still gets
     # created for symmetry (lets Alloy read CRDs if we later add features).
     rbac:
@@ -323,11 +333,11 @@ spec:
     crds:
       create: false
 
-    # No service needed — alloy-node has no external endpoints
+    # No service needed — alloy-hostlogs has no external endpoints
     service:
       enabled: false
 
-    # ServiceMonitor for self-scraping — disabled, alloy-node pushes to
+    # ServiceMonitor for self-scraping — disabled, alloy-hostlogs pushes to
     # Mimir directly via prometheus.remote_write above
     serviceMonitor:
       enabled: false

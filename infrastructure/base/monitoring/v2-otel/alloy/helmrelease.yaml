@@ -297,7 +297,7 @@ spec:
                 `set(attributes["service.name"], attributes["app"])                    where attributes["app"] != nil`,
                 `set(attributes["service.name"], attributes["app_kubernetes_io_name"]) where attributes["service.name"] == nil and attributes["app_kubernetes_io_name"] != nil`,
                 `set(attributes["service.name"], attributes["container"])              where attributes["service.name"] == nil and attributes["container"] != nil`,
-                // kernel-capture is a FILE tail from alloy-node, not a pod log, so it
+                // kernel-capture is a FILE tail from alloy-hostlogs, not a pod log, so it
                 // has no namespace/pod/container to be named from -- fall back to the
                 // Loki job. It was the only stream left unnamed (7 rows/min) and it is
                 // the one stream that cannot be re-collected after the fact.
@@ -1709,6 +1709,15 @@ spec:
 
     # Controller settings
     controller:
+      # Its companion is `alloy-hostlogs` (DaemonSet, renamed from `alloy-hostlogs`
+      # 2026-12-29). They are NOT two copies of the same collector: this one owns
+      # pod logs and the OTLP receiver, that one tails two host log directories.
+      extraAnnotations:
+        catalyst.io/role: "cluster-collector"
+        catalyst.io/collects: "pod logs via loki.source.kubernetes + cluster-wide scrape targets (kube-state-metrics, minio, argocd, hubble, blackbox, traefik) + OTLP on alloy:4317/4318"
+        catalyst.io/owns: "the log severity ladder -- any severity_text rule change belongs HERE, not in alloy-hostlogs"
+        catalyst.io/why-single-replica: "these targets are singletons; a DaemonSet would scrape each one once per node and duplicate every series in Mimir"
+        catalyst.io/exposes-service: "alloy:4317 (OTLP gRPC), :4318 (OTLP HTTP), :12345 (ready/UI) -- senders hardcode this name, do not rename"
       # Alloy configuration
       # SOFT preference away from the two memory-tight nodes. alloy is the largest
       # single memory consumer in the cluster (3.5-4 GiB steady after the cardinality
