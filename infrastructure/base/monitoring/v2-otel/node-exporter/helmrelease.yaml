@@ -25,7 +25,26 @@ spec:
     # Alloy looks for app.kubernetes.io/name: prometheus-node-exporter
     service:
       annotations:
-        prometheus.io/scrape: 'true'
+        # prometheus.io/scrape is NOT set here on purpose. Chart 4.60.1 emits it
+        # itself, and setting it again produced a DUPLICATE YAML KEY in the
+        # rendered Service:
+        #
+        #   annotations:
+        #     prometheus.io/scrape: "true"
+        #     prometheus.io/port: "9100"
+        #     prometheus.io/scrape: "true"   <- chart's own
+        #
+        # Helm's post-render then failed with
+        #   line 19: mapping key "prometheus.io/scrape" already defined at line 17
+        # and the HelmRelease had been stuck Released=False since 2026-12-13 --
+        # SIXTEEN DAYS running chart 4.56.1 while this file asked for 4.60.1.
+        # Nothing surfaced it: the DaemonSet stayed 5/5 Ready the whole time
+        # because the OLD release kept running. Any node-exporter change made in
+        # that window silently never shipped.
+        #
+        # Verified by rendering the chart locally with these exact values before
+        # and after: the annotation is still present (the chart supplies it), the
+        # duplicate is gone, and all 3 documents parse.
         prometheus.io/port: '9100'
 
     # Resources for homelab
