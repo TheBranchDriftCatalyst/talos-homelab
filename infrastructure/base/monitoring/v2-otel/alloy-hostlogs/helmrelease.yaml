@@ -153,6 +153,18 @@ spec:
           loki.source.file "kernel_capture" {
             targets    = local.file_match.kernel_capture.targets
             forward_to = [loki.process.panic_detect.receiver]
+            // tail_from_end: with NO existing position file, start at EOF instead of
+            // byte 0. Persisting positions (see controller.volumes.extra) stops the
+            // replay on every SUBSEQUENT restart, but the FIRST start after that
+            // change still has no positions -- so without this, the fix for the
+            // 104,134-row replay would itself trigger one final 104,134-row replay.
+            // Verified accepted by Alloy v1.22.1 with a live `alloy run` probe, and
+            // the probe was proven able to fail (a bogus attribute gives 3 config
+            // errors, this gives 0).
+            // Cost: on a genuinely fresh node, lines written before Alloy first
+            // starts are never collected. Correct trade for a continuous host tail --
+            // the alternative is re-ingesting the entire file history as "new".
+            tail_from_end = true
           }
 
           // ----------------------------------------
@@ -171,6 +183,18 @@ spec:
           loki.source.file "netconsole" {
             targets    = local.file_match.netconsole.targets
             forward_to = [loki.process.panic_detect.receiver]
+            // tail_from_end: with NO existing position file, start at EOF instead of
+            // byte 0. Persisting positions (see controller.volumes.extra) stops the
+            // replay on every SUBSEQUENT restart, but the FIRST start after that
+            // change still has no positions -- so without this, the fix for the
+            // 104,134-row replay would itself trigger one final 104,134-row replay.
+            // Verified accepted by Alloy v1.22.1 with a live `alloy run` probe, and
+            // the probe was proven able to fail (a bogus attribute gives 3 config
+            // errors, this gives 0).
+            // Cost: on a genuinely fresh node, lines written before Alloy first
+            // starts are never collected. Correct trade for a continuous host tail --
+            // the alternative is re-ingesting the entire file history as "new".
+            tail_from_end = true
           }
 
           // ----------------------------------------
