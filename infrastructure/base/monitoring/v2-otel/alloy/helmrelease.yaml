@@ -344,6 +344,29 @@ spec:
                 `set(log.severity_text, "info") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)(\\blevel=(info|information)|\"(level|severity)\"\\s*:\\s*\"(info|information)|\"s\"\\s*:\\s*\"I\")")`,
                 `set(log.severity_text, "debug") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)(\\blevel=(debug|dbug)|\"(level|severity)\"\\s*:\\s*\"(debug|dbug)|\"s\"\\s*:\\s*\"D\")")`,
                 `set(log.severity_text, "trace") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)(\\blevel=trace|\"(level|severity)\"\\s*:\\s*\"trace)")`,
+                // python logging + scrapy. Both print the levelname in a shape the
+                // logfmt/JSON rules above do NOT match -- python's default
+                // "%(name)s - %(levelname)s - %(message)s" and scrapy's
+                // "[logger] LEVEL: msg" -- so without these the line fell all the way
+                // through to the `exception` rule below and ANY mention of the word
+                // error/exception won, overriding the level the service declared.
+                //
+                // Measured cost of not having this (2026-12-29):
+                //   goblin-crawler `[scrapy.spidermiddlewares.httperror] INFO: Ignoring
+                //   response <500 ...>` was stored as ERROR purely because the LOGGER
+                //   NAME contains "httperror" -- 71,205 rows in 7d, all of them INFO.
+                //   dagster `- dagster - WARNING - ...DagsterUserCodeUnreachableError`
+                //   was stored as ERROR for the same reason.
+                //
+                // UPPERCASE ONLY, deliberately: these are levelname tokens, not prose.
+                // A case-insensitive match here would reclassify any sentence
+                // containing " - error - ". The `]`-anchored half likewise requires the
+                // bracket that closes a logger name.
+                `set(log.severity_text, "fatal") where log.severity_text == "" and IsMatch(log.cache["lvl"], "( - (CRITICAL|FATAL) - |\\] (CRITICAL|FATAL):)")`,
+                `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "( - ERROR - |\\] ERROR:)")`,
+                `set(log.severity_text, "warn") where log.severity_text == "" and IsMatch(log.cache["lvl"], "( - WARNING - |\\] WARNING:)")`,
+                `set(log.severity_text, "info") where log.severity_text == "" and IsMatch(log.cache["lvl"], "( - INFO - |\\] INFO:)")`,
+                `set(log.severity_text, "debug") where log.severity_text == "" and IsMatch(log.cache["lvl"], "( - DEBUG - |\\] DEBUG:)")`,
                 // numeric     (pino/bunyan "level":NN)
                 `set(log.severity_text, "fatal") where log.severity_text == "" and IsMatch(log.cache["lvl"], "\"level\"\\s*:\\s*(6[0-9]|[7-9][0-9])")`,
                 `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "\"level\"\\s*:\\s*5[0-9]")`,
