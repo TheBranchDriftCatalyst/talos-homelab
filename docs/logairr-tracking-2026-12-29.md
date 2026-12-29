@@ -167,3 +167,81 @@ URL or image), not many distinct faults.
   severity. Measured 64,737 -> 18,313 (-72%) across matched 8h windows.
   Self-inflicted: the kernel-capture row is a one-time replay caused by the
   alloy DaemonSet rename.
+
+## Session state — 2026-12-29 (written before a context compaction)
+
+Durable record so this survives losing the conversation. Nothing below is in
+anyone's head; every claim has a commit or a measurement.
+
+### Landed and VERIFIED today
+
+| Fix | Commit | Verification |
+|---|---|---|
+| dagster — `load_from: []`, all 4 code locations were 0/0 | `089afa0` (catalyst-data, main) | 4,080/hr -> **0**, measured post-restart |
+| fchat-postgres — re-cloned diverged replica | (cluster op, no commit) | **3/3**, both replicas `streaming` from the primary |
+| logAIrr ingress — `redirect-to-https` -> `redirect-https` | `d823657` (logAIrr repo) | traefik errors 684 -> **0** in matched 8h windows |
+| Alloy — python/scrapy level parsing before the exception rule | `08713bd1` | 5 rules live in `cm/alloy` |
+| version-checker — image cache 30m -> 8h | `458c3fad` | live arg confirmed, pod rolled |
+| Storage dashboard — 4 panels retargeted, 2 retitled | `53671087` | `kubelet_volume_stats_*` proven to report the BACKING FS: 93 series, only 11 distinct values |
+| node-exporter — duplicate `prometheus.io/scrape` | `d5554d4a` | release had been stuck **16 days** on chart 4.56.1; now upgrades |
+| mountstats enabled, then cardinality-bounded | `383975e1`, `ef9694d3` | 47,937 series measured (15x my estimate); 6 of 8 op families dropped at scrape |
+| Noise downgrades — sabnzbd / cowrie / goblin-crawler | `383975e1` | coverage 1439/1439, 918/918, 1578/1578 over 3h |
+| Alloy rename `alloy-node` -> `alloy-hostlogs` + annotations | `9a0d3f7f` | 5/5 pods 2/2, tailing host files again |
+| **Zot — `anonymousPolicy` added** (was only `defaultPolicy`) | `c73b0a3c` | unauthenticated `/v2/`, tags, manifests all **200** |
+| **CoreDNS — `registry.talos00` rewrite -> Traefik** | `64cf47a5` | resolves to 10.103.83.240; http+https both 200 |
+| version-checker — removed hostAliases/creds/selfhosted entry | `64cf47a5`, `e0091f47` | zot tag-fetch failures 22,609/7d -> **0**; mis-routed `client=selfhosted` 339 -> **0** |
+
+Measured effect of the first wave: **64,737 -> 18,313 errors (-72%)** across
+matched 8h windows.
+
+### Agents in flight when this was written
+
+Five investigate-only subagents. Results were NOT yet received; fold each into
+the Finding column when they land.
+
+1. `kube-apiserver` (95,480/7d) — test whether these were downstream of the
+   broken CNPG replica rather than an apiserver fault (they fell 32% when
+   fchat-postgres was repaired, untouched).
+2. `blackbox-exporter` (46,466) — real breakage vs. auth-gated targets that are
+   SUPPOSED to return non-2xx to an unauthenticated prober.
+3. Observability self-noise — mimir, loki, alloy, grafana-operator,
+   alertmanager-discord. Two anomalies to resolve: **loki still logs 5,074
+   errors despite being removed as the log store**, and **grafana-operator went
+   to exactly 0 in 24h**.
+4. Apps — kometa, argocd-notifications-controller, tubesync, stash, seerr,
+   aws-inventory-exporter, unifi-port-forward (0 in 24h).
+5. Controllers + the long tail, grouped by shape.
+
+### Outstanding / UNVERIFIED
+
+- **storage-io-churn dashboard — never started.** PromQL is designed; intended
+  as a section in `central-cluster-storage` (folder `ops-storage`). mountstats
+  data now exists to feed its best panel.
+- **Zot consumer cleanup.** With anonymous read working, `argocd/zot-secret`
+  and `argocd-image-updater-system/zot-secret` are read-only and should be
+  removable; `forgejo-runner/zot-dockerconfig` (push) and
+  `registry/zot-secrets` (htpasswd source) stay. **4 -> 2.** Verify each
+  consumer still works BEFORE deleting.
+- **version-checker fork.** Upstream shipped **v0.12.0** (2026-11-17); we run a
+  v0.11.0 fork. `scratchpad/version-checker-v0.11.0.patch` is MISSING from the
+  repo, so the fork is unreproducible and cannot be diffed against upstream.
+  Reconstruct the patch before deciding to rebase or drop.
+- **Grafana MCP tools are broken** — `refusing cross-origin redirect
+  (http://grafana.talos00 -> https://grafana.talos00)`. The MCP server's
+  GRAFANA_URL needs the `https://` scheme. Workaround: port-forward
+  `svc/mimir-query-frontend` and query with header `X-Scope-OrgID: anonymous`.
+- **Re-measure everything after 2026-12-30.** Most 7d numbers in the table
+  above still carry pre-fix history.
+
+### Hard-won facts worth not rediscovering
+
+- `kubelet_volume_stats_*` reports the **backing filesystem**, never the PVC.
+  Per-PVC used-bytes does not exist in this cluster.
+- The log store is **ClickHouse**, not Loki. Query:
+  `kubectl -n monitoring exec chi-hyperdx-logs-logs-0-0-0 -- clickhouse-client -q "<SQL>"`,
+  table `default.otel_logs`.
+- Flux `Ready=True` on a parent Kustomization says nothing about a child:
+  version-checker has its OWN Kustomization, and the Alloy severity rules live
+  in the `alloy` release, NOT `alloy-hostlogs`. Both cost real time today.
+- A HelmRelease can sit `Released=False` for weeks while its workload stays
+  happily Ready on the OLD release. Check `lastAttemptedRevision` vs history.
