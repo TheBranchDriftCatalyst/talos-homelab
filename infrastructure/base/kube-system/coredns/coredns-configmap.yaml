@@ -59,6 +59,28 @@ data:
         # wildcard -> same Traefik. TALOS-6vf.
         rewrite name auth.knowledgedump.space traefik.traefik.svc.cluster.local
 
+        # In-cluster resolution for registry.talos00 -> Traefik, which serves
+        # the *.talos00 cert and routes Host(`registry.talos00`) to zot:5000.
+        #
+        # WHY THIS EXISTS. registry.talos00 is a Talos extraHostEntries fact
+        # (-> 192.168.1.54) that is true ONLY on the nodes. CoreDNS had no
+        # record, so from inside a pod the name did not resolve at all. Node
+        # image pulls were unaffected (containerd uses the node's hosts file),
+        # which is why this stayed invisible -- but anything in-cluster talking
+        # to the registry API simply could not. version-checker logged 22,609
+        # tag-fetch failures in 7d for exactly this reason.
+        #
+        # TRAEFIK, NOT zot.registry.svc, deliberately: callers address
+        # registry.talos00 on 443/80 (it is a registry hostname in image refs),
+        # while Zot's Service listens on 5000. Pointing at the Service would
+        # resolve the name and then connect to a port nothing serves. Traefik
+        # preserves both the port semantics and the certificate. Same reasoning
+        # as the auth.knowledgedump.space rewrite directly above.
+        #
+        # This REPLACES per-pod hostAliases. Any pod needing the registry API
+        # now just resolves it, instead of each one carrying its own alias.
+        rewrite name registry.talos00 traefik.traefik.svc.cluster.local
+
         kubernetes cluster.local in-addr.arpa ip6.arpa {
             pods insecure
             fallthrough in-addr.arpa ip6.arpa

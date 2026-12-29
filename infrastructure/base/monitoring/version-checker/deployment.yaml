@@ -42,16 +42,6 @@ spec:
                     operator: NotIn
                     values: [talos03]
       serviceAccountName: version-checker
-      # registry.talos00 resolves ONLY on the nodes (Talos extraHostEntries ->
-      # 192.168.1.54). CoreDNS has no record for it, so from inside a pod the
-      # name does not resolve at all -- which is why every Zot tag lookup
-      # failed. Verified 2026-12-29: with this alias the request reaches Zot
-      # and returns 401 (an auth answer, i.e. connectivity) instead of a DNS
-      # failure.
-      hostAliases:
-        - ip: "192.168.1.54"
-          hostnames:
-            - registry.talos00
       # Needed because the image above is the patched fork in Zot, and Zot
       # challenges /v2/ even with defaultPolicy read -- an anonymous pull fails
       # with "no basic auth credentials". ESO already templates this secret
@@ -164,13 +154,6 @@ spec:
             # known-configurations.md is a 404 and this is a fork anyway.
             - name: VERSION_CHECKER_SELFHOSTED_HOST_ZOT
               value: "registry.talos00"
-            - name: VERSION_CHECKER_SELFHOSTED_USERNAME_ZOT
-              value: "panda"
-            - name: VERSION_CHECKER_SELFHOSTED_PASSWORD_ZOT
-              valueFrom:
-                secretKeyRef:
-                  name: version-checker-zot
-                  key: password
             # https://registry.talos00 is served with the homelab CA, which is
             # not in the image's trust store -- plain curl gets a TLS failure
             # (000) where curl -k gets 401. Mount the CA rather than setting
