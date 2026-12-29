@@ -33,6 +33,22 @@ spec:
     - match: Host(`hubble.talos00`)
       kind: Rule
       middlewares:
+        # KEPT DELIBERATELY, same reason as the `tls: {}` note below
+        # (TALOS-a38d.3): Kyverno cannot reach kube-system, so
+        # ingressroute-lan-only-talos00 can never inject lan-only here and this
+        # route must declare it itself.
+        #
+        # IT WAS MISSING AND THAT WAS A REAL GAP, not a cosmetic one. hubble-ui
+        # and hubble-ui-http were the two *.talos00 routes the policy exists to
+        # protect that it could not protect. lan-only did eventually appear in
+        # CLUSTER STATE -- by attrition, after ~3,900 generations of the policy
+        # retrying -- but it was never in git, so it would vanish on any force
+        # apply or policy removal, silently, with no drift to see.
+        #
+        # lan-only goes FIRST: an ipAllowList that runs after forward-auth would
+        # let an off-LAN client reach the auth flow before being rejected.
+        - name: lan-only
+          namespace: traefik
         # MIGRATED to the dedicated *.talos00 outpost (TALOS-22nn stage 1), so
         # this app's login stays on the LAN (https://auth.talos00) rather than
         # round-tripping out to https://auth.knowledgedump.space.
@@ -71,6 +87,10 @@ spec:
     - match: Host(`hubble.talos00`)
       kind: Rule
       middlewares:
+        # Same reason as the websecure route above: Kyverno cannot reach
+        # kube-system, so lan-only is declared here rather than injected.
+        - name: lan-only
+          namespace: traefik
         - name: redirect-https
           namespace: traefik
       services:
