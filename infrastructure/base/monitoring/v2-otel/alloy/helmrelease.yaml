@@ -398,6 +398,40 @@ spec:
                 // Nothing declared a level: info. NEVER leave it empty, or the
                 // collector reclaims the line and guesses.
                 `set(log.severity_text, "info") where log.severity_text == ""`,
+                // ── NOISE DOWNGRADES (2026-12-29) ──────────────────────────
+                // Three services whose ERRORs are their NORMAL operating output.
+                // Each rule is scoped to ONE app AND to that app's specific noise
+                // shape, so a genuine failure in the same service still reports as
+                // error. Downgraded to warn, not dropped: the lines stay queryable,
+                // they just stop counting as errors.
+                //
+                // Coverage measured over 3h before writing these, so none is a
+                // silent no-op (match / total):
+                //   sabnzbd        1439 / 1439
+                //   cowrie          918 /  918
+                //   goblin-crawler 1578 / 1578
+                // ~31k lines/day between them, ~19% of the cluster's error volume.
+                //
+                // sabnzbd: CPython 3.14 GC closing an already-closed file at
+                // interpreter shutdown. The app CANNOT suppress this -- it is
+                // written to stderr by the interpreter itself, below any logging
+                // config -- so it has to be handled here.
+                `set(log.severity_text, "warn") where log.severity_text == "error" and resource.attributes["app"] == "sabnzbd" and IsMatch(log.cache["lvl"], "Exception ignored while calling deallocator")`,
+                // cowrie: it is a HONEYPOT. "Unhandled Error" from
+                // CowrieTelnetTransport / HoneyPotSSHTransport is an attacker
+                // hitting it, i.e. the service doing its job. Scoped to the
+                // transport tracebacks so a cowrie startup/config failure is
+                // still an error.
+                `set(log.severity_text, "warn") where log.severity_text == "error" and resource.attributes["app"] == "cowrie" and IsMatch(log.cache["lvl"], "(Unhandled Error|CowrieTelnetTransport|HoneyPotSSHTransport|Transport)")`,
+                // goblin-crawler: a Tor .onion crawler. Most hidden services are
+                // offline, so DownloadTimeoutError and the twisted defer traceback
+                // are the EXPECTED steady state of crawling, not a fault. Note this
+                // is NOT the same thing as the scrapy `] INFO:` promotion fixed
+                // above -- that was a parser bug, this is genuine-but-expected
+                // failure. Uses app_kubernetes_io_name because this pod sets no
+                // `app` label.
+                `set(log.severity_text, "warn") where log.severity_text == "error" and resource.attributes["app_kubernetes_io_name"] == "goblin-crawler" and IsMatch(log.cache["lvl"], "(DownloadTimeoutError|StopDownload|twisted)")`,
+
                 `set(log.severity_number, SEVERITY_NUMBER_FATAL) where log.severity_number == 0 and log.severity_text == "fatal"`,
                 `set(log.severity_number, SEVERITY_NUMBER_ERROR) where log.severity_number == 0 and log.severity_text == "error"`,
                 `set(log.severity_number, SEVERITY_NUMBER_WARN) where log.severity_number == 0 and log.severity_text == "warn"`,

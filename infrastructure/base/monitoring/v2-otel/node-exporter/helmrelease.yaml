@@ -85,5 +85,30 @@ spec:
 
     # Collectors configuration
     extraArgs:
+      # MOUNTSTATS — enabled 2026-12-29. Off by default in node-exporter.
+      #
+      # WHY: the cluster does ~2,266 NFS RPC/s against the Synology, and 975/s
+      # of that is Getattr — 43% of all NFS ops, against 2.7% writes. That is
+      # the signature of an attribute-cache miss, and it is dead steady (965/s
+      # over the last hour vs 975/s over 7d), so it is a floor, not a spike.
+      # It is also confined to talos06 and talos02-gpu; the other three nodes
+      # are at zero.
+      #
+      # We could not act on it because NOTHING attributes NFS IO to a workload:
+      #   - node_nfs_* is per-node kernel RPC only ("talos06 did it")
+      #   - container_fs_* does not cover NFS mounts (network writes never
+      #     reach the block layer, so node_disk_* misses them too)
+      #   - kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC
+      #     (all 78 NFS PVCs report the identical share-wide 53,898 GiB)
+      # mountstats closes that gap: node_mountstats_nfs_* is per MOUNT POINT,
+      # with bytes and per-operation RTT, and the mount path maps back to a PVC
+      # and therefore a workload.
+      #
+      # CARDINALITY, measured not guessed: 123 NFS mounts cluster-wide
+      # (talos02-gpu 68, talos06 54, talos00 1, talos01/talos03 0) at roughly
+      # 25-30 series per mount = ~3,000-3,700 new series. Small against this
+      # cluster's budget, and bounded by the PVC count rather than by request
+      # volume. Revisit if the NFS PVC count grows by an order of magnitude.
+      - --collector.mountstats
       - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
       - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$
