@@ -4267,7 +4267,7 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "description": "Count of NFS-backed PVCs whose filesystem is more than 85% full. NFS-backed PVCs only \u2014 local-path PVCs never emit kubelet_volume_stats_* (see scope note).",
+          "description": "REPLACED 2026-12-29. Was 'NFS PVCs >85% full', which counted PVCs using a per-PVC number that does not exist. kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC. Both storage classes are bind-mount style with no per-volume quota (local-path hostPath, NFS subdir), so statfs returns the parent filesystem. Verified 2026-12-29: 93 PVC series carry only 11 DISTINCT values -- 78 of them report the whole Synology share (~53,908 GiB). Per-PVC used-bytes does not exist in this cluster. These panels now report the backing filesystem explicitly.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4322,13 +4322,14 @@
                 "uid": "mimir"
               },
               "editorMode": "code",
-              "expr": "count((100 * (max by(namespace,persistentvolumeclaim)(kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}) and on(namespace,persistentvolumeclaim) ((max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on(namespace,persistentvolumeclaim) (max by(namespace,pod,persistentvolumeclaim,volume)(kube_pod_spec_volumes_persistentvolumeclaims_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\"}) * on(namespace,pod) group_left(node) (max by(namespace,pod,node)(kube_pod_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"}) and on(namespace,pod) max by(namespace,pod)(kube_pod_status_phase{job=\"kube-state-metrics\",phase=~\"Running|Pending|Unknown\"} == 1)))) or (max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on() (count(kube_node_info{job=\"kube-state-metrics\",node=~\"${node:regex}\"}) == count(kube_node_info{job=\"kube-state-metrics\"}))))) / (max by(namespace,persistentvolumeclaim)(kubelet_volume_stats_capacity_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}) and on(namespace,persistentvolumeclaim) ((max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on(namespace,persistentvolumeclaim) (max by(namespace,pod,persistentvolumeclaim,volume)(kube_pod_spec_volumes_persistentvolumeclaims_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\"}) * on(namespace,pod) group_left(node) (max by(namespace,pod,node)(kube_pod_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"}) and on(namespace,pod) max by(namespace,pod)(kube_pod_status_phase{job=\"kube-state-metrics\",phase=~\"Running|Pending|Unknown\"} == 1)))) or (max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on() (count(kube_node_info{job=\"kube-state-metrics\",node=~\"${node:regex}\"}) == count(kube_node_info{job=\"kube-state-metrics\"})))))) > 85) or vector(0)",
+              "expr": "100 * nfs_backend_used_bytes / clamp_min(nfs_backend_size_bytes, 1)",
               "instant": true,
               "range": false,
-              "refId": "A"
+              "refId": "A",
+              "legendFormat": "share used %"
             }
           ],
-          "title": "NFS PVCs >85% full",
+          "title": "NAS share fill %",
           "type": "stat"
         },
         {
@@ -4336,7 +4337,7 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "description": "NFS-backed PVCs whose available bytes, linearly extrapolated from the last 24h (predict_linear), go negative within 7 days. 0 = nothing on track to fill. NFS-backed PVCs only (see scope note).",
+          "description": "REPLACED 2026-12-29. Was 'Projected full <7d', a predict_linear over the backing-filesystem value replicated across 78 PVCs. kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC. Both storage classes are bind-mount style with no per-volume quota (local-path hostPath, NFS subdir), so statfs returns the parent filesystem. Verified 2026-12-29: 93 PVC series carry only 11 DISTINCT values -- 78 of them report the whole Synology share (~53,908 GiB). Per-PVC used-bytes does not exist in this cluster. These panels now report the backing filesystem explicitly.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4391,13 +4392,14 @@
                 "uid": "mimir"
               },
               "editorMode": "code",
-              "expr": "count((max by(namespace,persistentvolumeclaim)(predict_linear(kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}[24h],7*86400)) and on(namespace,persistentvolumeclaim) ((max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on(namespace,persistentvolumeclaim) (max by(namespace,pod,persistentvolumeclaim,volume)(kube_pod_spec_volumes_persistentvolumeclaims_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\"}) * on(namespace,pod) group_left(node) (max by(namespace,pod,node)(kube_pod_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"}) and on(namespace,pod) max by(namespace,pod)(kube_pod_status_phase{job=\"kube-state-metrics\",phase=~\"Running|Pending|Unknown\"} == 1)))) or (max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on() (count(kube_node_info{job=\"kube-state-metrics\",node=~\"${node:regex}\"}) == count(kube_node_info{job=\"kube-state-metrics\"}))))) < 0) or vector(0)",
+              "expr": "(nfs_backend_size_bytes - nfs_backend_used_bytes) / clamp_min(deriv(nfs_backend_used_bytes[6h]), 1) / 86400",
               "instant": true,
               "range": false,
-              "refId": "A"
+              "refId": "A",
+              "legendFormat": "days to full"
             }
           ],
-          "title": "Projected full <7d",
+          "title": "NAS days to full (share)",
           "type": "stat"
         },
         {
@@ -4405,7 +4407,7 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "description": "Live filesystem fill per NFS-backed PVC from kubelet volume stats: capacity, used, available and used-%. Deduplicated across nodes (RWX PVCs mount on several nodes) with max by (namespace, persistentvolumeclaim). NFS-backed PVCs only \u2014 local-path PVCs never appear here (see scope note). Most rows share the same NAS backend so used-% is near-identical by design.",
+          "description": "TITLE CORRECTED 2026-12-29. The 'requested' column is real (kube-state-metrics); any used/capacity column is the BACKING FILESYSTEM. kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC. Both storage classes are bind-mount style with no per-volume quota (local-path hostPath, NFS subdir), so statfs returns the parent filesystem. Verified 2026-12-29: 93 PVC series carry only 11 DISTINCT values -- 78 of them report the whole Synology share (~53,908 GiB). Per-PVC used-bytes does not exist in this cluster. These panels now report the backing filesystem explicitly.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4557,7 +4559,7 @@
               "refId": "D"
             }
           ],
-          "title": "Filesystem capacity / fill reported through selected PVCs",
+          "title": "Backing filesystem reported THROUGH each PVC (not per-PVC usage)",
           "transformations": [
             {
               "id": "merge",
@@ -4595,7 +4597,7 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "description": "Available bytes per NFS-backed PVC over time \u2014 the fill trend. Deduplicated with max by (namespace, persistentvolumeclaim). Because most PVCs share the same NAS backend the lines largely overlap; divergent lines are dedicated exports. NFS-backed PVCs only (see scope note).",
+          "description": "RETARGETED 2026-12-29. Was 'Available bytes per PVC (trend)'. kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC. Both storage classes are bind-mount style with no per-volume quota (local-path hostPath, NFS subdir), so statfs returns the parent filesystem. Verified 2026-12-29: 93 PVC series carry only 11 DISTINCT values -- 78 of them report the whole Synology share (~53,908 GiB). Per-PVC used-bytes does not exist in this cluster. These panels now report the backing filesystem explicitly.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4677,13 +4679,24 @@
                 "uid": "mimir"
               },
               "editorMode": "code",
-              "expr": "(max by(namespace,persistentvolumeclaim)(kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}) and on(namespace,persistentvolumeclaim) ((max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on(namespace,persistentvolumeclaim) (max by(namespace,pod,persistentvolumeclaim,volume)(kube_pod_spec_volumes_persistentvolumeclaims_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\"}) * on(namespace,pod) group_left(node) (max by(namespace,pod,node)(kube_pod_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"}) and on(namespace,pod) max by(namespace,pod)(kube_pod_status_phase{job=\"kube-state-metrics\",phase=~\"Running|Pending|Unknown\"} == 1)))) or (max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on() (count(kube_node_info{job=\"kube-state-metrics\",node=~\"${node:regex}\"}) == count(kube_node_info{job=\"kube-state-metrics\"})))))",
-              "legendFormat": "{{namespace}}/{{persistentvolumeclaim}}",
+              "expr": "nfs_backend_size_bytes - nfs_backend_used_bytes",
+              "legendFormat": "NAS share (Synology)",
               "range": true,
               "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "mimir"
+              },
+              "editorMode": "code",
+              "expr": "node_filesystem_avail_bytes{mountpoint=\"/var\"}",
+              "legendFormat": "{{instance}} /var (local-path)",
+              "range": true,
+              "refId": "B"
             }
           ],
-          "title": "Available bytes per PVC (trend)",
+          "title": "Backing filesystem available \u00b7 NAS share + node /var",
           "type": "timeseries"
         },
         {
@@ -4691,7 +4704,7 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "description": "Available divided by positive observed growth rate. Shared NFS filesystem forecasts repeat per claim; not isolated per-PVC usage. All four filters apply.",
+          "description": "RETARGETED 2026-12-29. Was 'Filesystem forecast \u00b7 days to full' keyed per PVC. kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC. Both storage classes are bind-mount style with no per-volume quota (local-path hostPath, NFS subdir), so statfs returns the parent filesystem. Verified 2026-12-29: 93 PVC series carry only 11 DISTINCT values -- 78 of them report the whole Synology share (~53,908 GiB). Per-PVC used-bytes does not exist in this cluster. These panels now report the backing filesystem explicitly.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -4796,14 +4809,15 @@
                 "uid": "mimir"
               },
               "editorMode": "code",
-              "expr": "((max by(namespace,persistentvolumeclaim)(kubelet_volume_stats_available_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}) and on(namespace,persistentvolumeclaim) ((max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on(namespace,persistentvolumeclaim) (max by(namespace,pod,persistentvolumeclaim,volume)(kube_pod_spec_volumes_persistentvolumeclaims_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\"}) * on(namespace,pod) group_left(node) (max by(namespace,pod,node)(kube_pod_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"}) and on(namespace,pod) max by(namespace,pod)(kube_pod_status_phase{job=\"kube-state-metrics\",phase=~\"Running|Pending|Unknown\"} == 1)))) or (max by(namespace,persistentvolumeclaim,storageclass,volumename)(kube_persistentvolumeclaim_info{job=\"kube-state-metrics\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",storageclass=~\"${storageclass:regex}\"}) and on() (count(kube_node_info{job=\"kube-state-metrics\",node=~\"${node:regex}\"}) == count(kube_node_info{job=\"kube-state-metrics\"}))))) / max by(namespace,persistentvolumeclaim)(deriv(kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}[6h])) / 86400) and (max by(namespace,persistentvolumeclaim)(deriv(kubelet_volume_stats_used_bytes{job=\"kubelet\",namespace=~\"${namespace:regex}\",persistentvolumeclaim=~\"${pvc:regex}\",node=~\"${node:regex}\"}[6h])) > 0)",
+              "expr": "node_filesystem_avail_bytes{mountpoint=\"/var\"} / clamp_min(-deriv(node_filesystem_avail_bytes{mountpoint=\"/var\"}[6h]), 1) / 86400",
               "format": "table",
               "instant": true,
               "range": false,
-              "refId": "A"
+              "refId": "A",
+              "legendFormat": "{{instance}}"
             }
           ],
-          "title": "Filesystem forecast \u00b7 days to full",
+          "title": "Node /var days to full (local-path backing store)",
           "transformations": [
             {
               "id": "organize",
@@ -4831,7 +4845,7 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "description": "One row per pod/volume/PVC reference for Running, Pending or Unknown pods. All four filters apply. Shared PVCs repeat for each consumer; do not sum rows. Requested allocation is available for all claims. Filesystem values can be shared NAS totals; a dash means the kubelet exposes no statistics.",
+          "description": "TITLE CORRECTED 2026-12-29. The 'requested' column is real (kube-state-metrics); any used/capacity column is the BACKING FILESYSTEM. kubelet_volume_stats_* reports the BACKING FILESYSTEM, not the PVC. Both storage classes are bind-mount style with no per-volume quota (local-path hostPath, NFS subdir), so statfs returns the parent filesystem. Verified 2026-12-29: 93 PVC series carry only 11 DISTINCT values -- 78 of them report the whole Synology share (~53,908 GiB). Per-PVC used-bytes does not exist in this cluster. These panels now report the backing filesystem explicitly.",
           "fieldConfig": {
             "defaults": {
               "color": {
@@ -5076,7 +5090,7 @@
               "range": false
             }
           ],
-          "title": "PVCs per pod \u00b7 allocation and observed filesystem",
+          "title": "PVCs per pod \u00b7 requested size (real) + backing filesystem (shared)",
           "transformations": [
             {
               "id": "merge",
