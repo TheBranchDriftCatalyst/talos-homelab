@@ -80,14 +80,40 @@ spec:
                 - |
                   set -eu
                   apk add --no-cache curl gettext >/dev/null
-                  # Inert RFC-2606 .invalid default keeps the rendered config
-                  # VALID (Alertmanager loads it; webhook delivery no-ops) until
-                  # the alertmanager-heartbeat Secret supplies a real ping URL.
+                  # DEAD-MAN'S-SWITCH ARMING. If the alertmanager-heartbeat Secret
+                  # supplies a real ping URL, route PipelineHeartbeat to the real
+                  # webhook receiver. If it does not, route it to `muted` -- a
+                  # receiver with NO configs, i.e. a true blackhole -- so
+                  # Alertmanager makes no delivery attempt at all.
+                  #
+                  # WHY NOT just leave the .invalid placeholder: Alertmanager was
+                  # POSTing to an unresolvable host every minute and logging the
+                  # failure, measured at 119 attempts/hour and 17,675 errors in 7d.
+                  # WHY NOT an in-cluster echo endpoint returning 200: that would
+                  # make an UNARMED dead-man's-switch look healthy, which is worse
+                  # than the noise -- the whole value of this alert is telling you
+                  # the monitoring stack can no longer speak for itself.
+                  #
+                  # The URL default is KEPT so the watchdog-heartbeat receiver
+                  # definition stays syntactically valid even while unreferenced.
+                  if [ -n "${HEARTBEAT_URL:-}" ]; then
+                    HEARTBEAT_RECEIVER=watchdog-heartbeat
+                    echo "== heartbeat ARMED -> external observer =="
+                  else
+                    HEARTBEAT_RECEIVER=muted
+                    # Loud, once per run (~96/day) instead of ~2,850 error lines/day.
+                    # The unarmed state MUST stay visible: silencing it without a
+                    # replacement signal is how a dead switch looks healthy forever.
+                    echo "== WARNING: dead-man's-switch UNARMED. PipelineHeartbeat is" \
+                         "blackholed to 'muted'. No external observer will notice if" \
+                         "this monitoring stack dies. Arm it by creating Secret" \
+                         "alertmanager-heartbeat (key url) in monitoring. See TALOS-hbwd. =="
+                  fi
                   : "${HEARTBEAT_URL:=https://heartbeat.invalid/configure-me}"
-                  export HEARTBEAT_URL
+                  export HEARTBEAT_URL HEARTBEAT_RECEIVER
                   echo "== $(date -u) rendering alertmanager config =="
                   # Only substitute $HEARTBEAT_URL — never touch other $tokens.
-                  envsubst '$HEARTBEAT_URL' < /etc/template/alertmanager.tmpl.yaml > /tmp/rendered.yaml
+                  envsubst '$HEARTBEAT_URL $HEARTBEAT_RECEIVER' < /etc/template/alertmanager.tmpl.yaml > /tmp/rendered.yaml
                   # Wrap the alertmanager_config yaml in Mimir's expected
                   # envelope: { alertmanager_config: "...", template_files: {} }
                   {

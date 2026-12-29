@@ -44,7 +44,13 @@ data:
         # wiring in cronjob.yaml. (TALOS-2pz)
         - matchers:
             - alertname="PipelineHeartbeat"
-          receiver: watchdog-heartbeat
+          # SELF-ARMING. The pusher sets $HEARTBEAT_RECEIVER to watchdog-heartbeat
+          # when the alertmanager-heartbeat Secret supplies a real URL, and to the
+          # blackhole receiver `muted` when it does not. Unarmed, Alertmanager
+          # therefore makes NO delivery attempt at all rather than POSTing to an
+          # unresolvable host ~119 times an hour. Arming is just creating the
+          # Secret -- no config edit, nothing to remember.
+          receiver: $HEARTBEAT_RECEIVER
           # Fast heartbeat cadence; external observer sees a steady stream.
           group_wait: 10s
           group_interval: 1m
