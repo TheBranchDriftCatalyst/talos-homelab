@@ -316,35 +316,6 @@ spec:
     # Disable built-in minio - using external MinIO instance
     minio:
       enabled: false
-    # Nginx gateway
-    # DEAD BLOCK — mimir-distributed 6.1.0 has no top-level `nginx` key, so
-    # nothing under here is read. Verified 2026-08-24 against the live
-    # ConfigMap: mimir-gateway-nginx still carries
-    #   resolver kube-dns.kube-system.svc.cluster.local.;
-    # which is precisely the value the comment below says does not work, and
-    # the /prometheus/-/healthy snippet is absent from it entirely. The
-    # resources block is dead too — that one is fixed under `gateway:` below.
-    # Left in place rather than deleted because moving the resolver and the
-    # serverSnippet to gateway.nginx.config changes live gateway behaviour
-    # for the whole metrics write path, which is a separate decision.
-    nginx:
-      enabled: true
-      replicas: 1
-      resources:
-        requests:
-          cpu: 25m
-          memory: 64Mi
-      nginxConfig:
-        # Fix DNS resolution - use kube-dns IP instead of hostname
-        # Default uses "kube-dns.kube-system.svc.cluster.local." which doesn't work
-        resolver: "10.96.0.10"
-        # MinIO Console checks /-/healthy to validate Prometheus URL
-        # See: https://github.com/minio/console/issues/2829
-        serverSnippet: |
-          location = /prometheus/-/healthy {
-            return 200 'Mimir is healthy';
-            add_header Content-Type text/plain;
-          }
     # Monitoring
     metaMonitoring:
       serviceMonitor:
@@ -353,6 +324,40 @@ spec:
           release: kube-prometheus-stack
     # Gateway for external access
     gateway:
+      # nginx.config IS THE LIVE KEY. A top-level `nginx:` block sat here since
+      # at least 2026-08-24 carrying a resolver override and a serverSnippet, and
+      # the chart NEVER READ ANY OF IT -- mimir-distributed dropped the top-level
+      # `nginx` section in 6.0.0 and we run 6.2.3. Confirmed both directions
+      # before moving it: `gateway.nginx.config` exposes resolver and
+      # serverSnippet, and a top-level `nginx` key does not exist in the chart's
+      # values at all.
+      #
+      # WHAT THIS PROVABLY FIXES: the serverSnippet below has never existed in
+      # the rendered config -- /prometheus/-/healthy appeared ZERO times in the
+      # live mimir-gateway-nginx ConfigMap -- so the MinIO Console check that
+      # snippet was added for has never worked. And the resolver was the chart
+      # default (kube-dns.kube-system.svc.cluster.local.), not the 10.96.0.10 the
+      # old block asked for.
+      #
+      # WHAT IT DOES NOT PROVABLY FIX, stated plainly: on 2026-12-29 this gateway
+      # wedged for ~23 minutes after CoreDNS pods were REPLACED (Alloy dropped
+      # metrics throughout; every route timed out while nslookup from the same
+      # pod worked). The proposed mechanism -- a long-lived resolver UDP socket
+      # pinned by Cilium socket-LB to a dead CoreDNS pod IP -- was INFERRED and
+      # never verified. Pointing resolver at the kube-dns ClusterIP does not by
+      # itself defeat socket-level load balancing, so DO NOT read this change as
+      # a fix for that wedge. The known-good recovery remains
+      # `kubectl delete pod -n monitoring <mimir-gateway>`.
+      nginx:
+        config:
+          resolver: "10.96.0.10"
+          # MinIO Console probes /-/healthy to validate a Prometheus URL.
+          # https://github.com/minio/console/issues/2829
+          serverSnippet: |
+            location = /prometheus/-/healthy {
+              return 200 'Mimir is healthy';
+              add_header Content-Type text/plain;
+            }
       # `enabled`, not `enabledNonEnterprise` -- the latter is not a chart key in
       # 6.1.0 and was never read. No behaviour change: the chart defaults the gateway
       # on, which is why mimir-gateway has been running regardless. TALOS-1zwj.
