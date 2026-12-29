@@ -74,6 +74,50 @@ spec:
         - retrans=2
         - noatime
         - nodiratime
+        # NOSHARECACHE -- added 2026-12-29 to make per-PVC NFS IO MEASURABLE.
+        #
+        # THE PROBLEM. The Linux NFS client shares one superblock across every
+        # mount to the same server with the same major options, and
+        # /proc/self/mountstats reports that superblock's AGGREGATE counters for
+        # each mount sharing it. Measured before this change: 78
+        # node_mountstats_* series carried only 9 DISTINCT values -- 35 mounts on
+        # talos02-gpu all reported the identical byte counter. So NFS IO could
+        # not be attributed to a workload by ANY available metric:
+        #   node_nfs_*              per-node only
+        #   container_fs_*          does not cover network filesystems
+        #   kubelet_volume_stats_*  reports the BACKING filesystem
+        #   node_mountstats_*       reported the shared SUPERBLOCK
+        # Four metrics, none per-PVC. That is why the 975 Getattr/s against the
+        # Synology had no owner.
+        #
+        # PROVEN, not assumed. A probe PV mounted with nosharecache on talos06
+        # reported read=104857600 -- exactly the 100 MiB the test pod wrote --
+        # while 20 sibling mounts shared a single unrelated value. Confirmed the
+        # mechanism from the kernel directly: two mounts of DIFFERENT exports
+        # showed byte-identical `bytes:` lines, while a mount with different
+        # options had its own.
+        #
+        # The other half was already true: the nfs-subdir provisioner gives each
+        # PVC its own subdirectory, so the `export` label is unique for 109 of
+        # 126 NFS PVs. Only the counters were shared.
+        #
+        # MEMORY COST, measured on talos06 rather than estimated: 10 extra
+        # superblocks moved Slab by -784 kB and SUnreclaim by -96 kB -- i.e.
+        # BELOW the measurement floor on a node carrying 4.8 GB of slab. Honest
+        # bound: under ~15 MB per superblock, almost certainly far less. It does
+        # NOT multiply TCP connections; transport is shared per server+version.
+        #
+        # COHERENCY CAVEAT. nosharecache gives each mount its own attribute
+        # cache, which matters only where the SAME directory is mounted twice.
+        # Audited: of 15 shared paths, 13 are one Bound + one Released (orphaned)
+        # PV and therefore not concurrently mounted. Exactly TWO are genuinely
+        # double-mounted on this class -- downloads/metube-downloads and
+        # downloads/tubesync-downloads, each claimed from both catalyst-data/ and
+        # downloads/. Both are download staging directories, not databases.
+        #
+        # This affects NEW PVs only; existing PVs keep their options until
+        # remounted.
+        - nosharecache
 
     storageClass:
       name: fatboy-nfs-appdata
