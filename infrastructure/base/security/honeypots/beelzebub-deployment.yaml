@@ -5,7 +5,12 @@ metadata:
   namespace: honeypot
   labels: {app: beelzebub}
 spec:
-  replicas: 1  # active in the 80/20 cowrie:beelzebub VIP pool
+  # SCALED TO 0 2026-12-29. The LLM backend returns `no choices` (model
+  # deprecated in LiteLLM, no live deployment), so it accepted SSH sessions then
+  # answered nothing -- a failed deception at the exact moment of engagement. All
+  # SSH is routed to cowrie; see the withdrawal note in cfg/haproxy.cfg. Kept at
+  # 0 rather than deleted so the ESO key, PodMonitor and dashboards stay wired.
+  replicas: 0
   strategy: {type: Recreate}
   selector: {matchLabels: {app: beelzebub}}
   template:
