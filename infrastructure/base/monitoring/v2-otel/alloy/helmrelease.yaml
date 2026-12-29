@@ -1193,7 +1193,39 @@ spec:
             job_name        = "kubernetes-service-endpoints"
             targets         = discovery.relabel.node_exporter.output
             scrape_interval = "60s"
-            forward_to      = [prometheus.relabel.add_cluster.receiver]
+            // Via mountstats_trim, NOT straight to add_cluster -- see below.
+            forward_to      = [prometheus.relabel.mountstats_trim.receiver]
+          }
+
+          // ----------------------------------------
+          // MOUNTSTATS TRIM. Bounds the cost of --collector.mountstats, which
+          // was enabled to attribute NFS IO to a workload (nothing else can:
+          // node_nfs_* is per-node only, container_fs_* does not cover NFS, and
+          // kubelet_volume_stats_* reports the backing filesystem).
+          //
+          // MEASURED COST ON ENABLING, not estimated: 47,937 new series
+          // (talos02-gpu 30,105, talos06 17,218, talos03 614) against 482,156
+          // active series in Mimir -- a 10% jump from one collector. The first
+          // estimate was ~3k, i.e. 15x low, because mountstats emits per MOUNT
+          // *per NFS OPERATION* and these mounts report ~51 operations each.
+          //
+          // 92% of it is eight node_mountstats_nfs_operations_* families at
+          // 3,479 series each (68 mounts x 51 ops). Only two of the eight
+          // answer the question we enabled this for -- how many of each
+          // operation, and how slow -- so the other six are dropped here.
+          //
+          // Deliberately drops by FAMILY, not by operation name: that keeps
+          // every operation visible (GETATTR, ACCESS, LOOKUP, READ, WRITE and
+          // the rest) instead of guessing up front which ones will matter.
+          // Expected after trim: ~14.7k series, ~3% of Mimir.
+          // ----------------------------------------
+          prometheus.relabel "mountstats_trim" {
+            forward_to = [prometheus.relabel.add_cluster.receiver]
+            rule {
+              source_labels = ["__name__"]
+              regex         = "node_mountstats_nfs_operations_(transmissions_total|sent_bytes_total|received_bytes_total|request_time_seconds_total|queue_time_seconds_total|major_timeouts_total)"
+              action        = "drop"
+            }
           }
 
           // ----------------------------------------
