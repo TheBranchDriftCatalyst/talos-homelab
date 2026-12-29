@@ -337,6 +337,46 @@ spec:
                 // upstream main but unreleased. Drop this block when a release ships it.
                 `set(log.cache["lvl"], log.body.string) where log.body != nil`,
                 `replace_pattern(log.cache["lvl"], "\x1b\\[[0-9;]*m", "")`,
+
+                // ── PRE-EMPTING RULES ─────────────────────────────────────────
+                // These run BEFORE the structured tier, which reads the OUTER
+                // envelope and would otherwise win.
+                //
+                // CNPG: 1,487,933 Postgres ERROR/FATAL lines in 7d were stored as
+                // `info` -- MORE than the entire 1,230,681-line error census held.
+                // CNPG wraps each line as {"level":"info","logger":"postgres",
+                //   "record":{...,"error_severity":"FATAL","sql_state_code":"58P01"}}
+                // so the ladder matched the outer "level":"info" and the inner field
+                // was never read. That is how fchat-postgres ran a SIX-DAY
+                // unrecoverable WAL loop (1,245,436 lines of 57P03) while its Cluster
+                // reported Ready 3/3 and nothing alerted.
+                //
+                // THE FIELD IS sql_state_code, NOT state_code -- measured. A
+                // state_code guard matches NOTHING and would silently promote every
+                // class it was meant to exclude.
+                //
+                // Exclusions are benign transients only (startup, connection
+                // teardown). 08P01 and 58P01 stay at error ON PURPOSE: they are the
+                // replication signal that was invisible for six days.
+                //
+                // Sized before landing: in the hour after the fchat repair this
+                // promotes TWO lines (a real 23505 unique_violation); during the
+                // incident it would have promoted ~19k/24h. A detector, not noise.
+                `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "\"logger\":\"postgres\"") and IsMatch(log.cache["lvl"], "\"error_severity\":\"(ERROR|FATAL|PANIC)\"") and not IsMatch(log.cache["lvl"], "\"sql_state_code\":\"(57P03|57P01|08006|08003)\"")`,
+                // alertmanager-discord: every row is a DELIVERY SUCCESS
+                // ({"event":"outgoing_message"}), yet 1,722 of 1,724 graded FATAL
+                // because the structured rule matches "severity":"crit..." and the
+                // ALERT'S OWN payload carries "severity":"critical" -- the ladder was
+                // reading the alert's severity as the log line's. A MISPARSE, so it is
+                // fixed above the ladder rather than downgraded below it. The genuine
+                // BrokenPipeError traceback still grades as error.
+                `set(log.severity_text, "info") where log.severity_text == "" and resource.attributes["app"] == "alertmanager-discord" and IsMatch(log.cache["lvl"], "\"event\": ?\"outgoing_message\"")`,
+                // Zero-guard. The prose tier matches the literal word "error", which
+                // also matches the KEY in {"error":0} and errors=0 -- i.e. SUCCESS
+                // reports. Measured 6,240/7d: stash's browserless heartbeat (4,555 =
+                // 99.3% of that bucket) and aws-inventory-exporter's own
+                // "swept ... mr_ok=True errors=0" line (1,685).
+                `set(log.severity_text, "info") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(\"errors?\" ?: ?0\\b|\\berrors?=0\\b)")`,
                 // structured  (logfmt level= / JSON "level"|"severity" string / Mongo "s")
                 `set(log.severity_text, "fatal") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)(\\blevel=(fatal|panic|emerg|crit)|\"(level|severity)\"\\s*:\\s*\"(fatal|panic|emerg|crit)|\"s\"\\s*:\\s*\"F\")")`,
                 `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)(\\blevel=(error|err)\\b|\"(level|severity)\"\\s*:\\s*\"(error|err)|\"s\"\\s*:\\s*\"E\")")`,
@@ -387,7 +427,7 @@ spec:
                 `set(log.severity_text, "debug") where log.severity_text == "" and IsMatch(log.cache["lvl"], "\\bDBG\\b")`,
                 `set(log.severity_text, "trace") where log.severity_text == "" and IsMatch(log.cache["lvl"], "\\bTRC\\b")`,
                 // exception   (compound Error/Exception tokens)
-                `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)\\b\\w*(error|exception)s?\\b")`,
+                `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "\\b[A-Z][A-Za-z0-9_]*(Error|Exception)s?\\b")`,
                 `set(log.severity_text, "error") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)\\b(errno|traceback|stacktrace)\\b")`,
                 // keyword     (word-bounded last resort)
                 `set(log.severity_text, "fatal") where log.severity_text == "" and IsMatch(log.cache["lvl"], "(?i)\\b(fatal|panic|emerg)")`,
