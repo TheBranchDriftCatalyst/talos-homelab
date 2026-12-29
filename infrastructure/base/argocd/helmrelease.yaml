@@ -251,17 +251,23 @@ spec:
                 }
       # Triggers
       triggers:
+        # operationState is nil for any app that has never recorded a sync op (or
+        # whose op was GC'd). Without this guard the expression THROWS on every
+        # evaluation of every app -- 9,018 identical errors in 7d, and the
+        # notification never fires. See on-sync-failed below (same bug, same count).
         trigger.on-sync-succeeded: |
-          - when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'
+          - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy'
             send: [app-sync-succeeded]
         trigger.on-sync-failed: |
-          - when: app.status.operationState.phase in ['Error', 'Failed']
+          - when: app.status.operationState != nil and app.status.operationState.phase in ['Error', 'Failed']
             send: [app-sync-failed]
         trigger.on-health-degraded: |
           - when: app.status.health.status == 'Degraded'
             send: [app-health-degraded]
+        # NOT subscribed (see subscriptions above), so this never evaluates and has
+        # never contributed errors -- guarded anyway so subscribing it later is safe.
         trigger.on-deployed: |
-          - when: app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy' and time.Now().Sub(time.Parse(app.metadata.creationTimestamp)).Minutes() < 2
+          - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded'] and app.status.health.status == 'Healthy' and time.Now().Sub(time.Parse(app.metadata.creationTimestamp)).Minutes() < 2
             send: [app-deployed]
     # Dex (SSO) - disabled for homelab
     dex:

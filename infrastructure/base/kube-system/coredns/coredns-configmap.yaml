@@ -81,6 +81,34 @@ data:
         # now just resolves it, instead of each one carrying its own alias.
         rewrite name registry.talos00 traefik.traefik.svc.cluster.local
 
+        # In-cluster resolution for boomtime.knowledgedump.space -> Traefik.
+        #
+        # THE BLACKBOX PROBE FOR THIS HOST WAS DARK FOR 46 DAYS and this rewrite is
+        # what it was always missing. probe_success{instance="ingress-boomtime"} has
+        # been EXACTLY 0 every day from 2026-11-14 (healthy 0.985-1.000 until
+        # 2026-11-07), producing 45,484 of the 46,466 blackbox errors in 7d -- 97.9%
+        # of the bucket from one target.
+        #
+        # It was never a broken app. Without a rewrite the probe EGRESSES TO THE
+        # PUBLIC INTERNET and dies at Cloudflare's bot protection, which rejects the
+        # `Blackbox Exporter/*` User-Agent. Proven from the probe's own pod, same URL
+        # seconds apart: default wget UA -> 200, `--user-agent="Blackbox
+        # Exporter/0.27.0"` -> 403. The host resolved to Cloudflare anycast
+        # (172.67.68.8) and the TLS cert presented was Cloudflare Universal SSL
+        # (CN=knowledgedump.space, Google Trust Services) -- not our cert-manager
+        # cert. From the LAN, straight to Traefik, BOTH user-agents return 200.
+        #
+        # SO THE CANARY WAS TESTING THE WRONG THING ENTIRELY. TALOS-65i2 added it to
+        # catch a fleet-wide CrowdSec 403 by crossing entrypoint -> middlewares ->
+        # service, and alloy's comment claims cluster DNS makes that true. That claim
+        # holds for auth.knowledgedump.space (rewritten above) and was FALSE here --
+        # the request never reached Traefik at all.
+        #
+        # Deliberately NOT fixed by allowing 403 or spoofing a browser UA: both make
+        # the probe green while it still tests Cloudflare instead of our middleware
+        # chain, and green-and-meaningless is worse than red.
+        rewrite name boomtime.knowledgedump.space traefik.traefik.svc.cluster.local
+
         kubernetes cluster.local in-addr.arpa ip6.arpa {
             pods insecure
             fallthrough in-addr.arpa ip6.arpa
