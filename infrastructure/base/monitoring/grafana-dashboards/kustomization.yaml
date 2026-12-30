@@ -41,10 +41,9 @@ configMapGenerator:
   # plausible-stats-exporter gauges and the site-reconciler CronJob), all of which were
   # deleted. Its one non-Plausible row, "Injection Coverage", counted analytics-injected
   # Traefik routers; the two routers that still inject (boomtime, amberdark) carry HyperDX
-  # RUM now and are covered by dashboard-catalyst-rum-ops below.
-  - name: dashboard-catalyst-rum-ops
-    files:
-      - json/catalyst-rum-ops.json
+  # RUM now. catalyst-rum-ops was RETIRED 2026-12-30 (TALOS-suxd.6): across 30 days it held
+  # 4 measurement / 1 exception / 1 event rows, because the Faro SDK was never deployed.
+  # TALOS-gc8m recreates it when HyperDX RUM is actually enabled.
   - name: dashboard-pod-cleanup
     files:
       - json/pod-cleanup.json
@@ -170,9 +169,8 @@ resources:
   - resources/network-ops.yaml
   - resources/traefik-ops.yaml
   # resources/analytics-ops.yaml deleted with the Plausible stack (2026-12-04). The
-  # `ops-analytics` Grafana folder it used (folders/ops.yaml) STAYS — catalyst-rum-ops
-  # lives in it too.
-  - resources/catalyst-rum-ops.yaml
+  # `ops-analytics` Grafana folder it used (folders/ops.yaml) STAYS — it is defined by
+  # folders/ops.yaml and costs nothing while empty.
   - resources/workload-ops.yaml
   - resources/mongodb-ops.yaml
   # crowdsec-ops / falco-ops / honeypot-ops MOVED to the components they visualise:

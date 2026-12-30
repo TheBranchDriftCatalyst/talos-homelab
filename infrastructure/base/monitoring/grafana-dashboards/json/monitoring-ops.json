@@ -905,7 +905,7 @@
     {
       "id": 18,
       "type": "row",
-      "title": "Pipeline (Alloy -> Mimir / Loki / ClickStack)",
+      "title": "Pipeline (Alloy -> Mimir / ClickStack)",
       "collapsed": false,
       "gridPos": {
         "h": 1,
@@ -967,7 +967,7 @@
     {
       "id": 20,
       "type": "stat",
-      "title": "Alloy -> Loki (lines/s)",
+      "title": "Alloy -> ClickStack (lines/s)",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
@@ -1007,70 +1007,10 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "expr": "sum(rate(loki_write_sent_entries_total[5m]))",
+          "expr": "sum(rate(otelcol_exporter_sent_log_records_total[5m]))",
           "format": "time_series",
-          "range": true
-        }
-      ]
-    },
-    {
-      "id": 21,
-      "type": "stat",
-      "title": "Dropped Log Entries/s",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "mimir"
-      },
-      "gridPos": {
-        "h": 4,
-        "w": 6,
-        "x": 12,
-        "y": 40
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps",
-          "color": {
-            "mode": "thresholds"
-          },
-          "overrides": [],
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "value": null
-              },
-              {
-                "color": "red",
-                "value": 0.001
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
-        },
-        "colorMode": "value",
-        "graphMode": "none",
-        "textMode": "value",
-        "justifyMode": "auto"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          },
-          "expr": "sum(rate(loki_write_dropped_entries_total[5m]))",
-          "format": "time_series",
-          "range": true
+          "range": true,
+          "legendFormat": "OTLP log records/s"
         }
       ]
     },
@@ -1148,7 +1088,7 @@
     {
       "id": 24,
       "type": "timeseries",
-      "title": "Alloy -> Loki Write Client (lines/s)",
+      "title": "Alloy -> ClickStack (OTLP) (lines/s)",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
@@ -1197,20 +1137,9 @@
             "type": "prometheus",
             "uid": "mimir"
           },
-          "expr": "sum(rate(loki_write_sent_entries_total[5m]))",
+          "expr": "sum(rate(otelcol_exporter_sent_log_records_total[5m]))",
           "format": "time_series",
-          "legendFormat": "sent",
-          "range": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "mimir"
-          },
-          "expr": "sum(rate(loki_write_dropped_entries_total[5m]))",
-          "format": "time_series",
-          "legendFormat": "dropped",
+          "legendFormat": "OTLP log records/s",
           "range": true
         }
       ]
@@ -1359,7 +1288,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**kube-state-metrics is scraped by two jobs** on this cluster:\n\n- `job=\"kube-state-metrics\"` — the **clean** one (correct `namespace`/`node` labels)\n- `job=\"kubernetes-service-endpoints\"` — a `honor_labels` collision that double-counts every `kube_*` series and mangles `namespace` -> `monitoring`\n\nAlways scope `kube_*` queries to `job=\"kube-state-metrics\"`.\n\nThe table/graph -> both jobs report the **same** `kube_pod_info` count = pure duplication. See TALOS-57t."
+        "content": "**kube-state-metrics is scraped by two jobs** on this cluster:\n\n- `job=\"kube-state-metrics\"` \u2014 the **clean** one (correct `namespace`/`node` labels)\n- `job=\"kubernetes-service-endpoints\"` \u2014 a `honor_labels` collision that double-counts every `kube_*` series and mangles `namespace` -> `monitoring`\n\nAlways scope `kube_*` queries to `job=\"kube-state-metrics\"`.\n\nThe table/graph -> both jobs report the **same** `kube_pod_info` count = pure duplication. See TALOS-57t."
       }
     },
     {
@@ -1481,7 +1410,7 @@
     {
       "id": 9000,
       "type": "row",
-      "title": "🔔 Alert Delivery — Ruler → Alertmanager → Discord/Slack",
+      "title": "\ud83d\udd14 Alert Delivery \u2014 Ruler \u2192 Alertmanager \u2192 Discord/Slack",
       "collapsed": false,
       "gridPos": {
         "x": 0,
@@ -1494,7 +1423,7 @@
     {
       "id": 9001,
       "type": "stat",
-      "title": "Ruler → AM errors (15m)",
+      "title": "Ruler \u2192 AM errors (15m)",
       "description": "Ruler failing to deliver to Alertmanager (the 404 external_url class). >0 = alerts not reaching AM.",
       "datasource": {
         "type": "prometheus",
@@ -1621,7 +1550,7 @@
       "id": 9003,
       "type": "stat",
       "title": "Delivery success %",
-      "description": "AM→receiver success ratio over 1h.",
+      "description": "AM\u2192receiver success ratio over 1h.",
       "datasource": {
         "type": "prometheus",
         "uid": "mimir"
@@ -1746,7 +1675,7 @@
     {
       "id": 9005,
       "type": "timeseries",
-      "title": "Ruler → Alertmanager (per sec)",
+      "title": "Ruler \u2192 Alertmanager (per sec)",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -1793,7 +1722,7 @@
             "uid": "mimir"
           },
           "expr": "sum(rate(cortex_prometheus_notifications_sent_total[5m]))",
-          "legendFormat": "sent → AM",
+          "legendFormat": "sent \u2192 AM",
           "range": true
         },
         {
@@ -1821,7 +1750,7 @@
     {
       "id": 9006,
       "type": "timeseries",
-      "title": "Alertmanager → receivers (per sec, by integration)",
+      "title": "Alertmanager \u2192 receivers (per sec, by integration)",
       "description": "",
       "datasource": {
         "type": "prometheus",
