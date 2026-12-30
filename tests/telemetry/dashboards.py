@@ -70,12 +70,24 @@ _DS_CR_DIRS = [
     "infrastructure/base/monitoring/v2-otel/grafana-datasources",
 ]
 # datasource type -> (audit engine, query-path suffix appended to the URL's own path prefix)
-_ENGINE_BY_TYPE = {"loki": ("loki", "/loki/api/v1/query"), "prometheus": ("prom", "/api/v1/query")}
+# ClickHouse is NOT url-addressed like the others: its GrafanaDatasource CR carries no
+# spec.datasource.url at all, only jsonData.host, because the plugin builds the connection
+# itself. _discover_datasources() therefore skipped it entirely, and as dashboards migrate off
+# Loki they were dropping silently OUT of the live audit -- the gate degrading in step with the
+# migration it exists to verify. honeypot-ops and falco-ops were already ClickHouse and already
+# unauditable when this was found.
+_ENGINE_BY_TYPE = {
+    "loki": ("loki", "/loki/api/v1/query"),
+    "prometheus": ("prom", "/api/v1/query"),
+    # The HTTP interface answers a bare `?query=<sql>` on 8123; no path prefix.
+    "grafana-clickhouse-datasource": ("clickhouse", "/"),
+}
 
 # fallback if the CRs can't be parsed (e.g. PyYAML missing) — the audit still runs
 _DATASOURCES_FALLBACK = {
     "loki-v2": dict(namespace="monitoring", service="loki", port=3100, path="/loki/api/v1/query", engine="loki"),
     "mimir":   dict(namespace="monitoring", service="mimir-gateway", port=80, path="/prometheus/api/v1/query", engine="prom"),
+    "clickhouse": dict(namespace="monitoring", service="clickhouse-hyperdx-logs", port=8123, path="/", engine="clickhouse"),
 }
 
 
@@ -108,8 +120,23 @@ def _discover_datasources():
                     continue
                 ds = (doc.get("spec") or {}).get("datasource") or {}
                 typ, url = ds.get("type"), ds.get("url")
-                if typ not in _ENGINE_BY_TYPE or not url:
+                if typ not in _ENGINE_BY_TYPE:
                     continue  # skip tempo/other engines the data-audit can't query
+                if not url:
+                    # ClickHouse declares jsonData.host instead of a url. Synthesise one so the
+                    # same parse path handles it; anything else without a url stays skipped.
+                    host = ((ds.get("jsonData") or {}).get("host") or "").strip()
+                    if typ == "grafana-clickhouse-datasource" and host:
+                        # DELIBERATELY NOT jsonData.port. The CR says port 9000 /
+                        # protocol: native because that is what the Grafana PLUGIN speaks.
+                        # This audit speaks HTTP, and ClickHouse answers that on 8123 only --
+                        # 9000 replies "Port 9000 is for clickhouse-client program. You must
+                        # use port 8123 for HTTP." Reading the CR's port here would make every
+                        # ClickHouse panel fail the audit for a reason that has nothing to do
+                        # with the panel.
+                        url = f"http://{host}:8123"
+                    else:
+                        continue
                 key = ds.get("uid") or (ds.get("name") or "").lower()
                 if not key:
                     continue

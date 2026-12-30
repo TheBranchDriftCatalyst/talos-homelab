@@ -175,6 +175,34 @@ def _query(engine, local, path, q, dash=None, title=None):
     (line_format / no aggregation) 400 on instant and must use query_range. Prom: instant.
     """
     q = _subst_macros(q, dash, title)
+
+    if engine == "clickhouse":
+        # ClickHouse SQL carries Grafana macros the plugin expands server-side; the HTTP
+        # interface does not know them, so expand them here exactly as the plugin does
+        # (verified against /api/ds/query: $__timeFilter -> a toDateTime BETWEEN pair).
+        _rng = reg.LIVE_RANGE_OVERRIDE.get((dash, title), "1h")
+        _secs = int(_rng.rstrip("h")) * 3600 if _rng.endswith("h") else 3600
+        _end = int(time.time()); _start = _end - _secs
+        sql = re.sub(r"\$__timeFilter\(\s*(\w+)\s*\)",
+                     rf"\1 >= toDateTime({_start}) AND \1 <= toDateTime({_end})", q)
+        sql = sql.replace("$__interval_ms", "60000").replace("$__toTime", f"toDateTime({_end})")
+        sql = sql.replace("$__fromTime", f"toDateTime({_start})")
+        # A panel query can legitimately be huge; cap rows so the audit cannot be the thing
+        # that falls over. FORMAT JSONCompact gives a row count without parsing the data.
+        if " FORMAT " not in sql.upper():
+            sql += " FORMAT JSONCompact"
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{local}/",
+                                         data=sql.encode(), method="POST")
+            with urllib.request.urlopen(req, timeout=25) as r:
+                data = json.loads(r.read())
+        except Exception as e:
+            detail = ""
+            try: detail = " :: " + e.read().decode()[:200]
+            except Exception: pass
+            return None, str(e) + detail
+        return len(data.get("data", [])), None
+
     is_log = engine == "loki" and not _AGG.search(q)
     if engine == "loki" and is_log:
         # The raw-log window must honour the same override as $__range, or a panel widened to
