@@ -525,3 +525,84 @@ The 7d window is effectively ~6.7d — ClickHouse retention starts mid-day
 2026-12-22. **Any "onset" dated 2026-11-29 is the retention edge, not a true
 start.** And several 7d figures straddle fixes that landed today, so the
 24h/6h columns are the only honest read on whether something is still live.
+
+## Session state — second write (before compaction #3)
+
+Everything below is committed and pushed. Nothing depends on conversation memory.
+
+### Landed since the first state write (fa28b425)
+
+| commit | what | verified |
+|---|---|---|
+| `17cd4d14` | argocd nil-guard (2 silently-dead triggers) + boomtime CoreDNS rewrite | 18,048 + 45,484 /7d addressed |
+| `6a836da0` | round-1 agent findings folded in | — |
+| `7e43ec72` | flux-notifications exclusionList + round-2 findings | was 1,600/hr, 45% timing out |
+| `25f406db` | beelzebub withdrawn, all SSH to cowrie | beelzebub 0/0, cowrie 1/1, weight 100 |
+| `220f9801` | 4 Alloy severity rules (CNPG promotion, discord, zero-guard, compound) | all 4 confirmed flipping on live data |
+| `df8f225f` | dashboard: workload IO attribution row, 8 panels | all 8 serving via Grafana API |
+| `c0d7ece0` | loki delete_request_store to s3; alloy-hostlogs positions hostPath | — |
+| `3d100d52` | alloy-hostlogs tail_from_end | probe: broken 4 / control 0 / candidate 0 |
+| `f2ffb782` | hubble lan-only declared in git | kyverno conflicts 55/hr to 0 in 90s |
+| `20de8015` | mimir gateway nginx config to the key the chart reads | resolver + healthy snippet live |
+| `e4d7f1da` | heartbeat blackholed while unarmed, self-arming | both branches rendered and parsed |
+| `53f7badd` | corrected a FABRICATED ticket id (TALOS-hbwd to TALOS-qnmc) | — |
+| `a626165a` | nosharecache on fatboy-nfs-appdata | probe proved per-mount counters |
+| `f55a1597` | GitOps backfill CronJob + scoped RBAC | envsubst doubling proven on a live object |
+| `1f065532` | orphan list + batched rollout doc | — |
+| sister `d72e991` `3792f65` | scene-engine CI repointed to -app; false claim corrected | live app 1/1, 0 restarts throughout |
+| cluster op | corrupt bare scene-engine zot repo deleted | 404, siblings byte-identical, image pulls 200 |
+
+Ticket filed: **TALOS-qnmc** (P2) — arm the external dead-man's-switch.
+
+### Corrections to my OWN work (the half most worth keeping)
+
+1. **mountstats measures the SUPERBLOCK, not the mount.** 78 series carried 9
+   distinct values, 35 mounts sharing one counter — the same defect as
+   kubelet_volume_stats, which I had just documented and then failed to check
+   for. Fixed by nosharecache, proven with a probe PV reporting exactly the
+   100 MiB its pod wrote.
+2. **An enumeration failure is not data loss.** I called the zot repo
+   "unrecoverable" from a 500/404. On disk: index.json 0 bytes but 41 blobs,
+   495.9 MB, 5 readable manifests including the exact digest talos-private
+   pinned. Deleted by owner decision afterwards, not on the false premise.
+3. **`flux reconcile helmrelease` does NOT apply a new spec from git.** It
+   re-runs Helm against the EXISTING object. Exited 0 while changing nothing.
+   Reconcile the KUSTOMIZATION.
+4. **GNU envsubst is not Flux's envsubst** — no `$$` handling, so my local test
+   called a correct script a syntax error. Proven on a live object: 24 doubled
+   in git, 0 doubled / 39 single live.
+5. **My alloy probe grep matched nothing this version emits** and reported 0
+   errors for a deliberately broken config. Real marker: "failed to evaluate
+   config". Prove the probe can fail first.
+6. **I invented a ticket ID** in an operator-facing log line before filing it.
+7. **Wrong number in a load-bearing comment** — 83 vs the real 53 Bound PVs.
+8. **My apiserver hypothesis was refuted** — the 32% drop was an 02:00 spike
+   artifact; post-repair 374/hr against a 374/hr baseline.
+
+### Outstanding
+
+- **cainjector: 4 real orphan Secrets** (not 7 — three already gone), 168/24h:
+  crowdsec/crowdsec-root-secret, monitoring/webhook-server-cert,
+  home-automation/talos00-wildcard-tls, traefik/kelsboi-wildcard-tls.
+  **KEEP traefik/talos00-wildcard-tls** — referenced by TLSStore traefik/default.
+  The home-automation copy of that NAME is the unreferenced one. Re-verify.
+- **NFS nosharecache batched rollout** — SC + backfill in git; converting needs
+  pod restarts in batches of ~10. Do NOT casually convert metube-downloads /
+  tubesync-downloads (genuinely double-mounted). See
+  docs/nfs-nosharecache-rollout.md.
+- **43 Released NFS PVs** (28 postgres fossils), all Retain — deleting the
+  objects is safe and reclaims NO NAS space.
+- **TALOS-qnmc** — needs an external ping URL in 1Password item
+  alertmanager-heartbeat property url. ExternalSecret pre-written in scratchpad,
+  deliberately uncommitted (a dangling ES sits permanently NotReady).
+- **PARKED BY OWNER: all talos00/etcd work** until the node promotion. No
+  intermediary fixes, no defrag, no etcd alerts.
+
+### Standing instruction from the owner
+
+Fix downstream errors, not the logger, unless the logger is the actual issue.
+
+Applied: the 4 Alloy rules were genuine parser defects. Everything else was a
+cause fix. Closest calls to silencing are the cowrie/sabnzbd/goblin downgrades —
+sabnzbd is defensible (CPython writes it below any logging config); cowrie and
+goblin are judgement calls that could reasonably be overturned.
