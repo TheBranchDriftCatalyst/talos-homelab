@@ -697,3 +697,104 @@ never located) still wants a ticket.
 
 Security dashboards use `queryType: "sql"` + `$__timeInterval()`; this session's conversions
 use `"logs"`/`"table"` + `$__timeFilter()`. Both execute. Pick one.
+
+## TALOS-atkc resolved — the P1 blocker on Loki deletion does not reproduce (2026-12-30)
+
+`.7` was NEVER unblocked by closing .1/.2/.3/.6 -- it carried a separate P1
+dependency, TALOS-atkc, which I missed by reading the epic's children and not the
+ticket's own DEPENDS ON. Checked it before deleting anything; it is now closed.
+
+### What the ticket claimed (2026-10-15)
+
+The abuseipdb-reporter CronJob ran for 21s; Loki held 39 lines including
+`done: reported 38 IP(s)`; ClickHouse held ZERO, searched three ways. Conclusion
+drawn: the dual-write systematically misses short-lived pods, so deleting Loki
+would silently destroy the audit trail for EVERY CronJob in the cluster
+(backups, etcd snapshots, the MinIO provisioner, the alertmanager pusher, the
+hyperdx reconciler, the wedge-busters) -- invisible, because aggregate row
+counts look like parity.
+
+### What is true now, measured
+
+The ticket's OWN subject, 7 consecutive days:
+
+```text
+day         pods  lines  done_lines
+2026-12-30     1    116           1
+2026-12-29     1     95           1
+2026-12-28     1    106           1
+... 7/7 days, `done: reported` present EVERY day
+```
+
+And exact parity against Loki on one run: pod abuseipdb-reporter-29976737-jqstg,
+ClickHouse 116 rows, Loki 116 rows, ratio 1.00.
+
+A five-point lifetime sweep (Jobs at 5s/15s/30s/60s/120s) landed every line of
+every probe, so POD LIFETIME IS NOT THE VARIABLE -- the 5s probe was captured
+in full. There is no namespace filter in the collection path, so the probes in
+`default` were in identical scope to the ticket's pod in `crowdsec`.
+
+Cause of the original loss NOT identified. Resolved empirically 2.5 months after
+filing; the pipeline changed substantially in between (loki.process "pod_logs"
+with its four multiline stages did not exist when the ticket was written). I am
+recording this as "does not reproduce", not "fixed by X".
+
+### A measurement error of mine worth keeping
+
+My first sweep reported "the final line of every pod is missing, 0 of 5" and I
+had a mechanism ready for it: the multiline buffer holding the last block until
+max_wait_time=3s and being discarded when the tail ends at pod exit. It was
+wrong, and the error was mine -- the probe's third line was
+`echo done: lifetime ${secs}s`, which never contained the marker, while my
+WHERE clause filtered on `position(Body, marker)>0`. The line was present the
+whole time; the query could not see it.
+
+Caught by running a discriminating experiment (last line + immediate exit vs
+last line + 10s of silence) that predicted a difference and found none. The
+negative control is what makes the corrected result trustworthy: arms A/B report
+done_rows=0 because those pods genuinely never printed that string, proving the
+predicate discriminates rather than matching everything.
+
+LESSON, the generalisable half: when a filter and a predicate are both applied
+to the same field, an absence can belong to either. Query by a key that is
+structurally guaranteed to be present (here `LogAttributes['pod']`) before
+concluding data is missing.
+
+### Two ticket claims that are now stale
+
+- "the ClickStack collector's `otelcol_*` metrics are NOT scraped into Mimir at
+  all" -- STILL TRUE. The `otelcol_exporter_*` series in Mimir are job=alloy and
+  job=integrations/self, i.e. ALLOY's own otelcol components, not ClickStack's
+  collector. (The monitoring-ops panel landed yesterday measures Alloy->ClickStack,
+  which is the Alloy exporter, so that panel is correct -- but the alert gap the
+  ticket names is real and still open.)
+- "that alert is firing RIGHT NOW at 2.51/s" -- STALE. Measured
+  sum(rate(loki_write_dropped_entries_total[5m])) = 0. Loki is not rejecting
+  writes today.
+
+### The asymmetry to understand before editing Alloy
+
+The two legs of the dual-write are DELIBERATELY not symmetric:
+
+```river
+loki.source.kubernetes "pods" forward_to = [
+  loki.write.default.receiver,        // RAW, unprocessed, on purpose
+  loki.process.pod_logs.receiver,     // ClickStack leg: 4x multiline + drop + regex
+]
+```
+
+So there is a SIXTH loki-named component beyond the epic's three traps:
+`loki.process "pod_logs"` is the ClickStack leg's processing and MUST SURVIVE --
+deleting it on a name match strips every multiline join and the kometa
+decoration drop. The epic's trap list names `discovery.relabel "pod_logs"`; this
+is a different object with the same suffix.
+
+Full keep-list, by name, all six:
+```text
+KEEP   otelcol.receiver.loki   "clickstack"  -- IS the ClickStack pipeline
+KEEP   discovery.relabel       "pod_logs"    -- produces app/container labels
+KEEP   loki.process            "pod_logs"    -- the ClickStack leg's processing
+KEEP   loki.process            "faro"        -- strip only its loki.write forward
+KEEP   loki.source.kubernetes  "pods"        -- strip only its loki.write forward
+DELETE loki.write "default" + otelcol.exporter.loki "default"
+```
