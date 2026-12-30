@@ -28,8 +28,8 @@
       },
       {
         "datasource": {
-          "type": "loki",
-          "uid": "loki-v2"
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
         },
         "enable": false,
         "hide": false,
@@ -37,14 +37,21 @@
         "name": "Orphan prune run",
         "iconSize": 12,
         "target": {
-          "refId": "Anno",
-          "queryType": "range",
-          "expr": "{namespace=\"external-dns\", app=\"external-dns-orphan-prune\"} |= \"action=DELETE\" != \"type=TXT\""
-        }
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "table",
+          "rawSql": "SELECT\n  Timestamp AS time,\n  Body AS text,\n  LogAttributes['pod'] AS tags\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-prune'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nORDER BY Timestamp",
+          "refId": "Anno"
+        },
+        "tagKeys": "pod"
       }
     ]
   },
-  "description": "Operational view of external-dns (Cloudflare provider, zone knowledgedump.space). Answers 'what records do I actually manage?' via a Loki-sourced record-change audit and live registry counts, plus real sync/health signal (last-sync AGE, drift between desired and managed, error rates).",
+  "description": "Operational view of external-dns (Cloudflare provider, zone knowledgedump.space). Answers 'what records do I actually manage?' via a ClickHouse-sourced record-change audit and live registry counts, plus real sync/health signal (last-sync AGE, drift between desired and managed, error rates).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -962,12 +969,13 @@
         {
           "refId": "C",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "queryType": "range",
-          "legendFormat": "Orphans (hourly dry-run)",
-          "expr": "sum(count_over_time({namespace=\"external-dns\", app=\"external-dns-orphan-report\"} |= \"action=DELETE\" != \"type=TXT\" [1h])) or vector(0)"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  count() AS \"Orphans (hourly dry-run)\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nGROUP BY time\nORDER BY time"
         }
       ],
       "title": "Desired vs Managed Endpoints (+ orphans)",
@@ -1224,10 +1232,10 @@
     },
     {
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
-      "description": "Raw external-dns output, heartbeat lines filtered out. Selects on container= rather than app_kubernetes_io_name=: alloy does not attach the app_* pod labels to this namespace's streams, so the old selector matched nothing.",
+      "description": "Raw external-dns output, heartbeat lines filtered out. Selects on LogAttributes['container'] = 'external-dns'; note the hourly orphan-report CronJob runs the same container name in this namespace, so its --dry-run \"Changing record.\" lines appear here too \u2014 they are proposals, not mutations.",
       "gridPos": {
         "h": 9,
         "w": 13,
@@ -1248,13 +1256,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "{namespace=\"external-dns\", container=\"external-dns\"} != `All records are already up to date` != `config:`",
-          "refId": "A",
-          "queryType": "range",
-          "maxLines": 1000
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['container'] = 'external-dns'\n  AND position(Body, 'All records are already up to date') = 0\n  AND position(Body, 'config:') = 0\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "refId": "A"
         }
       ],
       "title": "external-dns Activity Log (heartbeat filtered)",
@@ -1679,8 +1688,8 @@
       "type": "stat",
       "title": "Orphans Right Now",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 7,
@@ -1691,13 +1700,15 @@
       "description": "DNS records external-dns still owns in Cloudflare with no live source. Counted from the last hourly --dry-run pass; TXT registry twins excluded so this is real records, not rows. 0 is the healthy state.",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "queryType": "instant",
-          "expr": "sum(count_over_time({namespace=\"external-dns\", app=\"external-dns-orphan-report\"} |= \"action=DELETE\" != \"type=TXT\" [70m])) or vector(0)"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT count() AS \"orphans\"\nFROM default.otel_logs\nWHERE Timestamp >= $__toTime - INTERVAL 70 MINUTE\n  AND Timestamp <= $__toTime\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1754,8 +1765,8 @@
       "type": "timeseries",
       "title": "Orphans Detected Over Time",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 7,
@@ -1766,14 +1777,15 @@
       "description": "One point per hourly dry-run. A step up means something was deleted from git without its DNS record being reclaimed; it stays flat until someone runs the prune CronJob.",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "queryType": "range",
-          "expr": "sum(count_over_time({namespace=\"external-dns\", app=\"external-dns-orphan-report\"} |= \"action=DELETE\" != \"type=TXT\" [1h])) or vector(0)",
-          "legendFormat": "orphans"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  count() AS \"orphans\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nGROUP BY time\nORDER BY time",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -1820,8 +1832,8 @@
       "type": "logs",
       "title": "Orphan Records \u2014 which ones",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 7,
@@ -1832,13 +1844,15 @@
       "description": "The actual record names the dry-run would delete. This is the review step before triggering external-dns-orphan-prune: kubectl -n external-dns create job edns-prune-$(date +%s) --from=cronjob/external-dns-orphan-prune",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "{namespace=\"external-dns\", app=\"external-dns-orphan-report\"} |= \"action=DELETE\" != \"type=TXT\"",
-          "queryType": "range"
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1855,8 +1869,8 @@
       "type": "status-history",
       "title": "What Changed, When",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 9,
@@ -1864,17 +1878,18 @@
         "x": 13,
         "y": 36
       },
-      "description": "Every DNS mutation external-dns made, bucketed by time and split by action. One band per CREATE / UPDATE / DELETE; cell colour is how many records that action touched in the bucket. Reading the raw Activity Log beside it tells you WHICH records. Empty means a quiet period, which is the normal state.",
+      "description": "DNS mutations bucketed by time and split by action \u2014 one band per CREATE / UPDATE / DELETE, cell colour is how many records that action touched in the bucket. Reading the raw Activity Log beside it tells you WHICH records. Empty means a quiet period, which is the normal state. CAVEAT: the selector is container='external-dns', and the hourly orphan-report CronJob runs that same container, so its --dry-run DELETE proposals land here as if they were real mutations \u2014 in practice every band shown is the dry-run.",
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "queryType": "range",
-          "expr": "sum by (action) (count_over_time({namespace=\"external-dns\", container=\"external-dns\"} | logfmt | action=~\"CREATE|UPDATE|DELETE\" | type!=\"TXT\" [$__interval]))",
-          "legendFormat": "{{action}}"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  nullIf(countIf(action = 'CREATE'), 0) AS \"CREATE\",\n  nullIf(countIf(action = 'UPDATE'), 0) AS \"UPDATE\",\n  nullIf(countIf(action = 'DELETE'), 0) AS \"DELETE\"\nFROM (\n  SELECT\n    Timestamp,\n    extract(Body, 'action=([A-Z]+)') AS action,\n    extract(Body, 'type=([A-Za-z]+)') AS record_type\n  FROM default.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n    AND LogAttributes['container'] = 'external-dns'\n    AND match(Body, 'action=(CREATE|UPDATE|DELETE)')\n)\nWHERE record_type != 'TXT'\nGROUP BY time\nORDER BY time",
+          "refId": "A"
         }
       ],
       "options": {

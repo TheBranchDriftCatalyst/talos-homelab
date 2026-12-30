@@ -1,7 +1,7 @@
 {
   "uid": "tor-onion-services",
   "title": "Tor Onion Services",
-  "description": "The two Tor hidden services this cluster publishes: tor-onion-site (public) and ahmia (v3 client auth). No tor exporter exists, so bootstrap state, introduction activity and circuit counts are extracted from the tor containers' own stdout via Loki; everything real-time comes from protonvpn-cert-manager, kube-state-metrics and cadvisor. Read the first panel before using the rest \u2014 it records which address is published here in full and why the other is not, and names what this dashboard deliberately cannot tell you.",
+  "description": "The two Tor hidden services this cluster publishes: tor-onion-site (public) and ahmia (v3 client auth). No tor exporter exists, so bootstrap state, introduction activity and circuit counts are extracted from the tor containers' own stdout via the ClickHouse log store; everything real-time comes from protonvpn-cert-manager, kube-state-metrics and cadvisor. Read the first panel before using the rest \u2014 it records which address is published here in full and why the other is not, and names what this dashboard deliberately cannot tell you.",
   "tags": [
     "tor",
     "onion",
@@ -589,7 +589,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sum by(namespace,pod) (rate(container_network_transmit_bytes_total{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*\",interface=\"tun0\"}[$__rate_interval]))",
+          "expr": "sum by(namespace,pod) (rate(container_network_transmit_bytes_total{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"catalyst-home-.*|goblin-crawler-.*|tor-onion-site-.*|ahmia-crawler-.*\",interface=\"tun0\"}[$__rate_interval]))",
           "refId": "A",
           "legendFormat": "tx {{namespace}}/{{pod}}",
           "instant": false,
@@ -601,7 +601,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sum by(namespace,pod) (rate(container_network_receive_bytes_total{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*\",interface=\"tun0\"}[$__rate_interval]))",
+          "expr": "sum by(namespace,pod) (rate(container_network_receive_bytes_total{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"catalyst-home-.*|goblin-crawler-.*|tor-onion-site-.*|ahmia-crawler-.*\",interface=\"tun0\"}[$__rate_interval]))",
           "refId": "B",
           "legendFormat": "rx {{namespace}}/{{pod}}",
           "instant": false,
@@ -672,7 +672,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "max by(namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"}) / on(namespace,pod,container) group_left max by(namespace,pod,container) (kube_pod_container_resource_limits{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",resource=\"memory\"})",
+          "expr": "max by(namespace,pod,container) (container_memory_working_set_bytes{job=\"cadvisor\",namespace=~\"tor-onion|vpn\",pod=~\"catalyst-home-.*|goblin-crawler-.*|goblin-site-.*|catalyst-home-.*|goblin-crawler-.*|tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"}) / on(namespace,pod,container) group_left max by(namespace,pod,container) (kube_pod_container_resource_limits{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",resource=\"memory\"})",
           "refId": "A",
           "legendFormat": "{{namespace}}/{{pod}} \u00b7 {{container}}",
           "instant": false,
@@ -741,8 +741,8 @@
       "title": "Every tor daemon seen in 7d \u2014 last bootstrap level it reported",
       "description": "LogQL over the tor containers' own stdout, because there is no tor exporter here and the pod reports 1/1 Ready at 5% exactly as it does at 100%. Lookback is a fixed 7d, NOT the dashboard range: tor logs its climb once at startup and then says nothing, so a range-scoped query goes blank on a daemon that has been up for days. Dead pods therefore stay in this list \u2014 that is the point, a 5% row next to a 100% row is the replacement history. Cross-reference the live pod name from the inventory table at the bottom.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 9,
@@ -753,16 +753,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "last_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Bootstrapped\" | regexp \"Bootstrapped (?P<pct>[0-9]+)%\" | unwrap pct [7d]) by (namespace, pod)",
-          "refId": "A",
-          "legendFormat": "__auto",
-          "queryType": "instant",
-          "instant": true,
-          "range": false
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  ResourceAttributes['k8s.namespace.name'] AS \"ns\",\n  LogAttributes['pod'] AS \"pod\",\n  argMax(toFloat64OrNull(extractGroups(Body, 'Bootstrapped ([0-9]+)%')[1]), Timestamp) AS \"last bootstrap %\"\nFROM default.otel_logs\nWHERE Timestamp >= now() - INTERVAL 7 DAY\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'Bootstrapped') > 0\nGROUP BY \"ns\", \"pod\"\nORDER BY \"ns\", \"pod\"",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -838,23 +836,7 @@
           "countRows": false,
           "fields": ""
         }
-      },
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            },
-            "renameByName": {
-              "Value": "last bootstrap %",
-              "Value #A": "last bootstrap %",
-              "namespace": "ns"
-            },
-            "indexByName": {}
-          }
-        }
-      ]
+      }
     },
     {
       "id": 14,
@@ -862,8 +844,8 @@
       "title": "Bootstrap climb in the selected window",
       "description": "The same extraction as a series. EXPECT THIS EMPTY most of the time: points exist only while a tor daemon is actually bootstrapping, so no data here means nothing restarted in the window \u2014 not that bootstrap failed. A line that rises to 5 and then flatlines is the IP-reputation block; a line that reaches 100 in a few seconds is a healthy start.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 9,
@@ -874,16 +856,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "max_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Bootstrapped\" | regexp \"Bootstrapped (?P<pct>[0-9]+)%\" | unwrap pct [5m]) by (namespace, pod)",
-          "refId": "A",
-          "legendFormat": "{{namespace}}/{{pod}}",
-          "queryType": "range",
-          "instant": false,
-          "range": true
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  concat(ResourceAttributes['k8s.namespace.name'], '/', LogAttributes['pod']) AS \"pod\",\n  max(toFloat64OrNull(extractGroups(Body, 'Bootstrapped ([0-9]+)%')[1])) AS \"bootstrap %\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'Bootstrapped') > 0\nGROUP BY time, \"pod\"\nORDER BY time",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -936,8 +916,8 @@
       "title": "Bootstrap failure signals per tor daemon, last 7 days",
       "description": "Three counts of tor's own log lines, joined on pod. **warnings** = `[warn] Problem bootstrapping. Stuck at N% (conn)` \u2014 tor naming the failure itself, and the single highest-signal line in the fleet: relay connections are timing out, which on this network means the tunnel is not carrying the guard traffic. **relay conn failures** = `[warn] N connections have failed` \u2014 the same fault one level lower (TLS to the guard dying in connect()); it fires earlier and more often, so it is the better early indicator. **cold starts** = `Bootstrapped 0% (starting)`, one per tor process launch; more than one for a single pod means the tor container restarted inside a surviving pod, and for a hidden service every cold start is a descriptor re-publication. Blank cells are TRUE zeros: tor emits these lines whenever the condition holds, so a pod with cold starts and nothing else bootstrapped cleanly. Fixed 7d lookback, independent of the dashboard range.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 8,
@@ -948,42 +928,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Problem bootstrapping\" [7d]))",
-          "refId": "A",
-          "legendFormat": "__auto",
-          "queryType": "instant",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
-          },
-          "editorMode": "code",
-          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"connections have failed\" [7d]))",
-          "refId": "B",
-          "legendFormat": "__auto",
-          "queryType": "instant",
-          "instant": true,
-          "range": false
-        },
-        {
-          "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
-          },
-          "editorMode": "code",
-          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"Bootstrapped 0% (starting)\" [7d]))",
-          "refId": "C",
-          "legendFormat": "__auto",
-          "queryType": "instant",
-          "instant": true,
-          "range": false
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  ResourceAttributes['k8s.namespace.name'] AS \"ns\",\n  LogAttributes['pod'] AS \"pod\",\n  countIf(position(Body, 'Problem bootstrapping') > 0) AS \"stuck warnings\",\n  countIf(position(Body, 'connections have failed') > 0) AS \"relay conn failures\",\n  countIf(position(Body, 'Bootstrapped 0% (starting)') > 0) AS \"cold starts\"\nFROM default.otel_logs\nWHERE Timestamp >= now() - INTERVAL 7 DAY\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\nGROUP BY \"ns\", \"pod\"\nORDER BY \"ns\", \"pod\"",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -1114,28 +1066,7 @@
           "countRows": false,
           "fields": ""
         }
-      },
-      "transformations": [
-        {
-          "id": "merge",
-          "options": {}
-        },
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            },
-            "renameByName": {
-              "Value #A": "stuck warnings",
-              "Value #B": "relay conn failures",
-              "Value #C": "cold starts",
-              "namespace": "ns"
-            },
-            "indexByName": {}
-          }
-        }
-      ]
+      }
     },
     {
       "id": 16,
@@ -1156,8 +1087,8 @@
       "title": "INTRODUCE2 cells received per heartbeat",
       "description": "`Heartbeat: Our onion service received N v3 INTRODUCE2 cells` \u2014 a client asking an introduction point to connect. This is the ONLY evidence in the cluster that anyone reached either onion, and tor emits the line only when the count is non-zero, so a gap means 'no visitors in that 6h window', not 'broken'. ahmia is expected to be absent here: it is private and nothing holding a client key has visited it.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 8,
@@ -1168,16 +1099,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "sum by (namespace, pod) (last_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"INTRODUCE2\" | regexp \"received (?P<cells>[0-9]+) v3 INTRODUCE2\" | unwrap cells [6h]))",
-          "refId": "A",
-          "legendFormat": "{{namespace}}/{{pod}}",
-          "queryType": "range",
-          "instant": false,
-          "range": true
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  concat(ResourceAttributes['k8s.namespace.name'], '/', LogAttributes['pod']) AS \"pod\",\n  max(toFloat64OrNull(extractGroups(Body, 'received ([0-9]+) v3 INTRODUCE2')[1])) AS \"INTRODUCE2 cells\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'INTRODUCE2') > 0\nGROUP BY time, \"pod\"\nORDER BY time",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -1228,8 +1157,8 @@
       "title": "Circuits open",
       "description": "From `Heartbeat: Tor's uptime is ... with N circuits open`. A healthy hidden service keeps a steady handful (3 introduction points plus directory and rendezvous circuits); a collapse toward zero while the process stays up is the tunnel going away underneath it.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 8,
@@ -1240,16 +1169,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "max by (namespace, pod) (last_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"circuits open\" | regexp \"with (?P<circ>[0-9]+) circuits open\" | unwrap circ [6h]))",
-          "refId": "A",
-          "legendFormat": "{{namespace}}/{{pod}}",
-          "queryType": "range",
-          "instant": false,
-          "range": true
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  concat(ResourceAttributes['k8s.namespace.name'], '/', LogAttributes['pod']) AS \"pod\",\n  max(toFloat64OrNull(extractGroups(Body, 'with ([0-9]+) circuits open')[1])) AS \"circuits open\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'circuits open') > 0\nGROUP BY time, \"pod\"\nORDER BY time",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -1301,8 +1228,8 @@
       "title": "Guard path-restriction notices (rate)",
       "description": "`All current guards excluded by path restriction type 2; using an additional guard`. Benign in ones and twos \u2014 tor widening its guard set. A sustained climb means it keeps being pushed off its chosen guards, which on this network has meant the egress path, not the Tor network.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 8,
@@ -1313,16 +1240,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |= \"excluded by path restriction\" [$__auto]))",
-          "refId": "A",
-          "legendFormat": "{{namespace}}/{{pod}}",
-          "queryType": "range",
-          "instant": false,
-          "range": true
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  concat(ResourceAttributes['k8s.namespace.name'], '/', LogAttributes['pod']) AS \"pod\",\n  count() AS \"path-restriction notices\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'excluded by path restriction') > 0\nGROUP BY time, \"pod\"\nORDER BY time",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -1385,8 +1310,8 @@
       "title": "Exit location at each tunnel start (public IP withheld)",
       "description": "gluetun's `Public IP address is ...` line, rewritten by `line_format` so the panel prints the country/city and not the exit IP \u2014 the geo is the operational fact (did we surface where the VPNConsumer asked: CH, IS or RO) and the IP is not needed to answer it. The raw line, IP included, is one click away in the gluetun container log if a specific Proton exit is ever suspected of being blocked. One entry per tunnel establishment, so this doubles as a rotation log.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 9,
@@ -1397,16 +1322,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "{namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"gluetun\"} |= \"Public IP address is\" | regexp \"Public IP address is [0-9a-fA-F.:]+ \\\\((?P<geo>[^)]*)\\\\)\" | line_format \"{{.namespace}} / {{.pod}}  exit: {{.geo}}\"",
-          "refId": "A",
-          "legendFormat": "__auto",
-          "queryType": "range",
-          "instant": false,
-          "range": true
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  concat(ResourceAttributes['k8s.namespace.name'], ' / ', LogAttributes['pod'], '  exit: ', extractGroups(Body, 'Public IP address is [0-9a-fA-F.:]+ \\\\(([^)]*)\\\\)')[1]) AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'gluetun'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'Public IP address is') > 0\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1426,8 +1349,8 @@
       "title": "gluetun healthcheck-induced VPN restarts (7d)",
       "description": "Count of `restarting VPN because it failed to pass the healthcheck`. gluetun tears the tunnel down and rebuilds it, which drops every live Tor circuit and forces a fresh bootstrap \u2014 so a pod with a high number here and a green tunnel right now was still intermittently dark. This is invisible in every pod-level signal: the container never restarts, so the restart counter stays at 0.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 9,
@@ -1438,16 +1361,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "sum by (namespace, pod) (count_over_time({namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"gluetun\"} |= \"restarting VPN because it failed to pass the healthcheck\" [7d]))",
-          "refId": "A",
-          "legendFormat": "__auto",
-          "queryType": "instant",
-          "instant": true,
-          "range": false
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  ResourceAttributes['k8s.namespace.name'] AS \"ns\",\n  LogAttributes['pod'] AS \"pod\",\n  count() AS \"tunnel rebuilds (7d)\"\nFROM default.otel_logs\nWHERE Timestamp >= now() - INTERVAL 7 DAY\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'gluetun'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND position(Body, 'restarting VPN because it failed to pass the healthcheck') > 0\nGROUP BY \"ns\", \"pod\"\nORDER BY \"ns\", \"pod\"",
+          "refId": "A"
         }
       ],
       "fieldConfig": {
@@ -1523,23 +1444,7 @@
           "countRows": false,
           "fields": ""
         }
-      },
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            },
-            "renameByName": {
-              "Value": "tunnel rebuilds (7d)",
-              "Value #A": "tunnel rebuilds (7d)",
-              "namespace": "ns"
-            },
-            "indexByName": {}
-          }
-        }
-      ]
+      }
     },
     {
       "id": 23,
@@ -1808,8 +1713,8 @@
       "title": "[warn] and [err] from both tor daemons",
       "description": "Everything tor itself flagged, across tor-onion and vpn. Ordered newest-first, so when diagnosing a failure scroll DOWN to the first line of the episode: the later lines are usually consequences. Known shapes in this fleet \u2014 `Problem bootstrapping. Stuck at N%` (egress blocked), `N connections have failed` (guard TLS dying), `Unparseable address in hidden service port configuration` / `Reading config failed` (a torrc the templating got wrong \u2014 tor exits and the pod crash-loops), `Fixing permissions on directory authorized_clients` (tor correcting the client-auth dir on an NFS volume). SCOPED to the two real services, so the short-lived Crossplane test claims that also ran a tor container in `tor-onion` do not appear here. Empty means neither daemon warned in the selected window \u2014 the normal state on the 24h default; widen to 7d to reach the last episode.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 12,
@@ -1820,16 +1725,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "expr": "{namespace=~\"tor-onion|vpn\", app_kubernetes_io_name=~\"tor-onion-site|ahmia-crawler\", container=\"tor\"} |~ \"\\\\[(warn|err)\\\\]\" | line_format \"{{.namespace}}/{{.pod}}  {{__line__}}\"",
-          "refId": "A",
-          "legendFormat": "__auto",
-          "queryType": "range",
-          "instant": false,
-          "range": true
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  concat(ResourceAttributes['k8s.namespace.name'], '/', LogAttributes['pod'], '  ', Body) AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] IN ('tor-onion', 'vpn')\n  AND LogAttributes['container'] = 'tor'\n  AND match(LogAttributes['app_kubernetes_io_name'], '^(catalyst-home|goblin-crawler|tor-onion-site|ahmia-crawler)$')\n  AND match(Body, '\\\\[(warn|err)\\\\]')\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
@@ -2186,7 +2089,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sum by(namespace,pod,container) (kube_pod_container_status_ready{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"})",
+          "expr": "sum by(namespace,pod,container) (kube_pod_container_status_ready{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"catalyst-home-.*|goblin-crawler-.*|goblin-site-.*|catalyst-home-.*|goblin-crawler-.*|tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"})",
           "refId": "A",
           "legendFormat": "__auto",
           "instant": true,
@@ -2199,7 +2102,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "sum by(namespace,pod,container) (kube_pod_container_status_restarts_total{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"})",
+          "expr": "sum by(namespace,pod,container) (kube_pod_container_status_restarts_total{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"catalyst-home-.*|goblin-crawler-.*|goblin-site-.*|catalyst-home-.*|goblin-crawler-.*|tor-onion-site-.*|ahmia-crawler-.*|ahmia-site-.*\",container=~\"tor|gluetun|nginx|torfleet|site\"})",
           "refId": "B",
           "legendFormat": "__auto",
           "instant": true,
@@ -2310,7 +2213,7 @@
             "uid": "mimir"
           },
           "editorMode": "code",
-          "expr": "time() - kube_pod_start_time{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"tor-onion-site-.*|ahmia-crawler-.*\"}",
+          "expr": "time() - kube_pod_start_time{job=\"kube-state-metrics\",namespace=~\"tor-onion|vpn\",pod=~\"catalyst-home-.*|goblin-crawler-.*|tor-onion-site-.*|ahmia-crawler-.*\"}",
           "refId": "A",
           "legendFormat": "{{namespace}}/{{pod}}",
           "instant": false,

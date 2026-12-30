@@ -702,18 +702,18 @@
       },
       "id": 15,
       "panels": [],
-      "title": "Run output (read straight from the descheduler's own logs via Loki)",
+      "title": "Run output (read straight from the descheduler's own logs in ClickHouse)",
       "type": "row"
     },
     {
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "id": 16,
       "type": "timeseries",
       "title": "Pods evicted per run",
-      "description": "Parsed from the descheduler's own summary line, which it prints at the end of every run:\n  \"Number of evictions/requests\" totalEvicted=N evictionRequests=N\n\nNo pushgateway and no extra CronJob: Alloy already ships every pod's stdout to Loki, so the run output is in Loki the moment the job exits. Piggybacking on that stream means there is nothing extra to keep alive, and it cannot silently stop working while the descheduler itself keeps running.\n\nZero is the expected value. maxNoOfPodsToEvictTotal is 3, so this series is hard-capped at 3 per run by design.",
+      "description": "Parsed from the descheduler's own summary line, which it prints at the end of every run:\n  \"Number of evictions/requests\" totalEvicted=N evictionRequests=N\n\nNo pushgateway and no extra CronJob: the cluster log pipeline already ships every pod's stdout into ClickHouse (default.otel_logs), so the run output is queryable the moment the job exits. Piggybacking on that stream means there is nothing extra to keep alive, and it cannot silently stop working while the descheduler itself keeps running.\n\nZero is the expected value. maxNoOfPodsToEvictTotal is 3, so this series is hard-capped at 3 per run by design.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -723,14 +723,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "queryType": "range",
-          "refId": "A",
-          "expr": "sum(max_over_time({namespace=\"descheduler\"} |= \"Number of evictions/requests\" | regexp \"totalEvicted=(?P<evicted>[0-9]+)\" | unwrap evicted [$__auto]))",
-          "legendFormat": "pods evicted"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  max(toUInt32OrZero(extractGroups(Body, 'totalEvicted=([0-9]+)')[1])) AS \"pods evicted\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'descheduler'\n  AND position(Body, 'Number of evictions/requests') > 0\nGROUP BY time\nORDER BY time",
+          "refId": "A"
         }
       ],
       "options": {
@@ -763,8 +763,8 @@
     },
     {
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "id": 17,
       "type": "logs",
@@ -779,13 +779,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "queryType": "range",
-          "refId": "A",
-          "expr": "{namespace=\"descheduler\"} |~ \"has been classified|Number of (under|over)utilized|nothing to do here|Total number of evictions|evicted\""
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'descheduler'\n  AND match(Body, 'has been classified|Number of (under|over)utilized|nothing to do here|Total number of evictions|evicted')\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
@@ -805,8 +806,8 @@
     },
     {
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "id": 18,
       "type": "timeseries",
@@ -821,25 +822,25 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "queryType": "range",
-          "refId": "A",
-          "expr": "sum(max_over_time({namespace=\"descheduler\"} |= \"Number of underutilized nodes\" | regexp \"totalNumber=(?P<n>[0-9]+)\" | unwrap n [$__auto]))",
-          "legendFormat": "underutilized"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  max(toUInt32OrZero(extractGroups(Body, 'totalNumber=([0-9]+)')[1])) AS \"underutilized\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'descheduler'\n  AND position(Body, 'Number of underutilized nodes') > 0\nGROUP BY time\nORDER BY time",
+          "refId": "A"
         },
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "queryType": "range",
-          "refId": "B",
-          "expr": "sum(max_over_time({namespace=\"descheduler\"} |= \"Number of overutilized nodes\" | regexp \"totalNumber=(?P<n>[0-9]+)\" | unwrap n [$__auto]))",
-          "legendFormat": "overutilized"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  max(toUInt32OrZero(extractGroups(Body, 'totalNumber=([0-9]+)')[1])) AS \"overutilized\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'descheduler'\n  AND position(Body, 'Number of overutilized nodes') > 0\nGROUP BY time\nORDER BY time",
+          "refId": "B"
         }
       ],
       "options": {
@@ -874,8 +875,8 @@
     },
     {
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "id": 19,
       "type": "logs",
@@ -890,13 +891,14 @@
       "targets": [
         {
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "editorMode": "code",
-          "queryType": "range",
-          "refId": "A",
-          "expr": "{namespace=\"descheduler\"} |~ \"(?i)\\\\berror\\\\b|failed|cannot|denied|violat|skipping|not evict\""
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'descheduler'\n  AND match(Body, '(?i)\\\\berror\\\\b|failed|cannot|denied|violat|skipping|not evict')\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
