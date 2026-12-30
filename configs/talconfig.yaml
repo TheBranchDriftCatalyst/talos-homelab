@@ -81,6 +81,19 @@ nodes:
   - hostname: talos00
     ipAddress: 192.168.1.54
     controlPlane: true
+    # CONTROL-PLANE VIP 192.168.1.55 — shared floating address for the Kubernetes and
+    # Talos APIs. Elected through etcd; whichever CP holds it ARPs it on the LAN.
+    # EXPLICIT INTERFACE, NOT deviceSelector{physical:true}: talos01 and talos03
+    # each carry a SECOND physical NIC that is DOWN (enp2s0 / enp4s0), so a
+    # physical selector can bind the VIP to a dead link. Verified per node from
+    # `talosctl get addresses` — this is the link actually carrying the node IP.
+    # dhcp: true preserves the existing DHCP-assigned address; omitting it would
+    # let Talos deconfigure the node's own IP.
+    networkInterfaces:
+      - interface: ens3
+        dhcp: true
+        vip:
+          ip: 192.168.1.55
     # /dev/sda — a 248GB virtio disk. Verified with `talosctl get systemdisks`, not assumed.
     # Declaring BOTH installDisk and installDiskSelector makes talhelper emit a selector the
     # live node does not have; use one.
@@ -100,6 +113,19 @@ nodes:
   - hostname: talos01
     ipAddress: 192.168.1.177
     controlPlane: true
+    # CONTROL-PLANE VIP 192.168.1.55 — shared floating address for the Kubernetes and
+    # Talos APIs. Elected through etcd; whichever CP holds it ARPs it on the LAN.
+    # EXPLICIT INTERFACE, NOT deviceSelector{physical:true}: talos01 and talos03
+    # each carry a SECOND physical NIC that is DOWN (enp2s0 / enp4s0), so a
+    # physical selector can bind the VIP to a dead link. Verified per node from
+    # `talosctl get addresses` — this is the link actually carrying the node IP.
+    # dhcp: true preserves the existing DHCP-assigned address; omitting it would
+    # let Talos deconfigure the node's own IP.
+    networkInterfaces:
+      - interface: enp3s0
+        dhcp: true
+        vip:
+          ip: 192.168.1.55
     installDisk: /dev/nvme0n1
     schematic:
       customization:
@@ -183,6 +209,19 @@ nodes:
   - hostname: talos03
     ipAddress: 192.168.1.30
     controlPlane: true
+    # CONTROL-PLANE VIP 192.168.1.55 — shared floating address for the Kubernetes and
+    # Talos APIs. Elected through etcd; whichever CP holds it ARPs it on the LAN.
+    # EXPLICIT INTERFACE, NOT deviceSelector{physical:true}: talos01 and talos03
+    # each carry a SECOND physical NIC that is DOWN (enp2s0 / enp4s0), so a
+    # physical selector can bind the VIP to a dead link. Verified per node from
+    # `talosctl get addresses` — this is the link actually carrying the node IP.
+    # dhcp: true preserves the existing DHCP-assigned address; omitting it would
+    # let Talos deconfigure the node's own IP.
+    networkInterfaces:
+      - interface: eno1
+        dhcp: true
+        vip:
+          ip: 192.168.1.55
     installDisk: /dev/nvme0n1
     schematic:
       customization:
