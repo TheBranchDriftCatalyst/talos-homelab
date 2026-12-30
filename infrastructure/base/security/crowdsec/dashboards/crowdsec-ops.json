@@ -958,8 +958,8 @@
       },
       "description": "Observation history from the inventory poller, starting with this deployment. observed = first seen during polling; snapshot = already present when exporter started; removed = no longer returned by LAPI. These are observation times, not exact issuance or unblock times. No events is normal when decisions have not changed.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "fieldConfig": {
         "defaults": {
@@ -971,13 +971,15 @@
       },
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "{namespace=\"crowdsec\",container=\"exporter\"} | json | event=~\"snapshot|observed|removed\" | line_format \"{{.event}} | {{.value}} | {{.action}} | {{.scenario}} | decision={{.decision_id}}\"",
-          "queryType": "range"
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT Timestamp AS timestamp,\n  concat(JSONExtractString(Body, 'event'), ' | ', JSONExtractString(Body, 'value'), ' | ',\n    JSONExtractString(Body, 'action'), ' | ', JSONExtractString(Body, 'scenario'),\n    ' | decision=', JSONExtractString(Body, 'decision_id')) AS body,\n  SeverityText AS level\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'crowdsec' AND LogAttributes['container'] = 'exporter'\n  AND JSONExtractString(Body, 'event') IN ('snapshot', 'observed', 'removed')\nORDER BY timestamp DESC LIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1850,8 +1852,8 @@
       },
       "description": "Engine errors can explain flat detections despite healthy pod status. Selected time range applies.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "fieldConfig": {
         "defaults": {
@@ -1863,13 +1865,15 @@
       },
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "{namespace=\"crowdsec\",container=~\"crowdsec-agent|crowdsec-lapi|crowdsec-appsec\"} |~ \"(?i)level=(warning|error|fatal)|registration.*failed|machine not found\"",
-          "queryType": "range"
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT Timestamp AS timestamp, Body AS body, SeverityText AS level\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'crowdsec'\n  AND LogAttributes['container'] IN ('crowdsec-agent', 'crowdsec-lapi', 'crowdsec-appsec')\n  AND match(Body, '(?i)level=(warning|error|fatal)|registration.*failed|machine not found')\nORDER BY timestamp DESC LIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1899,8 +1903,8 @@
       "title": "IPs Reported to AbuseIPDB (24h)",
       "description": "Cowrie attackers submitted to AbuseIPDB by the daily reporter CronJob. 0 outside the daily run window is normal.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 7,
@@ -1910,13 +1914,15 @@
       },
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "sum(count_over_time({namespace=\"crowdsec\", pod=~`abuseipdb-reporter.*`} |= `abuseConfidenceScore` [$__range]))",
-          "queryType": "instant"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT count() AS \"IPs reported\"\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'crowdsec' AND LogAttributes['pod'] LIKE 'abuseipdb-reporter%'\n  AND position(Body, 'abuseConfidenceScore') > 0",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1948,8 +1954,8 @@
       "title": "AbuseIPDB Report Failures (24h)",
       "description": "Failed AbuseIPDB submissions (rate-limit / policy rejection). Should be 0.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 7,
@@ -1959,13 +1965,15 @@
       },
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "sum(count_over_time({namespace=\"crowdsec\", pod=~`abuseipdb-reporter.*`} |= `FAILED` [$__range]))",
-          "queryType": "instant"
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT count() AS \"Failures\"\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'crowdsec' AND LogAttributes['pod'] LIKE 'abuseipdb-reporter%'\n  AND position(Body, 'FAILED') > 0",
+          "refId": "A"
         }
       ],
       "options": {
@@ -1997,8 +2005,8 @@
       "title": "AbuseIPDB Reporter Log",
       "description": "Daily reporter output: which IPs reported + resulting confidence score, and skip counts.",
       "datasource": {
-        "type": "loki",
-        "uid": "loki-v2"
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
       },
       "gridPos": {
         "h": 7,
@@ -2008,13 +2016,15 @@
       },
       "targets": [
         {
-          "refId": "A",
           "datasource": {
-            "type": "loki",
-            "uid": "loki-v2"
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
           },
-          "expr": "{namespace=\"crowdsec\", pod=~`abuseipdb-reporter.*`}",
-          "queryType": "range"
+          "editorType": "sql",
+          "format": 2,
+          "queryType": "logs",
+          "rawSql": "SELECT Timestamp AS timestamp, Body AS body, SeverityText AS level\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'crowdsec' AND LogAttributes['pod'] LIKE 'abuseipdb-reporter%'\nORDER BY timestamp DESC LIMIT 1000",
+          "refId": "A"
         }
       ],
       "options": {

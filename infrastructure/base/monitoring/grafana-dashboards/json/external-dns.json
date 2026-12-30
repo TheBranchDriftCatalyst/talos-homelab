@@ -44,7 +44,7 @@
           "editorType": "sql",
           "format": 0,
           "queryType": "table",
-          "rawSql": "SELECT\n  Timestamp AS time,\n  Body AS text,\n  LogAttributes['pod'] AS tags\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-prune'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nORDER BY Timestamp",
+          "rawSql": "SELECT\n  Timestamp AS time,\n  Body AS text,\n  LogAttributes['pod'] AS tags\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-prune'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nORDER BY Timestamp",
           "refId": "Anno"
         },
         "tagKeys": "pod"
@@ -975,7 +975,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  count() AS \"Orphans (hourly dry-run)\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nGROUP BY time\nORDER BY time"
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  count() AS \"Orphans (hourly dry-run)\"\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nGROUP BY time\nORDER BY time"
         }
       ],
       "title": "Desired vs Managed Endpoints (+ orphans)",
@@ -1262,7 +1262,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "logs",
-          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['container'] = 'external-dns'\n  AND position(Body, 'All records are already up to date') = 0\n  AND position(Body, 'config:') = 0\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  SeverityText AS \"level\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['container'] = 'external-dns'\n  AND position(Body, 'All records are already up to date') = 0\n  AND position(Body, 'config:') = 0\nORDER BY Timestamp DESC\nLIMIT 1000",
           "refId": "A"
         }
       ],
@@ -1784,7 +1784,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  count() AS \"orphans\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nGROUP BY time\nORDER BY time",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  count() AS \"orphans\"\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nGROUP BY time\nORDER BY time",
           "refId": "A"
         }
       ],
@@ -1851,7 +1851,7 @@
           "editorType": "sql",
           "format": 2,
           "queryType": "logs",
-          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(Timestamp)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nORDER BY Timestamp DESC\nLIMIT 1000",
+          "rawSql": "SELECT\n  Timestamp AS \"timestamp\",\n  Body AS \"body\",\n  LogAttributes['pod'] AS \"pod\"\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n  AND LogAttributes['app'] = 'external-dns-orphan-report'\n  AND position(Body, 'action=DELETE') > 0\n  AND position(Body, 'type=TXT') = 0\nORDER BY Timestamp DESC\nLIMIT 1000",
           "refId": "A"
         }
       ],
@@ -1888,7 +1888,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  nullIf(countIf(action = 'CREATE'), 0) AS \"CREATE\",\n  nullIf(countIf(action = 'UPDATE'), 0) AS \"UPDATE\",\n  nullIf(countIf(action = 'DELETE'), 0) AS \"DELETE\"\nFROM (\n  SELECT\n    Timestamp,\n    extract(Body, 'action=([A-Z]+)') AS action,\n    extract(Body, 'type=([A-Za-z]+)') AS record_type\n  FROM default.otel_logs\n  WHERE $__timeFilter(Timestamp)\n    AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n    AND LogAttributes['container'] = 'external-dns'\n    AND match(Body, 'action=(CREATE|UPDATE|DELETE)')\n)\nWHERE record_type != 'TXT'\nGROUP BY time\nORDER BY time",
+          "rawSql": "SELECT\n  toStartOfInterval(Timestamp, INTERVAL $__interval_ms millisecond) AS time,\n  nullIf(countIf(action = 'CREATE'), 0) AS \"CREATE\",\n  nullIf(countIf(action = 'UPDATE'), 0) AS \"UPDATE\",\n  nullIf(countIf(action = 'DELETE'), 0) AS \"DELETE\"\nFROM (\n  SELECT\n    Timestamp,\n    extract(Body, 'action=([A-Z]+)') AS action,\n    extract(Body, 'type=([A-Za-z]+)') AS record_type\n  FROM default.otel_logs\n  WHERE $__timeFilter(TimestampTime)\n    AND ResourceAttributes['k8s.namespace.name'] = 'external-dns'\n    AND LogAttributes['container'] = 'external-dns'\n    AND match(Body, 'action=(CREATE|UPDATE|DELETE)')\n)\nWHERE record_type != 'TXT'\nGROUP BY time\nORDER BY time",
           "refId": "A"
         }
       ],
