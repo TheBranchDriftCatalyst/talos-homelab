@@ -125,7 +125,7 @@
           },
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT uniqExactIf(extract(Body, '^([0-9.]+):[0-9]+ '), extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Unique IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
+          "rawSql": "SELECT uniqExactIf(extract(Body, '^([0-9.]+):[0-9]+ '), extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Unique IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
           "refId": "A"
         }
       ]
@@ -187,7 +187,7 @@
           },
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT countIf(extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Connections\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
+          "rawSql": "SELECT countIf(extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Connections\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
           "refId": "A"
         }
       ]
@@ -249,7 +249,7 @@
           },
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT countIf(extract(Body, '/(cowrie|beelzebub) ') = 'cowrie') AS \"Cowrie\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
+          "rawSql": "SELECT countIf(extract(Body, '/(cowrie|beelzebub) ') = 'cowrie') AS \"Cowrie\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
           "refId": "A"
         }
       ]
@@ -311,7 +311,7 @@
           },
           "format": 1,
           "queryType": "sql",
-          "rawSql": "SELECT countIf(extract(Body, '/(cowrie|beelzebub) ') = 'beelzebub') AS \"Beelzebub\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
+          "rawSql": "SELECT countIf(extract(Body, '/(cowrie|beelzebub) ') = 'beelzebub') AS \"Beelzebub\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy'",
           "refId": "A"
         }
       ]
@@ -383,7 +383,7 @@
           },
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT extract(Body, '/(cowrie|beelzebub) ') AS backend, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') != ''\nGROUP BY backend ORDER BY connections DESC",
+          "rawSql": "SELECT extract(Body, '/(cowrie|beelzebub) ') AS backend, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') != ''\nGROUP BY backend ORDER BY connections DESC",
           "refId": "A"
         }
       ]
@@ -431,7 +431,7 @@
           },
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT extract(Body, '^([0-9.]+):[0-9]+ ') AS \"Source IP\", count() AS Connections,\n  uniqExact(extract(Body, '/(cowrie|beelzebub) ')) AS Backends, max(TimestampTime) AS \"Last seen\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '^([0-9.]+):[0-9]+ ') != ''\nGROUP BY \"Source IP\" ORDER BY Connections DESC LIMIT 10",
+          "rawSql": "SELECT extract(Body, '^([0-9.]+):[0-9]+ ') AS \"Source IP\", count() AS Connections,\n  uniqExact(extract(Body, '/(cowrie|beelzebub) ')) AS Backends, max(TimestampTime) AS \"Last seen\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '^([0-9.]+):[0-9]+ ') != ''\nGROUP BY \"Source IP\" ORDER BY Connections DESC LIMIT 10",
           "refId": "A"
         }
       ],
@@ -528,7 +528,7 @@
           },
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, extract(Body, '/(cowrie|beelzebub) ') AS backend, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') != ''\nGROUP BY time, backend ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, extract(Body, '/(cowrie|beelzebub) ') AS backend, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') != ''\nGROUP BY time, backend ORDER BY time",
           "refId": "A",
           "legendFormat": "{{backend}}"
         }
@@ -601,7 +601,7 @@
           },
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT extract(Body, '(ssh_in|telnet_in)') AS proto, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '(ssh_in|telnet_in)') != ''\nGROUP BY proto ORDER BY connections DESC",
+          "rawSql": "SELECT extract(Body, '(ssh_in|telnet_in)') AS proto, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '(ssh_in|telnet_in)') != ''\nGROUP BY proto ORDER BY connections DESC",
           "refId": "A"
         }
       ]
@@ -671,7 +671,7 @@
           },
           "format": 0,
           "queryType": "timeseries",
-          "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, extract(Body, '(ssh_in|telnet_in)') AS proto, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '(ssh_in|telnet_in)') != ''\nGROUP BY time, proto ORDER BY time",
+          "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, extract(Body, '(ssh_in|telnet_in)') AS proto, count() AS connections\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '(ssh_in|telnet_in)') != ''\nGROUP BY time, proto ORDER BY time",
           "refId": "A",
           "legendFormat": "{{proto}}"
         }
@@ -721,7 +721,7 @@
                 "uid": "clickhouse"
               },
               "format": 2,
-              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body,'src_ip'), '  [', JSONExtractString(Body,'session'), ']  $ ',\n         JSONExtractString(Body,'input')) AS body,\n  'info' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\nORDER BY timestamp DESC LIMIT 500",
+              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body,'src_ip'), '  [', JSONExtractString(Body,'session'), ']  $ ',\n         JSONExtractString(Body,'input')) AS body,\n  'info' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\nORDER BY timestamp DESC LIMIT 500",
               "refId": "A"
             }
           ]
@@ -825,7 +825,7 @@
               },
               "format": 0,
               "queryType": "timeseries",
-              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time,\n  countIf(JSONExtractString(Body, 'eventid') = 'cowrie.login.success') AS success,\n  countIf(JSONExtractString(Body, 'eventid') = 'cowrie.login.failed')  AS failed\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship'\n  AND JSONExtractString(Body, 'eventid') IN ('cowrie.login.success','cowrie.login.failed')\nGROUP BY time ORDER BY time",
+              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time,\n  countIf(JSONExtractString(Body, 'eventid') = 'cowrie.login.success') AS success,\n  countIf(JSONExtractString(Body, 'eventid') = 'cowrie.login.failed')  AS failed\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship'\n  AND JSONExtractString(Body, 'eventid') IN ('cowrie.login.success','cowrie.login.failed')\nGROUP BY time ORDER BY time",
               "refId": "A"
             }
           ]
@@ -895,7 +895,7 @@
               },
               "format": 0,
               "queryType": "timeseries",
-              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, count() AS sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.session.connect'\n  AND JSONExtractString(Body,'src_ip') != ''\n  AND NOT match(JSONExtractString(Body,'src_ip'), '^10\\\\.244\\\\.')\nGROUP BY time ORDER BY time",
+              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, count() AS sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.session.connect'\n  AND JSONExtractString(Body,'src_ip') != ''\n  AND NOT match(JSONExtractString(Body,'src_ip'), '^10\\\\.244\\\\.')\nGROUP BY time ORDER BY time",
               "refId": "A"
             }
           ]
@@ -943,7 +943,7 @@
               },
               "format": 1,
               "queryType": "table",
-              "rawSql": "SELECT JSONExtractString(Body,'input') AS Command, count() AS Times,\n  uniqExact(JSONExtractString(Body,'src_ip')) AS \"Source IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\n  AND JSONExtractString(Body,'input') != ''\nGROUP BY Command ORDER BY Times DESC LIMIT 15",
+              "rawSql": "SELECT JSONExtractString(Body,'input') AS Command, count() AS Times,\n  uniqExact(JSONExtractString(Body,'src_ip')) AS \"Source IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\n  AND JSONExtractString(Body,'input') != ''\nGROUP BY Command ORDER BY Times DESC LIMIT 15",
               "refId": "A"
             }
           ],
@@ -1017,7 +1017,7 @@
               },
               "format": 1,
               "queryType": "table",
-              "rawSql": "SELECT JSONExtractString(Body,'username') AS Username,\n  JSONExtractString(Body,'password') AS Password, count() AS Times\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.login.success'\nGROUP BY Username, Password ORDER BY Times DESC LIMIT 20",
+              "rawSql": "SELECT JSONExtractString(Body,'username') AS Username,\n  JSONExtractString(Body,'password') AS Password, count() AS Times\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.login.success'\nGROUP BY Username, Password ORDER BY Times DESC LIMIT 20",
               "refId": "A"
             }
           ],
@@ -1116,7 +1116,7 @@
               },
               "format": 1,
               "queryType": "table",
-              "rawSql": "SELECT JSONExtractString(Body, 'eventid') AS eventid, count() AS events\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') != ''\nGROUP BY eventid ORDER BY events DESC",
+              "rawSql": "SELECT JSONExtractString(Body, 'eventid') AS eventid, count() AS events\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') != ''\nGROUP BY eventid ORDER BY events DESC",
               "refId": "A"
             }
           ]
@@ -1144,7 +1144,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS \"Recon commands\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\n  AND match(JSONExtractString(Body,'input'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')",
+              "rawSql": "SELECT count() AS \"Recon commands\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\n  AND match(JSONExtractString(Body,'input'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')",
               "refId": "A"
             }
           ],
@@ -1194,7 +1194,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT uniqExactIf(extract(Body, '^([0-9.]+):[0-9]+ '), extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Cowrie IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') = 'cowrie'",
+              "rawSql": "SELECT uniqExactIf(extract(Body, '^([0-9.]+):[0-9]+ '), extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Cowrie IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') = 'cowrie'",
               "refId": "A"
             }
           ],
@@ -1243,7 +1243,7 @@
                 "uid": "clickhouse"
               },
               "format": 2,
-              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body,'src_ip'), ' $ ', JSONExtractString(Body,'input')) AS body,\n  'warn' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\n  AND match(JSONExtractString(Body,'input'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')\nORDER BY timestamp DESC LIMIT 300",
+              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body,'src_ip'), ' $ ', JSONExtractString(Body,'input')) AS body,\n  'warn' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'\n  AND match(JSONExtractString(Body,'input'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')\nORDER BY timestamp DESC LIMIT 300",
               "refId": "A"
             }
           ],
@@ -1311,7 +1311,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS Commands\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'",
+              "rawSql": "SELECT count() AS Commands\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.command.input'",
               "refId": "A"
             }
           ]
@@ -1373,7 +1373,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS Sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.session.connect'",
+              "rawSql": "SELECT count() AS Sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.session.connect'",
               "refId": "A"
             }
           ]
@@ -1435,7 +1435,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS \"Failed logins\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.login.failed'",
+              "rawSql": "SELECT count() AS \"Failed logins\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'logship' AND JSONExtractString(Body, 'eventid') = 'cowrie.login.failed'",
               "refId": "A"
             }
           ]
@@ -1486,7 +1486,7 @@
                 "uid": "clickhouse"
               },
               "format": 2,
-              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body, 'event', 'SourceIp'), '  [', JSONExtractString(Body, 'event', 'ID'), ']  $ ',\n         JSONExtractString(Body, 'event', 'Command')) AS body,\n  'info' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\nORDER BY timestamp DESC LIMIT 500",
+              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body, 'event', 'SourceIp'), '  [', JSONExtractString(Body, 'event', 'ID'), ']  $ ',\n         JSONExtractString(Body, 'event', 'Command')) AS body,\n  'info' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\nORDER BY timestamp DESC LIMIT 500",
               "refId": "A"
             }
           ]
@@ -1590,7 +1590,7 @@
               },
               "format": 0,
               "queryType": "timeseries",
-              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time,\n  countIf(JSONExtractString(Body, 'event', 'Msg') = 'New SSH Login Attempt')    AS login_attempts,\n  countIf(JSONExtractString(Body, 'event', 'Msg') = 'New SSH Terminal Session') AS terminal_sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub'\n  AND JSONExtractString(Body, 'event', 'Msg') IN ('New SSH Login Attempt','New SSH Terminal Session')\nGROUP BY time ORDER BY time",
+              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time,\n  countIf(JSONExtractString(Body, 'event', 'Msg') = 'New SSH Login Attempt')    AS login_attempts,\n  countIf(JSONExtractString(Body, 'event', 'Msg') = 'New SSH Terminal Session') AS terminal_sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub'\n  AND JSONExtractString(Body, 'event', 'Msg') IN ('New SSH Login Attempt','New SSH Terminal Session')\nGROUP BY time ORDER BY time",
               "refId": "A"
             }
           ]
@@ -1660,7 +1660,7 @@
               },
               "format": 0,
               "queryType": "timeseries",
-              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, count() AS sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Terminal Session'\nGROUP BY time ORDER BY time",
+              "rawSql": "SELECT $__timeInterval(TimestampTime) AS time, count() AS sessions\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Terminal Session'\nGROUP BY time ORDER BY time",
               "refId": "A"
             }
           ]
@@ -1708,7 +1708,7 @@
               },
               "format": 1,
               "queryType": "table",
-              "rawSql": "SELECT JSONExtractString(Body, 'event', 'Command') AS Command, count() AS Times,\n  uniqExact(JSONExtractString(Body, 'event', 'SourceIp')) AS \"Source IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\n  AND JSONExtractString(Body, 'event', 'Command') != ''\nGROUP BY Command ORDER BY Times DESC LIMIT 15",
+              "rawSql": "SELECT JSONExtractString(Body, 'event', 'Command') AS Command, count() AS Times,\n  uniqExact(JSONExtractString(Body, 'event', 'SourceIp')) AS \"Source IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\n  AND JSONExtractString(Body, 'event', 'Command') != ''\nGROUP BY Command ORDER BY Times DESC LIMIT 15",
               "refId": "A"
             }
           ],
@@ -1782,7 +1782,7 @@
               },
               "format": 1,
               "queryType": "table",
-              "rawSql": "SELECT JSONExtractString(Body, 'event', 'User') AS Username,\n  JSONExtractString(Body, 'event', 'Password') AS Password, count() AS Times\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Login Attempt'\nGROUP BY Username, Password ORDER BY Times DESC LIMIT 20",
+              "rawSql": "SELECT JSONExtractString(Body, 'event', 'User') AS Username,\n  JSONExtractString(Body, 'event', 'Password') AS Password, count() AS Times\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Login Attempt'\nGROUP BY Username, Password ORDER BY Times DESC LIMIT 20",
               "refId": "A"
             }
           ],
@@ -1881,7 +1881,7 @@
               },
               "format": 1,
               "queryType": "table",
-              "rawSql": "SELECT JSONExtractString(Body, 'event', 'Msg') AS event, count() AS events\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') != ''\nGROUP BY event ORDER BY events DESC",
+              "rawSql": "SELECT JSONExtractString(Body, 'event', 'Msg') AS event, count() AS events\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') != ''\nGROUP BY event ORDER BY events DESC",
               "refId": "A"
             }
           ]
@@ -1909,7 +1909,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS \"Recon commands\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\n  AND match(JSONExtractString(Body, 'event', 'Command'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')",
+              "rawSql": "SELECT count() AS \"Recon commands\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\n  AND match(JSONExtractString(Body, 'event', 'Command'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')",
               "refId": "A"
             }
           ],
@@ -1959,7 +1959,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT uniqExactIf(extract(Body, '^([0-9.]+):[0-9]+ '), extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Beelzebub IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') = 'beelzebub'",
+              "rawSql": "SELECT uniqExactIf(extract(Body, '^([0-9.]+):[0-9]+ '), extract(Body, '^([0-9.]+):[0-9]+ ') != '') AS \"Beelzebub IPs\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'haproxy' AND extract(Body, '/(cowrie|beelzebub) ') = 'beelzebub'",
               "refId": "A"
             }
           ],
@@ -2008,7 +2008,7 @@
                 "uid": "clickhouse"
               },
               "format": 2,
-              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body, 'event', 'SourceIp'), ' $ ', JSONExtractString(Body, 'event', 'Command')) AS body,\n  'warn' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\n  AND match(JSONExtractString(Body, 'event', 'Command'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')\nORDER BY timestamp DESC LIMIT 300",
+              "rawSql": "SELECT TimestampTime AS timestamp,\n  concat(JSONExtractString(Body, 'event', 'SourceIp'), ' $ ', JSONExtractString(Body, 'event', 'Command')) AS body,\n  'warn' AS level\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'\n  AND match(JSONExtractString(Body, 'event', 'Command'), 'uname|lspci|lscpu|nproc|nvidia-smi|ipinfo|/proc/cpuinfo')\nORDER BY timestamp DESC LIMIT 300",
               "refId": "A"
             }
           ],
@@ -2076,7 +2076,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS Commands\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'",
+              "rawSql": "SELECT count() AS Commands\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'SSH Raw Command'",
               "refId": "A"
             }
           ]
@@ -2138,7 +2138,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS \"Login attempts\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Login Attempt'",
+              "rawSql": "SELECT count() AS \"Login attempts\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Login Attempt'",
               "refId": "A"
             }
           ]
@@ -2200,7 +2200,7 @@
               },
               "format": 1,
               "queryType": "sql",
-              "rawSql": "SELECT count() AS \"Terminal sessions\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Terminal Session'",
+              "rawSql": "SELECT count() AS \"Terminal sessions\"\nFROM default.otel_logs WHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'honeypot' AND LogAttributes['container'] = 'beelzebub' AND JSONExtractString(Body, 'event', 'Msg') = 'New SSH Terminal Session'",
               "refId": "A"
             }
           ]
@@ -2248,7 +2248,7 @@
             "uid": "clickhouse"
           },
           "format": 2,
-          "rawSql": "SELECT TimestampTime AS timestamp,\n  JSONExtractString(Body,'output') AS body,\n  JSONExtractString(Body,'priority') AS level\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND LogAttributes['namespace'] = 'falco' AND LogAttributes['container'] = 'falco'\n  AND JSONExtractString(Body,'rule') LIKE 'Honeypot Container Breach%'\n  AND Body NOT ILIKE '%falco-tripwire-canary%'\nORDER BY timestamp DESC LIMIT 300",
+          "rawSql": "SELECT TimestampTime AS timestamp,\n  JSONExtractString(Body,'output') AS body,\n  JSONExtractString(Body,'priority') AS level\nFROM default.otel_logs\nWHERE $__timeFilter(TimestampTime)\n  AND ResourceAttributes['k8s.namespace.name'] = 'falco' AND LogAttributes['container'] = 'falco'\n  AND JSONExtractString(Body,'rule') LIKE 'Honeypot Container Breach%'\n  AND Body NOT ILIKE '%falco-tripwire-canary%'\nORDER BY timestamp DESC LIMIT 300",
           "refId": "A"
         }
       ]
