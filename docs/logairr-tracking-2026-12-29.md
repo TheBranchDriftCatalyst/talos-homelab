@@ -606,3 +606,94 @@ Applied: the 4 Alloy rules were genuine parser defects. Everything else was a
 cause fix. Closest calls to silencing are the cowrie/sabnzbd/goblin downgrades —
 sabnzbd is defensible (CPython writes it below any logging config); cowrie and
 goblin are judgement calls that could reasonably be overturned.
+
+## Session state — third write (before compaction #4)
+
+Everything below is committed AND deployed. Flux lastAppliedRevision == local HEAD, so
+nothing is waiting in git.
+
+### The campaign changed shape mid-session
+
+logAIrr error reduction led into the severity ladder, which led into the OTel/Loki
+migration. Plan canvas (both halves, with before/after diagrams):
+https://claude.ai/code/artifact/b53924c5-56c0-4ac9-9cc3-08cef86a8a6e
+
+### Landed since the second state write
+
+| commit | what |
+|---|---|
+| `81f720f8` | control-plane VIP 192.168.1.55 on all 3 CPs, no reboot |
+| `9320564a` | cluster endpoint -> the VIP (prerequisite for removing talos00) |
+| `9346571b` | tests/severity — audits the 41-rule OTTL ladder |
+| `622dce9a` | authoritative namespace attribute + first Loki dashboard migrated |
+| `521da9c8` | pod-cleanup + talos-cluster-debug off Loki |
+| `fa5c445b` | 4 more dashboards (parallel agents) + 9 stale Mimir selectors |
+| `16795b36` | dashboard audit can now query ClickHouse |
+| `081526c1` | crowdsec-ops + 33 time filters moved to the INDEXED column |
+| `60e309a4` | **zero dashboards reference Loki** — TALOS-suxd.6 CLOSED |
+
+Sister repo: `d72e991` + `3792f65` (scene-engine CI repointed to `-app`).
+
+### Epic state: TALOS-suxd — 7 of 12 children closed
+
+Closed: .1 .2 .3 .4 .5 .6 .10. Open: **.7 Delete Loki (UNBLOCKED — next)**, .8 HyperDX
+k8s metrics, .9 cleanup sweep, .11 filelog (blocks on .7), .12 severity (blocks on .11).
+
+### THE GOAL (operator's words, quoted from the epic)
+
+"See good-looking LOGS in the HyperDX UI, with SESSIONS, and with TRACES, linked to
+METRICS in Grafana and/or HyperDX." Five conditions:
+
+1. Logs well-attributed, no 'unknown' — **ALREADY TRUE, verified this session.**
+   TALOS-7e6j says ServiceName is empty on 100% of rows; that is STALE. Measured:
+   139,482/139,482 populated, 0 unknown, 162 distinct real names. Close or re-scope it.
+2. Traces + log<->trace correlation both ways — **3 of 180 services emit spans**, and two
+   of those three are observability tooling tracing itself. Only `boomtime` is real.
+3. Sessions from a span — only path is trace<->session; no log->session in HyperDX 2.8.0.
+4. Metrics correlation — zero exemplars configured anywhere.
+5. Loki + Tempo deleted, nothing silently lost — Tempo DONE, Loki pending.
+
+Conditions 2-4 are barely started. Loki deletion is condition 5 of 5, not the finish line.
+
+### THREE TRAPS for TALOS-suxd.7 (never name-match on 'loki')
+
+1. KEEP `otelcol.receiver.loki "clickstack"` — that IS the ClickStack pipeline.
+2. KEEP `discovery.relabel "pod_logs"` — delete it and every pod in HyperDX reads 'unknown'.
+3. KEEP `loki.process "faro"`, delete ONLY its `loki.write` forward. Rewiring straight to
+   the bridge is type-valid, starts cleanly, and silently breaks per-app RUM.
+
+And: Alloy rejects the ENTIRE config on one error, taking metrics, logs AND traces down
+together. Validate the CURRENT config as a control first, then the candidate RE-EXTRACTED
+from the YAML — what must be valid is what the file produces.
+
+### Durable findings from this session
+
+- **`LogAttributes['namespace']` is body-contaminated.** HyperDX merges JSON body fields into
+  LogAttributes; 100% of mismatched rows had a "namespace" body key. Use
+  `ResourceAttributes['k8s.namespace.name']`. ~100% wrong for operators: helm-controller's
+  errors scatter across every namespace it reconciles. Same for 'kind' and 'app'.
+  Saved as memory `log-namespace-attr-is-body-contaminated`.
+- **Filter on `TimestampTime`, not `Timestamp`.** otel_logs is partitioned on
+  `toDate(TimestampTime)` with primary key `(ServiceName, TimestampTime)`. Correctness is
+  identical (5,801 rows either way); only the index differs. 33 predicates fixed.
+- **otelcol failure counters DO NOT EXIST as series** until first increment, so a panel on
+  `otelcol_exporter_send_failed_log_records_total` reads "No data" forever and cannot be told
+  from "no failures". Deleted the panel rather than ship a blind one.
+- **Three dashboards were already broken**, found only by converting them: tor-onion selected
+  workloads renamed in the ahmia cutover (all 11 panels blank, plus 15 stale Mimir selectors);
+  talos00-memory-deepdive's OOM annotation has NEVER fired on talos00; external-dns "What
+  Changed, When" only ever showed the orphan-report dry run.
+- **catalyst-rum-ops retired** — 6 genuine RUM rows in 30 days. Its apparent "311 data points"
+  were Loki logging the dashboard's own LogQL back at itself.
+
+### Outstanding, unchanged from before
+
+cainjector's 4 orphan Secrets; NFS nosharecache batched rollout; 43 Released NFS PVs;
+TALOS-qnmc (heartbeat needs an external ping URL); **talos00/etcd PARKED by owner**.
+talos02-gpu's NodeApplyController burst (151,916 errors, last seen 2026-12-29 19:31, source
+never located) still wants a ticket.
+
+### Style question still open
+
+Security dashboards use `queryType: "sql"` + `$__timeInterval()`; this session's conversions
+use `"logs"`/`"table"` + `$__timeFilter()`. Both execute. Pick one.
