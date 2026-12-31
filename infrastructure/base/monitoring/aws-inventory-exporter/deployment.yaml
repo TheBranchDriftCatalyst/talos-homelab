@@ -70,8 +70,23 @@ spec:
           image: python:3.15-slim
           command: ["sh", "-c"]
           args:
+            # PYTHONPATH APPENDS, IT DOES NOT REPLACE. The OTel operator delivers
+            # Python auto-instrumentation by setting PYTHONPATH to the injected
+            # SDK (whose sitecustomize.py is what bootstraps tracing). A bare
+            # `PYTHONPATH=/tmp/pylib` overwrites that, so the SDK is never found
+            # and ZERO spans are produced -- while the init container is present,
+            # all 14 OTEL_ env vars are set and the pod reports Ready. Measured
+            # exactly that on 2026-12-30 before this line was fixed.
+            #
+            # ${PYTHONPATH:+:$PYTHONPATH} appends only when the variable is set,
+            # so removing the inject annotation does not leave a trailing colon
+            # (which would silently put the CWD on sys.path).
+            #
+            # NOTE: the `monitoring` Flux Kustomization has NO postBuild, so a
+            # single $ is correct here. If substituteFrom is ever added to it,
+            # envsubst will eat this and it must become $$PYTHONPATH.
             - pip install --no-cache-dir --target /tmp/pylib boto3 >/tmp/pip.log 2>&1
-              && PYTHONPATH=/tmp/pylib exec python /app/exporter.py
+              && PYTHONPATH=/tmp/pylib${PYTHONPATH:+:$PYTHONPATH} exec python /app/exporter.py
           env:
             # Scoped READ-ONLY IAM user (catalyst-aws-inventory-ro) — creds from the AccessKey's
             # connection secret. Replaces the root aws-credentials (TALOS-iymy hardening).
