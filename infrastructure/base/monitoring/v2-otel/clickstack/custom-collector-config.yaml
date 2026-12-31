@@ -1,9 +1,28 @@
 ---
-# MERGE PROBE for TALOS-suxd.8 Part A. Declares ONE receiver and NOTHING else --
-# no service block, no pipeline wiring. A declared-but-unreferenced receiver is
-# never instantiated by the collector, so this cannot affect the running log,
-# metric or trace pipelines; it only answers the question the ticket says to
-# answer first: does a locally-declared receiver survive the OpAMP merge?
+# Native OTel k8s metrics for the ClickStack collector (TALOS-suxd.8 Part A).
+#
+# HOW THIS REACHES THE COLLECTOR: /etc/otel/supervisor.yaml.tmpl appends
+# $CUSTOM_OTELCOL_CONFIG_FILE to the supervisor's agent.config_files, so this
+# ConfigMap is merged with the base config and the OpAMP push. The env var, volume
+# and ServiceAccount are wired by the postRenderer in helmrelease.yaml.
+#
+# THE MERGE SEMANTICS WERE MEASURED IN TWO STEPS, because guessing here produces a
+# receiver that exists and collects nothing:
+#   step 1 (53dd5ad3) declared a receiver and NO service block -> it appeared in
+#     /etc/otel/supervisor-data/effective.yaml while
+#     service.pipelines.metrics.receivers stayed [prometheus, otlp/hyperdx].
+#     Defined, never wired.
+#   step 2 (dce3c34a) declared the pipeline too, as a strict superset -> wired, all
+#     other pipelines untouched, k8s.* metrics in ClickHouse within minutes.
+# Lists REPLACE on merge, they do not union, so the two receivers OpAMP already
+# wires MUST be repeated below. Dropping either silently removes the collector's own
+# metrics or every OTLP-pushed metric.
+#
+# WHY TWO RECEIVERS. kubeletstats reads the kubelet: cpu/memory/filesystem/network
+# for nodes and pods. It does NOT produce k8s.pod.phase, k8s.container.restarts or
+# k8s.node.condition_ready -- those come from k8s_cluster, via the API server.
+# Measured after step 2: of the nine metrics the HyperDX /kubernetes, /services and
+# /service-map pages want, only k8s.node.cpu.usage and k8s.node.memory.usage existed.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,25 +31,34 @@ metadata:
 data:
   custom.yaml: |
     receivers:
-      kubeletstats/probe:
-        collection_interval: 60s
+      kubeletstats:
+        collection_interval: 30s
         auth_type: serviceAccount
         endpoint: "https://${env:K8S_NODE_NAME}:10250"
+        # Node-local over the pod network, not across a trust boundary; Talos
+        # kubelet certs are not signed by the cluster CA for the node IP.
         insecure_skip_verify: true
-    # STEP 2 OF THE PROBE. Step 1 proved the receiver DEFINITION survives the OpAMP
-    # merge but is NOT wired: effective.yaml listed kubeletstats/probe under
-    # receivers while service.pipelines.metrics.receivers stayed
-    # [prometheus, otlp/hyperdx]. A defined-but-unwired receiver collects nothing.
-    #
-    # This tests whether a locally-declared service block wins the pipeline key.
-    # IT IS A SUPERSET BY CONSTRUCTION -- it repeats the two receivers OpAMP already
-    # wires and adds ours -- so the outcome is safe either way:
-    #   * if local wins, metrics keep both existing receivers AND gain the probe
-    #   * if OpAMP wins, nothing changes at all
-    # Omitting otlp/hyperdx or prometheus here would break the metrics pipeline in
-    # the case where local wins, which is why they are listed explicitly rather
-    # than assumed to merge.
+        metric_groups: [node, pod, container]
+        # The *_utilization metrics are OFF by default because they need the pod's
+        # declared LIMITS, which the kubelet does not report -- the receiver must
+        # read them from the API server. Without k8s_api_config they stay absent
+        # with no error at all, which is the exact failure mode this ticket keeps
+        # producing.
+        k8s_api_config:
+          auth_type: serviceAccount
+        metrics:
+          k8s.pod.cpu.utilization: {enabled: true}
+          k8s.pod.memory_limit_utilization: {enabled: true}
+          k8s.pod.cpu_limit_utilization: {enabled: true}
+          k8s.container.memory_limit_utilization: {enabled: true}
+      k8s_cluster:
+        collection_interval: 30s
+        auth_type: serviceAccount
+        # node_conditions_to_report produces k8s.node.condition_ready; allocatable
+        # supplies the capacity denominators the /kubernetes page divides by.
+        node_conditions_to_report: [Ready, MemoryPressure, DiskPressure, PIDPressure]
+        allocatable_types_to_report: [cpu, memory, ephemeral-storage, pods]
     service:
       pipelines:
         metrics:
-          receivers: [prometheus, otlp/hyperdx, kubeletstats/probe]
+          receivers: [prometheus, otlp/hyperdx, kubeletstats, k8s_cluster]
