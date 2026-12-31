@@ -1,0 +1,98 @@
+---
+# ClickHouse was readable, UNAUTHENTICATED, from any pod in the cluster (TALOS-68l6).
+# Proven from an unrelated namespace with no credentials:
+#
+#   wget -O- 'http://clickhouse-hyperdx-logs.monitoring.svc:8123/?query=SELECT count() FROM default.otel_logs'
+#   -> 179070917
+#
+# currentUser()=default, readonly=2, system.users shows default / empty
+# plaintext_password / host ::/0. Writes were blocked by the readonly profile, so
+# this is disclosure rather than tampering -- but it is 179M rows of every
+# workload's logs (Authentik auth events, apiserver error text, anything an app
+# leaks to stdout) readable by any pod, with a 30-DAY TTL.
+#
+# AND IT IS NOT HYPOTHETICAL: on 2026-12-31 a `sh -x` trace of a CronJob put the
+# Elasticsearch password into otel_logs, where it was then cluster-readable. Those
+# rows were deleted, but the general case is what this policy closes.
+#
+# A POLICY, NOT A PASSWORD, and the reasoning matters. HyperDX, the collector, the
+# abuseipdb reporter and every Grafana ClickHouse panel all connect as `default`;
+# setting a password means updating each consumer in step, and a missed one fails
+# as a silent write 401 while pods stay green. The network boundary is one object
+# and changes no consumer config.
+#
+# PLAIN NetworkPolicy, NOT CiliumNetworkPolicy. Cilium endpointSelectors have
+# matched NOTHING against dotted labels on this cluster, and a policy that selects
+# nothing is indistinguishable from a working one. The clickhouse.altinity.com/*
+# labels used below are PROVEN to work in a plain NetworkPolicy -- the ahmia
+# site-egress rule written the same day selects on exactly these.
+#
+# THIS IS THE FIRST NetworkPolicy IN THE monitoring NAMESPACE, so selecting these
+# pods makes them DEFAULT-DENY INGRESS. Every legitimate client therefore needs an
+# explicit rule, and the client list below was MEASURED from system.query_log over
+# 6h, not inferred from the repo:
+#
+#     logairr/logairr-manager                 2,941 queries   <- NOT in the ticket's list
+#     monitoring/clickstack-otel-collector    2,210
+#     monitoring/grafana-deployment              12
+#     (plus a 15,550-query IP with no live pod = the pre-restart collector)
+#
+# and two more found by reading the manifests rather than the query log, because
+# both are short-lived and so absent from any point-in-time sample:
+#     crowdsec/abuseipdb-reporter   (CronJob)
+#     vpn/goblin-site               (the ahmia ops console, ported to ClickHouse today)
+#
+# THE OPERATOR IS THE ONE THE TICKET WOULD HAVE MISSED: clickhouse-operator runs in
+# namespace `clickhouse`, not monitoring, and reaches these pods on 8123/9000 to
+# manage them. Omitting it wedges ClickHouse management with no error on either side.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: clickhouse-hyperdx-logs-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      clickhouse.altinity.com/app: chop
+      clickhouse.altinity.com/chi: hyperdx-logs
+  policyTypes:
+    - Ingress
+  ingress:
+    # monitoring: the collector (writes every log and trace), clickstack-app/HyperDX,
+    # Grafana's clickhouse datasource, and the pods' own interserver traffic.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+      ports:
+        - {protocol: TCP, port: 8123}
+        - {protocol: TCP, port: 9000}
+        - {protocol: TCP, port: 9009}
+    # clickhouse: the Altinity operator. Management plane -- without this the CHI
+    # stops reconciling while reporting nothing.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: clickhouse}
+      ports:
+        - {protocol: TCP, port: 8123}
+        - {protocol: TCP, port: 9000}
+    # logairr: the heaviest reader by query count.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: logairr}
+      ports:
+        - {protocol: TCP, port: 8123}
+        - {protocol: TCP, port: 9000}
+    # crowdsec: abuseipdb-reporter CronJob, HTTP only.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: crowdsec}
+      ports:
+        - {protocol: TCP, port: 8123}
+    # vpn: the ahmia ops console. Its panels read crawler progress out of otel_logs
+    # since the Loki port (ahmia 070774e); without this they read "unavailable" with
+    # no indication why, because a default-deny drop is silent at the application.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: vpn}
+      ports:
+        - {protocol: TCP, port: 8123}
