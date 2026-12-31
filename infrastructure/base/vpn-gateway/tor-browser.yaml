@@ -20,7 +20,17 @@ metadata:
   labels:
     app.kubernetes.io/name: tor-browser
 spec:
-  replicas: 1
+  # SPUN DOWN 2026-12-31 at the operator's request, alongside the ahmia/onion-goblin
+  # teardown. The manifests are KEPT DELIBERATELY -- Deployment, Service, both
+  # IngressRoutes, the NetworkPolicy, the icons ConfigMap and the PVC all stay declared
+  # so this can be brought back by setting replicas: 1 and nothing else.
+  #
+  # Its 5Gi tor-browser-data volume was deleted with the spin-down, PV included. The PV
+  # was reclaimPolicy: Retain, so deleting the PVC alone would have left the NFS bytes
+  # intact as a Released volume -- the PV had to be deleted explicitly for the data to
+  # actually go. Flux will recreate an EMPTY PVC from the declaration below, which is
+  # harmless while replicas is 0 and is what makes a clean restart possible.
+  replicas: 0
   strategy:
     # Two Tor Browser processes sharing one profile directory corrupt it, and the profile
     # lives on the PVC.
