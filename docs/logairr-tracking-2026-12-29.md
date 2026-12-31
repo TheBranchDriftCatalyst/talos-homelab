@@ -798,3 +798,117 @@ KEEP   loki.process            "faro"        -- strip only its loki.write forwar
 KEEP   loki.source.kubernetes  "pods"        -- strip only its loki.write forward
 DELETE loki.write "default" + otelcol.exporter.loki "default"
 ```
+
+## Fourth state write — the night of 2026-12-30/31
+
+### Loki: BOTH remaining writers cut, and a false report corrected
+
+`815717c4` cut the pod-log leg. I then reported writes had stopped, citing the ingest
+counter as ABSENT. **That was wrong.** There is NO Loki ServiceMonitor (0 cluster-wide,
+because `serviceMonitor.enabled` is a DEAD chart key in chart 6.x, which reads
+`monitoring.serviceMonitor.enabled`), so the counter was never in Mimir at all. Read from
+the pod with a real delay it was plainly still climbing:
+
+```text
+t=0s  6918369 → t=45s 6918381 (+12) → t=90s 6918394 (+13)
+```
+
+`32771bfd` cut the two survivors neither the ticket nor I had listed: `alloy-hostlogs`
+(kernel-capture + netconsole) and `falco`/falcosidekick. The kernel-capture gate was
+checked FIRST — ClickHouse held 2,295,360 rows with the newest seconds before the cut.
+
+RULE: for Loki, read `loki_distributor_lines_received_total` from the POD. Absent in
+Mimir means UNMEASURED, not zero.
+
+### The teardown blocker was in a sister repo
+
+The ahmia ops console read Loki in shipped, deployed code — `goblin-site`, 9d uptime, with
+a NetworkPolicy explicitly permitting TCP/3100. Ported to ClickHouse and deployed
+(ahmia `a36298b` + `070774e`), verified live from the running pod:
+
+```text
+panel crawl_rate ok 180 · pages_total ok 5109 · items_total ok 4228 · memory ok 505
+```
+
+TWO HALVES REQUIRED: the Python change alone yields panels reading "unavailable" with no
+indication why, because a default-deny egress drop is silent at the application.
+
+THE IMAGE IS DIGEST-PINNED. Had I stopped at "pushed", only the NetworkPolicy would have
+deployed while the code sat inert behind `goblin-ea1fc9f@sha256:…` — with ArgoCD reporting
+Synced and Healthy throughout. That repo's own CI header documents this exact failure
+happening before. Verify: Zot tag → live pod image → the data path itself.
+
+### Correlation: 2 of 3 steps
+
+`48a80bef` Mimir `max_global_exemplars_per_user: 0 → 100000`. It was OFF — Mimir's own
+default — confirmed with `?mode=diff`, which prints only non-defaults and returned nothing.
+That is why the exemplar rate measured 0.
+
+`1a957292` spanmetrics + the `otelcol.exporter.prometheus` bridge. Tracking as projected:
+
+```text
+tuples 1 → 58 · bucket series 18 → 1044 · exemplar rate 0.02 → 2.32/s · overflow ABSENT
+```
+
+Exemplars carry real trace IDs, verified through `/api/v1/query_exemplars`.
+
+STEP 3 NOT DONE: `exemplarTraceIdDestinations` needs the EXTERNAL-url form. Grafana
+hard-codes `queryType: "traceql"` for the internal link and
+`grafana-clickhouse-datasource` does not implement it — the concrete cost of having
+deleted Tempo.
+
+### Auto-instrumentation: 1 → 4 workloads, and the SDK cost is now measured
+
+`aws-inventory-exporter`, `tdarr-exporter`, `alertmanager-discord`,
+`external-dns-cf-exporter`. Five services now emit spans, up from three (two of which
+were observability tooling watching itself).
+
+SDK MEMORY OVERHEAD, measured two ways from Mimir history rather than guessed:
+
+```text
+tdarr-exporter          16.6Mi → 49.4Mi   +32.8Mi
+aws-inventory-exporter  96.0Mi → 121.9Mi  +25.9Mi
+```
+
+~26–33Mi. Both 64Mi exporters were raised to 192Mi IN THE SAME COMMIT as the annotation —
+annotating first and raising later is a window where an OOMKill is the expected outcome.
+That number also rules OUT `crowdsec-decision-exporter` (101Mi of a 128Mi limit, so it sits
+on the boundary — and it is egress-blocked besides).
+
+FIVE GATES, all now documented on the Instrumentation CR. Gates 1–2 were hit; 3–5 found by
+auditing all 175 pod templates first:
+
+1. the workload's own command overwrites the injection variable (append, don't replace)
+1b. `python -I` is ISOLATED MODE — it ignores every `PYTHON*` var, so appending cannot help
+2. the operator's default SDK image is broken on Python 3.13+ (pin 0.67b1)
+3. the pod webhook EXCLUDES kube-system / flux-system / kube-node-lease / kube-public
+4. default-deny egress silently drops spans in six namespaces
+5. the webhook is `failurePolicy: Ignore` — an operator outage skips injection silently
+
+NOT a gate, contrary to expectation: `readOnlyRootFilesystem` is fine.
+
+### Falco: noise cut, paging deliberately still off
+
+`8f967725`. Measured 7d: this ONE rule produced 726 of 783 criticals (93%) while Honeypot
+Container Breach produced 57 — and all 726 were apps re-executing their own binaries
+(pihole-FTL 400, gitea 179, ffprobe 48, blender 5). Four excluded on ns+container+exepath
+identity. TWO LEFT FIRING ON PURPOSE: `node` under `/opt/hostedtoolcache` (version-pinned,
+empty k8s metadata) and `controller-gen` from `/tmp/go-buildNNN/` — excluding either needs
+a prefix exception over a world-writable directory, which is a security trade, not a noise
+fix. 53 events/7d is a tolerable residue.
+
+`FalcosidekickOutputFailing` is now VACUOUS: with zero outputs there can be no output
+errors, so it cannot fire and its series is absent. A rule that cannot fire reads as
+healthy. Tracked on TALOS-i3u1 along with the 3-step plan to make paging viable.
+
+### My own measurement errors this session, all caught by checking
+
+1. "Writes stopped" — read metric-absent-from-Mimir as Loki-not-receiving.
+2. "Discord remains the only output" — `DISCORD_WEBHOOKURL` is empty; it never worked.
+3. "0 of 39 dashboards" — it is 41; two XRD dashboards were invisible to the audit
+   (fixed `53c82b4d`, suite 864 → 876).
+4. "init=NO" on the new pods — my check tested for the substring `otel`, which does NOT
+   appear in `opentelemetry`. They were instrumented all along.
+5. The ahmia port's first pass replaced 2 of 6 monkeypatch targets; the tests caught it,
+   and stashing the edits to re-run at HEAD is what distinguished my regression from the
+   missing local deps that looked identical.
