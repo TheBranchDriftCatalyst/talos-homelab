@@ -166,12 +166,33 @@ spec:
       # of every pod that had been recreated): p50 269Mi, peak 335Mi.
       # A 96Mi request was below the p50. BURSTABLE, limit above peak rather
       # than near it — an OOMKill here drops the in-flight batch.
+      # RAISED 768Mi -> 2Gi 2026-12-31. The sizing reasoning above was sound for the
+      # load it measured and has been overtaken: this container has 226 RESTARTS in
+      # 23 days with lastState reason=OOMKilled, exitCode 137 -- roughly ten OOM kills
+      # per day against a limit set at ~2.3x a then-peak of 335Mi.
+      #
+      # IT MATTERS MORE NOW THAN WHEN THAT COMMENT WAS WRITTEN. This is the sole
+      # ingest point for the only log store: Loki's writers were cut today
+      # (815717c4, 32771bfd), so there is no longer a second copy of anything dropped
+      # here. Each kill loses whatever is in flight, silently -- the collector comes
+      # back, the pipeline resumes, and nothing reports the gap. That is a plausible
+      # mechanism for the TALOS-atkc-shaped loss recorded as "does not reproduce,
+      # cause not identified".
+      #
+      # The request stays at 320Mi (live usage is ~176Mi and spiky, so the scheduler
+      # reservation is right); only the ceiling moves. Deliberately generous rather
+      # than a small multiple of the observed peak, because the observed peak is
+      # exactly what the old limit was sized against and it was not enough.
+      #
+      # A memory_limiter processor would be the better answer -- degrade by refusing
+      # rather than dying -- but this collector's pipeline is OpAMP-managed by the
+      # HyperDX app, not declared here, so the limit is the lever available.
       resources:
         requests:
           cpu: 50m
           memory: 320Mi
         limits:
-          memory: 768Mi
+          memory: 2Gi
 
     hyperdx:
       # mongoUri is injected from a Secret via spec.valuesFrom below —
