@@ -187,6 +187,17 @@ spec:
       labels:
         app: tdarr-exporter
       # Note: Scraped via ServiceMonitor (not pod annotations) to avoid duplicates
+      annotations:
+        # OTel auto-instrumentation, tier 1 (TALOS-suxd.13). Chosen as the second
+        # instrumented workload because it is the lowest-risk target in the repo:
+        # it declares resource REQUESTS but no memory LIMIT, so the SDK's own
+        # footprint cannot OOMKill it -- which is the open risk on the 64Mi-limited
+        # exporters. It also polls the Tdarr API and serves /metrics, so the spans
+        # are real client calls rather than empty shells.
+        #
+        # Verify by querying otel_traces for ServiceName='tdarr-exporter', NEVER by
+        # pod readiness -- the pod goes Ready whether or not a span is ever exported.
+        instrumentation.opentelemetry.io/inject-python: "monitoring/catalyst"
     spec:
       containers:
         - name: exporter

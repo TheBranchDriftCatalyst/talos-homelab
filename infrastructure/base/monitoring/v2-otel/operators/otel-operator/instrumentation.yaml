@@ -37,6 +37,50 @@
 # parentbased_traceidratio rather than always_on so that reducing volume later is
 # a number change and not a config change. Drop it before instrumenting broadly.
 #
+# FIVE GATES, ALL MEASURED. Gates 1 and 2 were hit by the first canary; 3, 4 and 5
+# were found by auditing all 175 workload pod templates before annotating more.
+# EVERY ONE OF THEM FAILS SILENTLY -- the annotation lands in git, passes review,
+# and produces nothing.
+#
+#   1. THE WORKLOAD'S OWN COMMAND OVERWRITES THE INJECTION VARIABLE. A container
+#      running `PYTHONPATH=/x exec python app.py` replaces what the operator set.
+#      Append instead: PYTHONPATH=/x${PYTHONPATH:+:$PYTHONPATH}. The repo-wide scan
+#      found exactly one such case (aws-inventory-exporter, fixed in 96d70d07).
+#      Same hazard for NODE_OPTIONS / JAVA_TOOL_OPTIONS / CORECLR_*.
+#
+#   1b. AND THE INTERPRETER CAN DISCARD IT TOO. vpn-gateway/lan-socks.yaml runs
+#      `python -IB`; -I is ISOLATED MODE, which implies -E and makes CPython ignore
+#      every PYTHON* env var. No amount of appending fixes that -- the flag must be
+#      changed to -B first. Grep for python -I / -E / -s before annotating.
+#
+#   2. THE OPERATOR'S DEFAULT PYTHON SDK IS BROKEN ON PYTHON 3.13+ (see the image
+#      pin below). Measured: every Python workload in this repo except
+#      kube-ops-view (3.11) and mylar3 (3.10) is 3.13 or newer, so the pin is
+#      load-bearing almost universally rather than a one-off for the canary.
+#
+#   3. THE POD WEBHOOK EXCLUDES FOUR NAMESPACES, so an annotation there is a pure
+#      no-op. Verified on mutatingwebhookconfiguration/opentelemetry-operator-mutation,
+#      webhook mpod.kb.io:
+#        kubernetes.io/metadata.name NotIn [kube-system, flux-system,
+#                                           kube-node-lease, kube-public]
+#      This rules out pod-cleanup, kernel-panic-capture and every wedge-buster
+#      CronJob -- all of which live in kube-system.
+#
+#   4. DEFAULT-DENY EGRESS DROPS THE SPANS. Namespaces whose NetworkPolicy or
+#      CiliumNetworkPolicy denies egress by default cannot reach
+#      alloy.monitoring.svc:4318 at all: honeypot, iocaine, themepark,
+#      catalyst-nav, teak-talos-dev, system-graph, plus crowdsec-decision-exporter
+#      specifically (its egress allows only CrowdSec LAPI and kube-dns). Punching a
+#      hole in honeypot's isolation is a SECURITY decision, not an observability
+#      one -- do not do it for telemetry.
+#
+#   5. THE WEBHOOK IS failurePolicy: Ignore. If the operator is down when a pod is
+#      created, injection is skipped and nothing anywhere reports it. A pod that
+#      restarts during an operator outage comes back uninstrumented.
+#
+# NOT a gate, contrary to expectation: readOnlyRootFilesystem is FINE. The operator
+# mounts its own emptyDir for the SDK, so a read-only root does not block injection.
+#
 # GO IS NOT COVERED HERE. Go auto-instrumentation is eBPF-based rather than an
 # SDK init container and needs an elevated securityContext (it is the only
 # language block in the CRD that has one). Treat it as separate work; do not
