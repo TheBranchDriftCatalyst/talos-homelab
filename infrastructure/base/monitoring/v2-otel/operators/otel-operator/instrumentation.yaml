@@ -126,6 +126,26 @@ spec:
       - name: OTEL_LOGS_EXPORTER
         value: none
   nodejs:
+    # PINNED FOR THE SAME REASON AS PYTHON ABOVE, but a worse failure: the operator
+    # 0.165.0 default is autoinstrumentation-nodejs:0.52.0, and THAT TAG DOES NOT
+    # EXIST. Measured against ghcr directly:
+    #
+    #     nodejs:0.52.0 -> HTTP 404        <- the operator's own default
+    #     nodejs:0.53.0 -> HTTP 200
+    #     nodejs:0.84.1 -> HTTP 200        <- current release
+    #
+    # So every Node injection failed with ErrImagePull on an image that was never
+    # there. Observed 2026-12-31 on godseye and dungeon-library, both of which went
+    # Init:ImagePullBackOff -- godseye had no older pod to fall back on and went DOWN.
+    #
+    # I first diagnosed this as "this cluster cannot pull that image" and reached for
+    # a Zot mirror. That was wrong: the Python image pulls fine from the same
+    # registry. Check that a tag EXISTS before concluding a registry is unreachable.
+    #
+    # Digest-pinned as well as tagged, because an immutable reference is strictly
+    # stronger than a tag and this is the second time an upstream tag has moved or
+    # vanished under this CR. 0.84.1 and 0.84.1-1 resolve to the SAME digest.
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-nodejs:0.84.1@sha256:ce1fb164413da351f3851693df997ea76806b7af2253f6135241077cd9c1d429
     env:
       - name: OTEL_EXPORTER_OTLP_PROTOCOL
         value: http/protobuf
