@@ -72,8 +72,13 @@ LIVE_AUDIT = {"honeypot-ops", "crowdsec-ops", "falco-ops"}
 # query path suffix (loki -> LogQL /loki/api/v1/query, prometheus -> PromQL /api/v1/query).
 import urllib.parse as _urlparse  # noqa: E402
 
+# The stale v1 monitoring/grafana-datasources/ directory was deleted with Loki
+# (TALOS-suxd.7, e0958d6a); it pointed at the long-gone `observability` namespace
+# and no kustomization referenced it. Removing the entry changed the suite count
+# by ZERO (876 before and after), which confirms it was contributing nothing --
+# worth stating, because a discovery list that silently tolerates a missing
+# directory cannot tell "dead entry" from "coverage quietly lost".
 _DS_CR_DIRS = [
-    "infrastructure/base/monitoring/grafana-datasources",
     "infrastructure/base/monitoring/v2-otel/grafana-datasources",
 ]
 # datasource type -> (audit engine, query-path suffix appended to the URL's own path prefix)
@@ -84,6 +89,11 @@ _DS_CR_DIRS = [
 # migration it exists to verify. honeypot-ops and falco-ops were already ClickHouse and already
 # unauditable when this was found.
 _ENGINE_BY_TYPE = {
+    # UNREACHABLE since TALOS-suxd.7: no GrafanaDatasource of type `loki` exists,
+    # so no panel resolves to this engine. Kept rather than deleted because the
+    # consumer is the --live dispatch in test_dashboards.py:206-216, which only
+    # runs with port-forwards; removing an untestable branch to drop three dead
+    # lines risks the engines that DO work. Delete when the live audit is next run.
     "loki": ("loki", "/loki/api/v1/query"),
     "prometheus": ("prom", "/api/v1/query"),
     # The HTTP interface answers a bare `?query=<sql>` on 8123; no path prefix.
@@ -92,7 +102,6 @@ _ENGINE_BY_TYPE = {
 
 # fallback if the CRs can't be parsed (e.g. PyYAML missing) — the audit still runs
 _DATASOURCES_FALLBACK = {
-    "loki-v2": dict(namespace="monitoring", service="loki", port=3100, path="/loki/api/v1/query", engine="loki"),
     "mimir":   dict(namespace="monitoring", service="mimir-gateway", port=80, path="/prometheus/api/v1/query", engine="prom"),
     "clickhouse": dict(namespace="monitoring", service="clickhouse-hyperdx-logs", port=8123, path="/", engine="clickhouse"),
 }

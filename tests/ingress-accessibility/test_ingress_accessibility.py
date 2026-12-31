@@ -38,7 +38,7 @@ LIVE = os.environ.get('POSTURE_LIVE') == '1'
 SENSITIVE_HOSTS = {
     "traefik", "argocd", "grafana", "hubble", "crowdsec", "headlamp",
     "kube-ops-view", "minio", "s3", "dbgate", "rabbitmq", "guacamole", "qbittorrent",
-    "frigate", "homeassistant", "loki", "mimir",
+    "frigate", "homeassistant", "mimir",
 }
 PUBLIC_SUFFIXES = ("knowledgedump.space", "amberdark.net")
 AUTH_MW = {"authentik", "lan-only"}

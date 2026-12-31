@@ -207,7 +207,6 @@ k8s_attach('grafana', 'deployment/grafana-deployment', namespace='monitoring',
            port_forwards=['3000:3000'], labels=[LABEL_OBSERVE])
 k8s_attach('mimir', 'deployment/mimir-nginx', namespace='monitoring',
            port_forwards=['9009:80'], labels=[LABEL_OBSERVE])
-k8s_attach('loki', 'statefulset/loki', namespace='monitoring', labels=[LABEL_OBSERVE])
 k8s_attach('alloy', 'deployment/alloy', namespace='monitoring', labels=[LABEL_OBSERVE])
 
 cmd_button(
