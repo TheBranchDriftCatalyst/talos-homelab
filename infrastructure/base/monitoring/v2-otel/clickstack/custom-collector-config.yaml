@@ -1,0 +1,19 @@
+---
+# MERGE PROBE for TALOS-suxd.8 Part A. Declares ONE receiver and NOTHING else --
+# no service block, no pipeline wiring. A declared-but-unreferenced receiver is
+# never instantiated by the collector, so this cannot affect the running log,
+# metric or trace pipelines; it only answers the question the ticket says to
+# answer first: does a locally-declared receiver survive the OpAMP merge?
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: clickstack-otel-custom-config
+  namespace: monitoring
+data:
+  custom.yaml: |
+    receivers:
+      kubeletstats/probe:
+        collection_interval: 60s
+        auth_type: serviceAccount
+        endpoint: "https://${env:K8S_NODE_NAME}:10250"
+        insecure_skip_verify: true

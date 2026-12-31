@@ -124,6 +124,43 @@ spec:
                                 - key: kubernetes.io/hostname
                                   operator: NotIn
                                   values: [talos03]
+                    # TALOS-suxd.8 Part A, step 1: the MERGE PROBE.
+                    #
+                    # /etc/otel/supervisor.yaml.tmpl appends $CUSTOM_OTELCOL_CONFIG_FILE
+                    # to the supervisor's agent.config_files list, so a ConfigMap we mount
+                    # can contribute collector config. The base /etc/otelcol-contrib/config.yaml
+                    # opens with "# Receivers are now configured dynamically in
+                    # opampController.ts" and declares NO receivers and NO service block --
+                    # HyperDX pushes both over OpAMP (last_recv_remote_config.dat).
+                    #
+                    # THE OPEN QUESTION, which this probe exists to answer before any real
+                    # work: the supervisor applies remote config AFTER local config_files, so
+                    # a locally-declared receiver may be DEFINED and then never wired into
+                    # service.pipelines.metrics, collecting nothing. That is the silent-no-op
+                    # shape this cluster specialises in, so it gets measured, not reasoned about.
+                    #
+                    # The probe declares ONE receiver and no service block. A
+                    # declared-but-unreferenced receiver is never instantiated by the
+                    # collector, so this cannot affect the live log/metric/trace pipelines.
+                    # Verify by reading /etc/otel/supervisor-data/effective.yaml in the pod:
+                    # if kubeletstats/probe appears under receivers, local config survives.
+                    volumes:
+                      - name: custom-collector-config
+                        configMap:
+                          name: clickstack-otel-custom-config
+                    containers:
+                      - name: otel-collector
+                        volumeMounts:
+                          - name: custom-collector-config
+                            mountPath: /etc/otel/custom
+                            readOnly: true
+                        env:
+                          - name: CUSTOM_OTELCOL_CONFIG_FILE
+                            value: /etc/otel/custom/custom.yaml
+                          - name: K8S_NODE_NAME
+                            valueFrom:
+                              fieldRef:
+                                fieldPath: spec.nodeName
   values:
     global:
       storageClassName: local-path
