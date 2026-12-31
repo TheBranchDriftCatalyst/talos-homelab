@@ -36,6 +36,17 @@ rules:
   - apiGroups: ['batch']
     resources: ['jobs', 'cronjobs']
     verbs: ['get', 'list', 'watch']
+  # k8sclusterreceiver builds an informer per watched type and LOGS A HARD ERROR for
+  # any it cannot list, observed as:
+  #   failed to list *v2.HorizontalPodAutoscaler: horizontalpodautoscalers.autoscaling
+  #   is forbidden: User "system:serviceaccount:monitoring:clickstack-otel-collector"
+  # The collector keeps running and keeps emitting kubeletstats metrics, so this is
+  # NOT a startup failure -- but k8s.pod.phase, k8s.container.restarts and
+  # k8s.node.condition_ready were all absent while it was retrying, which is exactly
+  # the HyperDX /kubernetes metric set this work exists to supply.
+  - apiGroups: ['autoscaling']
+    resources: ['horizontalpodautoscalers']
+    verbs: ['get', 'list', 'watch']
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
