@@ -47,7 +47,22 @@ data:
         k8s_api_config:
           auth_type: serviceAccount
         metrics:
-          k8s.pod.cpu.utilization: {enabled: true}
+          # k8s.pod.cpu.utilization is NOT here and MUST NOT BE. The
+          # receiver.kubeletstats.enableCPUUsageMetrics feature gate is enabled by
+          # default in collector 0.129.0, and with it enabled the receiver REFUSES TO
+          # BUILD if container.cpu.utilization / k8s.pod.cpu.utilization /
+          # k8s.node.cpu.utilization are requested:
+          #   failed to build pipelines: failed to create "kubeletstats" receiver:
+          #   ... cannot be enabled when receiver.kubeletstats.enableCPUUsageMetrics
+          #   feature gate is enabled
+          # The gate REPLACES them with the *.cpu.usage metrics, which are already
+          # being collected. Requesting both is a hard startup failure, not a warning.
+          #
+          # AND THE FAILURE IS INVISIBLE FROM KUBERNETES: the supervisor process keeps
+          # running and the POD STAYS READY while the collector binary exits, so
+          # `kubectl get pods` shows 1/1 Running with 0 restarts and log ingest is
+          # silently at ZERO. Measured: 0 rows in otel_logs over 2 minutes. Always
+          # confirm ingest by row count after touching this file, never by pod status.
           k8s.pod.memory_limit_utilization: {enabled: true}
           k8s.pod.cpu_limit_utilization: {enabled: true}
           k8s.container.memory_limit_utilization: {enabled: true}
