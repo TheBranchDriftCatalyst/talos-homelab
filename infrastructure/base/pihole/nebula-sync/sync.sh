@@ -151,7 +151,23 @@ PSEL='app=pihole,statefulset.kubernetes.io/pod-name'
 
 sync_once() {
   START=$(date +%s)
-  NODE=$($KUBECTL get lease cilium-l2announce-pihole-pihole -n kube-system -o jsonpath='{.spec.holderIdentity}' 2> /dev/null)
+  # BOTH SPELLINGS, tried in order, because Cilium renamed this lease between versions:
+  # it is now cilium-l2announce-pihole.pihole (DOT) where this read expected
+  # cilium-l2announce-pihole-pihole (HYPHEN). The exact-name lookup returned NotFound,
+  # every cycle logged "no L2 lease holder yet; skip", and replication across the five
+  # Pi-hole replicas did nothing for 17 DAYS while the pod reported 2/2 Running.
+  #
+  # A PREFIX MATCH WOULD BE NICER AND IS NOT AVAILABLE: this ServiceAccount has `get` on
+  # leases but NOT `list` (verified: "cannot list resource leases"), so anything that
+  # enumerates them fails. Granting cluster-wide list on leases to read one name is a
+  # worse trade than carrying two candidates. Measured, not assumed -- the first attempt
+  # at this fix used `get lease -o name | grep` and silently returned empty for exactly
+  # that reason.
+  NODE=""
+  for L in cilium-l2announce-pihole.pihole cilium-l2announce-pihole-pihole; do
+    NODE=$($KUBECTL get lease "$L" -n kube-system -o jsonpath='{.spec.holderIdentity}' 2> /dev/null)
+    [ -n "$NODE" ] && break
+  done
   [ -n "$NODE" ] || {
     echo "no L2 lease holder yet; skip"
     LAST_DURATION=$(($(date +%s) - START))
@@ -232,10 +248,20 @@ sync_once() {
 
 echo "nebula-sync worker starting (interval $SYNC_INTERVAL s)"
 date +%s > /tmp/last-sync
-# seed the success/run timestamps to boot time so "Last sync age" reads ~0 (not time()-0 =
-# billions) until the first real cycle lands — mirrors the /tmp/last-sync heartbeat seed.
-LAST_SUCCESS_TS=$(date +%s)
-LAST_RUN_TS=$LAST_SUCCESS_TS
+# SEED LAST_RUN_TS ONLY. LAST_SUCCESS_TS must NEVER be seeded: it is the one signal
+# that distinguishes "syncing" from "running but doing nothing", and seeding it at boot
+# makes that distinction unobservable.
+#
+# This is how the 17-day outage above stayed invisible. The worker is liveness-killed
+# roughly every 12-18 minutes; each boot re-seeded LAST_SUCCESS_TS to now, so
+# `time() - nebula_sync_last_success_timestamp_seconds` perpetually read ~12 minutes
+# however many consecutive cycles had failed. Measured mid-outage: 751s, i.e. "last
+# synced 12 minutes ago", after 17 days and 1,382 restarts without a single success.
+#
+# Leaving it at 0 makes a never-succeeded worker read as an absurd age rather than a
+# healthy one, which is the correct failure direction: an alert on
+# `time() - ... > 3600` then fires instead of being structurally unable to.
+LAST_RUN_TS=$(date +%s)
 write_metrics # seed so the endpoint is scrapable before the first cycle finishes
 while true; do
   sync_once
