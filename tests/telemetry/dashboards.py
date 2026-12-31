@@ -270,9 +270,32 @@ EXPECTED_EMPTY = {
     # ALWAYS be empty") is also wrong and is tracked separately.
 }
 
-# grafana dashboard-variable macros -> concrete values for a standalone query
+# grafana dashboard-variable macros -> concrete values for a standalone query.
+#
+# ORDER IS LOAD-BEARING: these are applied as plain string replacements in dict order,
+# so a macro that is a PREFIX of another must come AFTER it. Before this was fixed,
+# "$__interval" -> "5m" ran first and turned "$__interval_ms" into the orphan
+# "5m_ms", which ClickHouse then rejected as an unknown identifier:
+#
+#     DB::Exception: Unknown expression or function identifier `5m_ms`
+#     SELECT toStartOfInterval(Timestamp, toIntervalMillisecond(`5m_ms`))
+#
+# That reported NINE panels across descheduler-ops, external-dns and
+# tor-onion-services as broken queries. They are NOT broken -- verified against the
+# real datasource via POST /api/ds/query, where the plugin expands the macro itself
+# and the same panel returns thousands of rows. The test was wrong, not the
+# dashboards. A later `.replace("$__interval_ms", "60000")` existed but ran AFTER
+# this table, by which point the string was already mangled.
+#
+# $__timeInterval was absent entirely, so it passed through literally and ClickHouse
+# reported `Function with name $__timeInterval does not exist` for seven more panels
+# in falco-ops and honeypot-ops. It is a FUNCTION-CALL macro, $__timeInterval(col),
+# so it cannot be expressed here as a flat string pair -- see _subst_macros.
 MACROS = {
-    "$__range": "1h", "[$__range]": "[1h]", "$__interval": "5m", "$__rate_interval": "5m",
+    "$__range": "1h", "[$__range]": "[1h]",
+    # longest first, so the _ms / _s suffixed forms are consumed before the bare one
+    "$__interval_ms": "300000", "$__interval_s": "300",
+    "$__rate_interval": "5m", "$__interval": "5m",
     "$__auto": "5m",
 }
 

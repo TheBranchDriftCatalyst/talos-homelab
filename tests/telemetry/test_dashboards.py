@@ -129,8 +129,22 @@ def test_panel_structure(dash, title, ds, queries):
 
 
 # ---------- LIVE query audit ----------
+# $__timeInterval(col) is a FUNCTION-CALL macro, so it cannot live in reg.MACROS as a
+# flat string pair. The ClickHouse plugin expands it server-side; this audit talks to
+# ClickHouse over plain HTTP, where nothing expands it, so it arrived literally and
+# ClickHouse answered:
+#     DB::Exception: Function with name `$__timeInterval` does not exist
+# for seven panels in falco-ops and honeypot-ops. Those panels are NOT broken --
+# confirmed against the real datasource via POST /api/ds/query, where the same SQL
+# returns thousands of rows. Expanded here to the plugin's own equivalent so the audit
+# tests the query rather than the macro.
+_TIME_INTERVAL = re.compile(r"\$__timeInterval(?:_ms)?\s*\(\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\)")
+
+
 def _subst_macros(q, dash=None, title=None):
     rng = reg.LIVE_RANGE_OVERRIDE.get((dash, title))
+    # function-call macros first: their argument must survive the flat replacements below
+    q = _TIME_INTERVAL.sub(r"toStartOfInterval(\1, INTERVAL 300 second)", q)
     for k, v in reg.MACROS.items():
         if rng and "$__range" in k:
             v = f"[{rng}]" if k.startswith("[") else rng
