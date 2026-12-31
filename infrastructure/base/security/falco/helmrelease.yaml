@@ -310,17 +310,18 @@ spec:
         # silently did nothing. The only `existingSecret` in the PARENT chart is for certs.
         #
         # existingSecret: falco-discord
-        loki:
-          hostport: "http://loki.monitoring.svc:3100"
-          # `endpoint`, not `apiendpoint`. The chart renders LOKI_<KEY> from
-          # this block and has no apiendpoint key, so the old spelling was
-          # dropped silently; the live Secret carried LOKI_ENDPOINT only
-          # because the chart default happens to be this exact path. Harmless
-          # by luck, which is why dev/helm-values-lint flags it. Spelled
-          # correctly now so the value is actually ours.
-          endpoint: "/loki/api/v1/push"
-          tenant: ""
-          minimumpriority: "notice"
+        # LOKI OUTPUT REMOVED 2026-12-31 (TALOS-suxd.7). Falco's durable event
+        # record was never this output -- it is falco's OWN container stdout,
+        # which json_output:true writes and Alloy collects into ClickHouse.
+        # Measured over one 6h window before removal: 8,328 events via
+        # falcosidekick->Loki vs 8,353 rows of Falco stdout in ClickHouse, i.e.
+        # parity, with all 7 substantive stream labels (rule, priority, source,
+        # hostname, k8s_ns_name, k8s_pod_name, tags) present inside the stdout
+        # JSON too. So removing this loses no honeypot-breach tripwire record.
+        #
+        # falcosidekick 2.32.0 / chart 9.1.0 has NO OTLP Logs output -- its
+        # 385-key config Secret carries OTLP_TRACES_* and OTLP_METRICS_* only --
+        # so "just repoint it at OTLP" was never available. stdout is the path.
         # CRITICAL alerts now reach a human (TALOS-vy8s). Until this existed, outputs were
         # Loki + the WebUI only -- so the honeypot-breach tripwires below, the entire reason
         # this deployment exists, fired into a log stream nobody is paged from.
