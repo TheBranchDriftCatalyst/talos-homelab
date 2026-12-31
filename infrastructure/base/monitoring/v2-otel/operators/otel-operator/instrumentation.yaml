@@ -139,6 +139,29 @@ spec:
       # application's own log records, which then reach ClickHouse through the existing
       # stdout path and become linkable. The two settings are orthogonal and both are
       # wanted.
+      #
+      # MEASURED AFTER ENABLING IT: this flag alone DOES NOT PRODUCE CORRELATION, and
+      # the comment above overstated what it would achieve. After rolling every
+      # instrumented Python pod, the correlated-log count for those containers was
+      # still ZERO (site 0/131, fchat-bouncer 0/121, exporter 0/30) and the
+      # cluster-wide rate moved 0.34% -> 0.42%, which is noise from the OTLP path.
+      #
+      # WHY: the flag makes the SDK attach otelTraceID/otelSpanID to each Python
+      # LogRecord. It does NOT change the FORMATTER. fchat-bouncer's stdout is
+      # uvicorn's default access format --
+      #     INFO:     10.244.3.223:58694 - "GET /api/health HTTP/1.1" 200 OK
+      # -- which references none of those fields, so they never reach stdout and Alloy
+      # has nothing to extract into the TraceId column. Same shape as the
+      # DJANGO_SETTINGS_MODULE finding: necessary, not sufficient.
+      #
+      # COMPLETING condition 2 needs the log FORMAT to carry the ids, which is either
+      # OTEL_PYTHON_LOG_FORMAT (changes the output format of every instrumented Python
+      # app at once, and the severity ladder and JSON parsing downstream are tuned to
+      # the CURRENT formats, so that is not free) or per-app formatter changes. Left as
+      # a decision rather than a silent global format change.
+      #
+      # The flag STAYS: it is a precondition, costs nothing, and is required by either
+      # route.
       - name: OTEL_PYTHON_LOG_CORRELATION
         value: 'true'
   nodejs:
