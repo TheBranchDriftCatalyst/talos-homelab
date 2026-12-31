@@ -41,27 +41,6 @@ spec:
       app: godseye
   template:
     metadata:
-      annotations:
-        # OTel SDK injection by the operator -- no code change, no rebuild. The
-        # Instrumentation CR is monitoring/catalyst (one CR, every workload
-        # references it); the <namespace>/<name> form is what makes a cross-namespace
-        # reference resolve from here.
-        #
-        # NODE, NOT PYTHON: PID 1 is `node scripts/docker-start.mjs` (Node 24.22.2),
-        # which is Vite's dev server per the note at the top of this file -- the
-        # proxies ARE the app, so these are real request spans and not dev noise.
-        #
-        # GATES CHECKED. The container sets no NODE_OPTIONS of its own (nothing to
-        # clobber -- the only NODE_* in its env is NODE_VERSION), the namespace is not
-        # one of the four the pod webhook excludes, godseye has no NetworkPolicy at all
-        # so egress to alloy.monitoring.svc:4318 is open, and the SDK's measured
-        # 26-33Mi lands on 332Mi-of-3Gi (2.6Gi headroom) so no limit change is needed.
-        # The writable root this app requires is not a blocker: the operator mounts its
-        # own emptyDir for the SDK.
-        #
-        # service.name resolves to `godseye` from the app.kubernetes.io/name label
-        # below, so no OTEL_SERVICE_NAME override is needed here.
-        instrumentation.opentelemetry.io/inject-nodejs: "monitoring/catalyst"
       labels:
         app: godseye
         app.kubernetes.io/name: godseye
