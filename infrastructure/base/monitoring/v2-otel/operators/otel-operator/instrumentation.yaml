@@ -125,6 +125,22 @@ spec:
         value: none
       - name: OTEL_LOGS_EXPORTER
         value: none
+      # LOG <-> TRACE CORRELATION, which is condition 2 of the epic's definition of
+      # done and was measured at 0.34% before this.
+      #
+      # Of 73,628 pod logs in a 30-minute window only 254 carried a TraceId, and
+      # NONE of those were pod logs at all -- they had no k8s.namespace.name and no
+      # container, meaning they arrived straight through otlp/hyperdx rather than via
+      # Alloy's pod-log collection. So zero collected pod logs were linkable to a span.
+      #
+      # OTEL_LOGS_EXPORTER stays `none` on purpose: the SDK must NOT ship logs, because
+      # Alloy already collects stdout and a second path would double-write every line.
+      # Correlation is a DIFFERENT mechanism -- it injects trace_id/span_id into the
+      # application's own log records, which then reach ClickHouse through the existing
+      # stdout path and become linkable. The two settings are orthogonal and both are
+      # wanted.
+      - name: OTEL_PYTHON_LOG_CORRELATION
+        value: 'true'
   nodejs:
     # PINNED FOR THE SAME REASON AS PYTHON ABOVE, but a worse failure: the operator
     # 0.165.0 default is autoinstrumentation-nodejs:0.52.0, and THAT TAG DOES NOT
