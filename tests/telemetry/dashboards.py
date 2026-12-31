@@ -28,6 +28,13 @@ _EXTRA_GLOBS = [
     "infrastructure/base/*/dashboards/*.json",
     "infrastructure/base/*/*/dashboard/*.json",
     "infrastructure/base/*/*/dashboards/*.json",
+    # XRD-bundled dashboards live OUTSIDE infrastructure/base entirely, under
+    # infrastructure/xrd/<composite>/dashboard/. Measured 2026-12-31: the repo holds
+    # 41 dashboard JSONs and the four globs above found 39 -- these two were invisible
+    # to the audit, which is the same hole the comment at the top of this file was
+    # written about, one directory level further out.
+    "infrastructure/xrd/*/dashboard/*.json",
+    "infrastructure/xrd/*/dashboards/*.json",
 ]
 
 
