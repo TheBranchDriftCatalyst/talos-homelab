@@ -912,3 +912,168 @@ healthy. Tracked on TALOS-i3u1 along with the 3-step plan to make paging viable.
 5. The ahmia port's first pass replaced 2 of 6 monkeypatch targets; the tests caught it,
    and stashing the edits to re-run at HEAD is what distinguished my regression from the
    missing local deps that looked identical.
+
+## Fifth state write — the Fable-5 whole-system audit and its remediation (2026-12-31)
+
+A Fable-5 subagent audited the whole cluster read-only and returned 10 findings plus
+contextual notes. Eight are fixed and verified below; the audit itself got one thing
+wrong, which is recorded because the error is instructive.
+
+### The one with a deadline
+
+`goblin-index-lifecycle` had **never completed a single run** since 2026-12-17, and the
+month boundary was ~19h away. Three separate bugs, each hiding the next:
+
+```text
+583572a  BusyBox has NEITHER GNU `date -d` NOR BSD `date -v`. Both fallback arms
+         failed -> step 1 died -> retention and alias rebuild never ran at all.
+         Actual log: "date: unrecognized option: v" + BusyBox usage text.
+d19a790  `curl -s` exits 0 on 404, so the existence guard never skipped anything.
+         The alias POST therefore carried adds for two non-existent indices,
+         returned index_not_found_exception, and `curl -f` exit 22 killed the script.
+0e4e7f3  THE WORST ONE: the first SUCCESSFUL run deleted the index step 1 had just
+         created, because the delete guard used KEEP (retained-data window), which
+         excludes next month. Exit 0. The job undid its own purpose and reported
+         success, so the January hazard was never mitigated even on a completing run.
+```
+
+End state verified: `onions-2027-01` exists with `domain: {'type': 'keyword'}`,
+`dynamic: false`, 11 fields, created from `mappings_tor.json` rather than dynamically.
+`lastSuccessfulTime: 2026-12-31T04:51:20Z` — the first ever.
+
+TRACE, DO NOT THEORISE. I proposed two causes before tracing and both were wrong. One I
+even *tested* against live ES and it passed — because I simplified the request body to a
+single add for an index that exists, dropping the exact detail that causes the bug. A
+reproduction missing the triggering detail exonerates the code every time. `sh -xec`
+named the failing command in one run.
+
+### Pi-hole replication: dead 17 days, and reporting success
+
+Two defects, the second of which made the first unobservable.
+
+```text
+live lease:   cilium-l2announce-pihole.pihole    (DOT — Cilium renamed it)
+script read:  cilium-l2announce-pihole-pihole    (HYPHEN)
+```
+
+Every cycle logged "no L2 lease holder yet; skip" and returned early, for 17 days and
+1,382 restarts, while the pod reported 2/2 Running.
+
+And `LAST_SUCCESS_TS=$(date +%s)` at line 237 seeded the success metric AT BOOT. The
+worker is liveness-killed every ~12–18 min, so every boot re-seeded it and
+`time() - nebula_sync_last_success_timestamp_seconds` perpetually read ~12 minutes.
+Measured mid-outage: **751s**. "Last synced 12 minutes ago", after 17 days of zero
+successes.
+
+Fixed in `53d5289c`. Verified by EFFECT, not status:
+
+```text
+10.244.2.130 config drift -> imported (FTL restart)   x4 replicas
+primary=pihole-1 imported=4 skipped=0 failed=0        <- first real sync
+primary=pihole-1 imported=0 skipped=4 failed=0        <- converged
+pod: 2/2, 0 restarts, stable
+```
+
+RULE: never seed the field that distinguishes "working" from "running". A heartbeat may
+be seeded; a success may not.
+
+MY FIRST FIX FOR THIS DID NOT WORK and would have shipped as one: I used a prefix match
+over `kubectl get lease -o name`, which needs `list`. The SA has `get` only, so it
+returned empty — silently, the same defect class I was fixing. Caught by testing in-pod
+before committing. The shipped fix tries both known names with `get`.
+
+### wedge-buster: never succeeded in 5.5 months, and double-bounced
+
+```text
+wedge-buster-alloy             created 2026-07-15   lastSuccessfulTime: None
+wedge-buster-mimir-query-path  created 2026-07-15   lastSuccessfulTime: None
+wedge-buster-cdi-certs         created 2026-08-12   last success 2026-11-25
+```
+
+`rollout restart` needs get+patch and worked throughout. `rollout status` uses an
+informer and needs **list+watch on the resource** — not on its `/status` subresource,
+which is what the RBAC granted. Verified: `get yes · patch yes · list NO · watch NO`.
+So it timed out for the full 5 minutes, `set -eu` failed the Job, and `backoffLimit: 1`
+issued a SECOND rollout restart mid-rollout — Alloy twice every Sunday, Mimir's query
+path twice every Monday, for 24 weeks.
+
+`cdi-certs` failed differently: `kubectl wait pod -l ...` resolves the selector to pod
+NAMES at invocation, so it caught the pods it had just deleted and died on NotFound.
+Now uses `rollout status` on the Deployments, which only works *because* of the RBAC fix.
+
+Fixed in `2efc047d`. Verified: `can-i list/watch deployments -> yes`, and the live
+CronJob carries `rollout status`.
+
+I first wrote that wait as `--for=condition=Available`, which gitleaks flagged
+(generic-api-key, entropy 3.58 on "Available"). I started writing an allowlist regex and
+stopped — suppressing a scanner to keep a worse implementation is the wrong trade when
+the better implementation needs no suppression.
+
+### Two alerts that could never fire
+
+```text
+CiliumPolicyImportFailures  cilium_policy_import_errors_total   0 series/30d (removed upstream)
+                        ->  cilium_policy_change_total{outcome="fail"}   1080 series live
+KubeVirtVMDown              kubevirt_vmi_phase_count            0 series/30d
+                        ->  kubevirt_vm_info{status_group="error"} == 1
+```
+
+The Cilium one is the serious half: a failed CiliumNetworkPolicy import was invisible, in
+a cluster whose entire east-west security model is CNPs.
+
+**THE AUDIT'S PROPOSED REPLACEMENT WAS ALSO WRONG.** It suggested `kubevirt_vmi_info`;
+that is absent too. The emitted family is `kubevirt_vm_*` with no `i`. A one-character
+substitution would have shipped as a fix and stayed exactly as dead.
+
+And "not Running" was the wrong question anyway: `kubevirt_vm_info` carries status but NO
+desired-state label, and the cluster's only VM (gaming/windows-gameserver) is
+deliberately Halted. A naive fix would have fired permanently — joining the standing-red
+set that the audit's own finding 9 blames for hiding real alerts. Fixing an alert into
+permanent noise is not fixing it.
+
+Fixed in `6cdc5d8c`, both armed-and-can-fire proven against live Mimir.
+
+### Two resource/policy fixes
+
+`feb0f7df` — the ClickStack OTel collector, the **sole ingest point for the only log
+store**, was OOMKilled 226 times in 23 days (`exitCode 137`) at a 768Mi limit. Each kill
+drops whatever is in flight, silently, and since Loki's writers were cut today there is
+no second copy. Raised to 2Gi; verified live at 2Gi with 0 restarts. A `memory_limiter`
+processor would be better but the pipeline is OpAMP-managed, not declared here.
+
+ahmia `9b907dd` — `goblin-history` was the **only unmonitored database** in the cluster
+for 12 days: its NetworkPolicy permitted 5432 and 8000 but not the CNPG metrics port, so
+`up{pod="goblin-history-1"}` was 0 and every `cnpg_*` alert was blind to it. It is also
+the documented single-instance / local-path / **no-backup** cluster, so monitoring was
+the only warning available. Verified after: **`up = 1`**.
+
+### Still open from this audit
+
+- **ArgoCD↔Kyverno sync war**: `catalyst-llm` and `dungeon-library` have synced ~4,000
+  times each in 7 days over the Kyverno-injected `lan-only` middleware. No exposure
+  window, but both sit permanently OutOfSync, which masks real drift. Fix is the one
+  already proven on hubble: declare `lan-only` in the app repos, or add
+  `ignoreDifferences` for `spec.routes[].middlewares`.
+- **ClickHouse readable unauthenticated from any pod** — 179M log rows, no credentials,
+  verified cross-namespace. Needs a password on the `default` user or a CNP. Real blast
+  radius (HyperDX, the collector and logAIrr all connect), so not a drive-by change.
+- **Two Dagster alerts** in the catalyst-data sister repo: one matches a summary quantile
+  against histogram instrumentation, the other divides by an unlimited container's memory
+  limit and fires at `+Inf` forever on 12 CNPG containers.
+- **Two ProtonVPN counters** are lazily registered, so the first N failures are
+  structurally uncounted. Needs pre-registration at 0 in the operator — another repo.
+- **gpu-relay** has been CRITICAL-red for 17 days by design (socat probing a deliberately
+  absent GPU box). Should scale to 0 when no XGPUInstance exists.
+
+### A credential I exposed, and removed
+
+`sh -x` echoes `-u elastic:$ES_PASSWORD` on every curl, and those traces land in the
+cluster log store — which is readable unauthenticated from any pod, with a **30-day**
+TTL. My trace put the ES password there: 10 rows, with **zero** present beforehand, so
+it was unambiguously mine. Removed with `ALTER TABLE default.otel_logs DELETE WHERE ...`,
+mutation confirmed `is_done=1 parts_to_do=0`, 0 rows remaining, and re-verified
+unreadable from an unrelated namespace. Rotation of `goblin-es-credentials` is still
+worth considering since it was briefly cluster-readable.
+
+If this script needs tracing again: `set -x` around only the non-curl sections, or pass
+credentials via `--netrc` rather than `-u`.
