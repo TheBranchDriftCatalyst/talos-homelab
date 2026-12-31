@@ -388,6 +388,36 @@ spec:
       #      anything beyond compiling still alerts.
       #
       # This narrows ONE upstream rule. It does not touch the honeypot breach rules.
+        # SECOND ROUND, 2026-12-31 (TALOS-i3u1). The flood came back from four new
+        # directions. Measured over 7 days from falco's OWN stdout in ClickHouse, this one
+        # rule produced 726 of the 783 CRITICAL events in the cluster -- 93% -- while the
+        # thing CRITICAL exists to carry, Honeypot Container Breach, produced 57:
+        #
+        #     pihole-FTL      /usr/bin/pihole-FTL                    ns pihole    400
+        #     gitea           /app/gitea/gitea                       ns forgejo   179
+        #     node            /opt/hostedtoolcache/node/<v>/x64/bin  ns <empty>    49
+        #     ffprobe         /app/Tdarr_Server/.../ffmpeg/ffprobe   ns tdarr      48
+        #     blender         /tmp/blender/blender                   ns scratch     5
+        #     controller-gen  go-build cache paths                   ns <empty>     4
+        #
+        # Every one is an application re-executing its own binary -- pihole-FTL across its
+        # update cycle, gitea on start, ffprobe once per transcode probe. ZERO attacker
+        # signal in 726 events. This is why Discord paging remains DISABLED (the
+        # existingSecret reference above stays commented, operator decision 2026-12-31): at
+        # this ratio a real breach arrives as one line in thirteen, and a channel like that
+        # gets muted -- at which point the tripwire might as well not exist.
+        #
+        # FOUR OF THE SIX ARE EXCLUDED BELOW. The other two are left FIRING on purpose:
+        #   * node under /opt/hostedtoolcache -- the Forgejo runner's toolcache, VERSION
+        #     PINNED in the path, and with empty k8s metadata it cannot be scoped by
+        #     namespace at all.
+        #   * controller-gen from /tmp/go-buildNNN/ and /root/.cache/go-build/ -- randomised
+        #     per build.
+        # Both would need an exepath-PREFIX exception over a world-writable or
+        # build-generated directory, which is exactly where a dropped binary would live.
+        # That is a security trade, not a noise fix, so it belongs in a deliberate decision
+        # and not in a tidy-up. 53 events per 7 days is a tolerable residue meanwhile.
+        #
       drop-and-execute-exceptions.yaml: |-
         - rule: Drop and execute new binary in container
           condition: >
@@ -396,6 +426,14 @@ spec:
             and not (proc.pname = "go"
                      and proc.exepath startswith "/usr/local/go/pkg/tool/linux_amd64/")
             and not (proc.exepath in ("/usr/local/go/bin/go", "/usr/local/go/bin/gofmt"))
+            and not (k8s.ns.name = "pihole" and container.name = "pihole"
+                     and proc.exepath = "/usr/bin/pihole-FTL")
+            and not (k8s.ns.name = "forgejo" and container.name = "forgejo"
+                     and proc.exepath = "/app/gitea/gitea")
+            and not (k8s.ns.name = "tdarr" and container.name = "tdarr"
+                     and proc.exepath startswith "/app/Tdarr_Server/assets/app/ffmpeg/")
+            and not (k8s.ns.name = "scratch" and container.name = "cycles"
+                     and proc.exepath = "/tmp/blender/blender")
           # `override: {condition: append}`, NOT the bare `append: true` key -- falco --validate
           # reports that one as LOAD_DEPRECATED_ITEM. A deprecated key on a security rule is
           # precisely the thing that stops working on a chart bump and takes the exception with
