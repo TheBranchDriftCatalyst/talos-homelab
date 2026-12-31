@@ -24,11 +24,29 @@ spec:
 
     - name: kubevirt.vm-alerts
       rules:
+        # REWRITTEN 2026-12-31. The old expression could never fire:
+        # kubevirt_vmi_phase_count DOES NOT EXIST in this KubeVirt -- 0 series over 30
+        # days, verified against Mimir's __name__ index, which carries 104 kubevirt_*
+        # metrics and none by that name. A VM going down was structurally invisible.
+        #
+        # kubevirt_vmi_info, the obvious-looking replacement, IS ALSO ABSENT. The
+        # metrics here are kubevirt_vm_* (no `i`), which is the trap: the names differ
+        # by one character and only one family is emitted.
+        #
+        # AND "NOT RUNNING" IS THE WRONG QUESTION. kubevirt_vm_info carries status and
+        # status_group but NO desired-state label, so it cannot distinguish a crashed VM
+        # from a deliberately Halted one -- and the only VM in this cluster
+        # (gaming/windows-gameserver) is deliberately Halted, so a naive "not Running"
+        # alert would fire permanently. That is how a standing-red alert gets muted and
+        # then hides the next real one.
+        #
+        # status_group="error" IS the discriminating signal: it means the VM tried and
+        # failed, not that someone turned it off. Currently 0 series, correctly, and
+        # kubevirt_vm_error_status_last_transition_timestamp_seconds exists at 0 for the
+        # one VM -- so this is armed rather than merely quiet.
         - alert: KubeVirtVMDown
           expr: |
-            kubevirt_vmi_phase_count{phase="Running"} == 0
-            and on(name, namespace)
-            kubevirt_vm_running_status_last_transition_timestamp_seconds > 0
+            kubevirt_vm_info{status_group="error"} == 1
           for: 5m
           labels:
             severity: warning

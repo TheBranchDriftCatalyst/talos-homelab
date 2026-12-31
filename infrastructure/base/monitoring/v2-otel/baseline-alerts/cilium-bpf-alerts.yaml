@@ -223,10 +223,15 @@ spec:
     # --------------------------------------------------------------
     - name: cilium.policy
       rules:
+        # METRIC RENAMED UPSTREAM. cilium_policy_import_errors_total was removed and
+        # is 0 series over 30 days; the live replacement is
+        # cilium_policy_change_total{outcome="fail"}, which has 1080 series right now.
+        # Until this was fixed a failed CiliumNetworkPolicy import was invisible -- in a
+        # cluster whose entire east-west security model is CNPs.
         - alert: CiliumPolicyImportFailures
           expr: |
             sum by (node, pod) (
-              rate(cilium_policy_import_errors_total[10m])
+              rate(cilium_policy_change_total{outcome="fail"}[10m])
             ) > 0
           for: 10m
           labels:
