@@ -1,0 +1,51 @@
+---
+# RBAC for the ClickStack collector (TALOS-suxd.8 Part A).
+#
+# The collector ships with NO serviceAccountName, so it runs as `default` in the
+# monitoring namespace with no API access at all. kubeletstats needs nodes/stats on
+# the kubelet read path and k8scluster needs to list/watch cluster objects, so
+# neither can collect anything without this -- and a receiver that cannot reach its
+# source fails in the quiet direction: the collector starts, the pipeline runs, and
+# the metrics simply never appear.
+#
+# Granted ahead of wiring the receiver rather than after, so there is never a window
+# where the receiver is live and unauthorised.
+#
+# Scope is READ-ONLY and limited to what those two receivers document as required.
+# nodes/proxy is the kubelet :10250 path kubeletstats talks to.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clickstack-otel-collector
+  namespace: monitoring
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: clickstack-otel-collector
+rules:
+  - apiGroups: ['']
+    resources: ['nodes', 'nodes/stats', 'nodes/proxy', 'nodes/metrics']
+    verbs: ['get', 'list', 'watch']
+  - apiGroups: ['']
+    resources: ['pods', 'namespaces', 'nodes', 'services', 'endpoints', 'replicationcontrollers', 'resourcequotas']
+    verbs: ['get', 'list', 'watch']
+  - apiGroups: ['apps']
+    resources: ['deployments', 'daemonsets', 'statefulsets', 'replicasets']
+    verbs: ['get', 'list', 'watch']
+  - apiGroups: ['batch']
+    resources: ['jobs', 'cronjobs']
+    verbs: ['get', 'list', 'watch']
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: clickstack-otel-collector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: clickstack-otel-collector
+subjects:
+  - kind: ServiceAccount
+    name: clickstack-otel-collector
+    namespace: monitoring

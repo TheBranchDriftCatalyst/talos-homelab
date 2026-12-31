@@ -17,3 +17,20 @@ data:
         auth_type: serviceAccount
         endpoint: "https://${env:K8S_NODE_NAME}:10250"
         insecure_skip_verify: true
+    # STEP 2 OF THE PROBE. Step 1 proved the receiver DEFINITION survives the OpAMP
+    # merge but is NOT wired: effective.yaml listed kubeletstats/probe under
+    # receivers while service.pipelines.metrics.receivers stayed
+    # [prometheus, otlp/hyperdx]. A defined-but-unwired receiver collects nothing.
+    #
+    # This tests whether a locally-declared service block wins the pipeline key.
+    # IT IS A SUPERSET BY CONSTRUCTION -- it repeats the two receivers OpAMP already
+    # wires and adds ours -- so the outcome is safe either way:
+    #   * if local wins, metrics keep both existing receivers AND gain the probe
+    #   * if OpAMP wins, nothing changes at all
+    # Omitting otlp/hyperdx or prometheus here would break the metrics pipeline in
+    # the case where local wins, which is why they are listed explicitly rather
+    # than assumed to merge.
+    service:
+      pipelines:
+        metrics:
+          receivers: [prometheus, otlp/hyperdx, kubeletstats/probe]
