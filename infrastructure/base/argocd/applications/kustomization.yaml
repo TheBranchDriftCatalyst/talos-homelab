@@ -5,7 +5,21 @@ kind: Kustomization
 # These are auto-applied by Flux when pushed to main
 # ArgoCD then watches the target repos and auto-syncs
 resources:
-  - ahmia.yaml
+  # ahmia.yaml UNREGISTERED 2026-12-31 — torn down at the operator's request.
+  #
+  # THE FILE IS KEPT ON PURPOSE. Re-attaching is uncommenting this one line: the
+  # Application definition, the Forgejo repo's k8s/vpn manifests and the VPNConsumer
+  # all still exist, so Flux re-creates the Application and ArgoCD rebuilds the stack
+  # from scratch with empty volumes.
+  #
+  # WHY UNREGISTERING IS THE ACTUAL KILL SWITCH and deleting the Application is not:
+  # this Application is FLUX-MANAGED from this directory. Deleting it in-cluster got it
+  # re-applied by kustomize-controller within minutes (observed: recreated at 20:23:25),
+  # ArgoCD then re-synced the whole stack from the repo, and the workloads came back
+  # with fresh empty PVCs. The original data was still destroyed -- the new PVs carry
+  # different UIDs -- but the app was running again. The resource has two owners and the
+  # outer one wins.
+  # - ahmia.yaml
   - bibliohazard.yaml
   # liberator - BookOrbit's Audible liberation service, a sibling workload of
   # bibliohazard in media-experimental from the same repo and branch (v2) at
