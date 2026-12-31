@@ -18,6 +18,29 @@ spec:
     isDefault: true
     jsonData:
       httpMethod: POST
+      # EXEMPLARS -> TRACES. Makes a metric datapoint clickable through to the trace
+      # that produced it; without this the exemplars Alloy now emits are stored and
+      # unreachable. `name` MUST be trace_id -- that is the literal label the Alloy
+      # otelcol.exporter.prometheus converter attaches, verified in its source.
+      #
+      # THE EXTERNAL-URL FORM IS NOT A STYLE CHOICE. Grafana hard-codes
+      # queryType: "traceql" for the INTERNAL (datasourceUid) exemplar link -- read out
+      # of the live prometheusPlugin bundle in the running pod. grafana-clickhouse-
+      # datasource does not implement traceql, so an internal link opens Explore with a
+      # query the plugin cannot interpret. This is the concrete, ongoing cost of having
+      # deleted Tempo: there is no drop-in internal trace target in this cluster.
+      #
+      # VERIFIED: the rawSql below runs through the clickhouse datasource and returns a
+      # real span (POST /api/ds/query with a live TraceId -> boomtime / GET /* /
+      # 0.145ms). NOT VERIFIED: that the encoded pane hydrates correctly in a browser --
+      # Grafana's SPA answers 200 for practically any /explore URL, so a status code
+      # proves nothing about it. The first person to click an exemplar should confirm
+      # the pane opens with the query populated; if it does not, the fix is the pane
+      # encoding, not the SQL.
+      exemplarTraceIdDestinations:
+        - name: trace_id
+          urlDisplayLabel: 'View trace in ClickHouse'
+          url: 'http://grafana.talos00/explore?schemaVersion=1&panes=%7B%22ex%22%3A%7B%22datasource%22%3A%22clickhouse%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22grafana-clickhouse-datasource%22%2C%22uid%22%3A%22clickhouse%22%7D%2C%22editorType%22%3A%22sql%22%2C%22format%22%3A1%2C%22queryType%22%3A%22table%22%2C%22rawSql%22%3A%22SELECT+Timestamp%2C+ServiceName%2C+SpanName%2C+SpanKind%2C+Duration%2F1e6+AS+ms%2C+StatusCode+FROM+default.otel_traces+WHERE+TraceId+%3D+%27%24%7B__value.raw%7D%27+ORDER+BY+Timestamp+ASC%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D%7D&orgId=1'
     editable: false
 ---
 # Loki datasource - Logs
