@@ -59,8 +59,24 @@ spec:
                   echo "== $(date -u) bounce cdi TLS front-ends =="
                   kubectl -n cdi delete pod -l cdi.kubevirt.io=cdi-apiserver --wait=false
                   kubectl -n cdi delete pod -l cdi.kubevirt.io=cdi-uploadproxy --wait=false
-                  kubectl -n cdi wait pod -l cdi.kubevirt.io=cdi-apiserver --for=condition=ready --timeout=5m
-                  kubectl -n cdi wait pod -l cdi.kubevirt.io=cdi-uploadproxy --for=condition=ready --timeout=5m
+                  # WAIT ON THE DEPLOYMENT, NOT ON PODS BY LABEL. `kubectl wait pod -l ...`
+                  # resolves the selector to pod NAMES at invocation, so it caught the pods
+                  # just deleted above and then failed when they vanished:
+                  #
+                  #     pod/cdi-apiserver-...-k8r2c condition met
+                  #     Error from server (NotFound): pods "cdi-apiserver-...-n46b8" not found
+                  #
+                  # `set -eu` then failed the Job and the retry DELETED THE FRESH PODS AGAIN.
+                  # Failing every week since 2026-11-25, double-bouncing CDI each time, while
+                  # the restart it exists to perform had already succeeded.
+                  #
+                  # A Deployment's name does not churn, and rollout status asks exactly the
+                  # right question -- "are the replacements up" rather than "is some pod
+                  # matching a label ready". It is also what the sibling wedge-busters use,
+                  # and it works now that the RBAC grants list+watch (rollout status uses an
+                  # informer; that missing grant is the other half of this commit).
+                  kubectl -n cdi rollout status deploy/cdi-apiserver   --timeout=5m
+                  kubectl -n cdi rollout status deploy/cdi-uploadproxy --timeout=5m
                   echo "== $(date -u) done =="
 # NOTE: the pod delete/list Role+RoleBinding for this job live in
 # infrastructure/base/kubevirt/wedge-buster-rbac.yaml — this kustomization's

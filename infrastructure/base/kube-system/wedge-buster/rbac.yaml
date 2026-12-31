@@ -25,10 +25,27 @@ rules:
   # `kubectl rollout restart` patches the Deployment/DaemonSet/StatefulSet
   # template's kubectl.kubernetes.io/restartedAt annotation. That requires
   # `get` (to fetch current state) and `patch` (to update the annotation).
+  # LIST AND WATCH ARE REQUIRED, and their absence silently broke every weekly
+  # wedge-buster from 2026-07-15 until 2026-12-31. `kubectl rollout restart` needs only
+  # get+patch and SUCCEEDED the whole time -- but `kubectl rollout status` uses an
+  # informer, which needs list+watch on the RESOURCE (not on its /status subresource).
+  # Without them it logged a reflector retry loop for the full 5-minute timeout:
+  #
+  #     E1227 reflector.go:227 "Failed to watch" err="failed to list *unstructured..."
+  #     error: timed out waiting for the condition
+  #
+  # then `set -eu` failed the Job, and backoffLimit: 1 retried -- issuing a SECOND
+  # rollout restart mid-rollout. So the backstop did fire, and also double-bounced Alloy
+  # every Sunday and Mimir's query path every Monday, for 24 consecutive weeks. Both
+  # CronJobs read lastSuccessfulTime: None for their entire 5.5-month existence, which
+  # nothing alerted on because a never-succeeded CronJob is indistinguishable from a
+  # never-due one.
+  #
+  # The /status rule below is kept but is NOT what rollout status reads; it is retained
+  # only because a future `kubectl get deploy -o jsonpath={.status...}` would use it.
   - apiGroups: ['apps']
     resources: ['deployments', 'daemonsets', 'statefulsets']
-    verbs: ['get', 'patch']
-  # `rollout status` polls until the rollout completes — read-only.
+    verbs: ['get', 'list', 'watch', 'patch']
   - apiGroups: ['apps']
     resources: ['deployments/status', 'daemonsets/status', 'statefulsets/status']
     verbs: ['get']
