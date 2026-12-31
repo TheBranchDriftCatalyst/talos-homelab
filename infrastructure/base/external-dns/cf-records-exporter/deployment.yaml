@@ -17,6 +17,11 @@ spec:
     metadata:
       labels:
         app: external-dns-cf-exporter
+      annotations:
+        # OTel auto-instrumentation, tier 1 (TALOS-suxd.13). Verify by querying
+        # otel_traces for this ServiceName, NEVER by pod readiness -- the pod goes
+        # Ready whether or not a single span is ever exported.
+        instrumentation.opentelemetry.io/inject-python: "monitoring/catalyst"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -61,7 +66,11 @@ spec:
             capabilities: {drop: ["ALL"]}
           resources:
             requests: {cpu: 10m, memory: 32Mi}
-            limits: {memory: 64Mi}
+            # RAISED 64Mi -> 192Mi for the OTel SDK. Measured overhead, not guessed:
+            # tdarr-exporter 16.6Mi -> 49.4Mi (+32.8Mi) and aws-inventory-exporter
+            # 96.0Mi -> 121.9Mi (+25.9Mi) on instrumentation. At ~15Mi this pod would
+            # land near 48Mi against the old 64Mi ceiling -- no margin.
+            limits: {memory: 192Mi}
           volumeMounts:
             - {name: script, mountPath: /app, readOnly: true}
       volumes:

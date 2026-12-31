@@ -108,6 +108,11 @@ spec:
     metadata:
       labels:
         app: alertmanager-discord
+      annotations:
+        # OTel auto-instrumentation, tier 1 (TALOS-suxd.13). Verify by querying
+        # otel_traces for this ServiceName, NEVER by pod readiness -- the pod goes
+        # Ready whether or not a single span is ever exported.
+        instrumentation.opentelemetry.io/inject-python: "monitoring/catalyst"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -152,7 +157,13 @@ spec:
               cpu: 10m
               memory: 32Mi
             limits:
-              memory: 64Mi
+              # RAISED 64Mi -> 192Mi for the OTel SDK, which is MEASURED and not a
+              # guess: instrumenting tdarr-exporter moved its working set 16.6Mi ->
+              # 49.4Mi (+32.8Mi) and aws-inventory-exporter 96.0Mi -> 121.9Mi
+              # (+25.9Mi). This pod sits at ~16Mi, so the SDK would put it near 49Mi
+              # against the old 64Mi ceiling -- survivable but with no margin, and an
+              # OOMKill mid-alert is precisely when this bridge must not be down.
+              memory: 192Mi
       volumes:
         - name: script
           configMap:
