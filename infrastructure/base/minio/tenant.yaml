@@ -1,7 +1,7 @@
 ---
 # MinIO Tenant - Operator-managed S3 storage
 # Replaces standalone HelmRelease with operator-managed tenant
-# Provides S3 backend for: Mimir, Loki
+# Provides S3 backend for: Mimir
 #
 # config.env is the ONE channel this operator honors: the server pod
 # (minio-pool-0-0) gets only MINIO_CONFIG_ENV_FILE=/tmp/minio/config.env,
@@ -346,9 +346,9 @@ spec:
               # Tenant creates service named 'minio' in same namespace
               mc alias set local http://minio.minio.svc.cluster.local "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" --api S3v4
 
-              # Create buckets for OTEL stack
+              # Create buckets for OTEL stack. Loki was retired 2026-12-31
+              # (TALOS-suxd.7); ClickStack holds logs in ClickHouse, not S3.
               mc mb local/mimir --ignore-existing
-              mc mb local/loki --ignore-existing
 
               # Create bucket for Dagster IO manager
               mc mb local/dagster --ignore-existing
