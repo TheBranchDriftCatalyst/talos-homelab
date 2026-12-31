@@ -40,6 +40,22 @@ spec:
     metadata:
       labels:
         app: aws-inventory-exporter
+      annotations:
+        # CANARY for OTel auto-instrumentation (TALOS-suxd.13). This is the FIRST
+        # workload in the cluster to opt in. The operator injects an init
+        # container carrying the Python SDK and sets OTEL_* on this container --
+        # no code change, no rebuild.
+        #
+        # Chosen as the canary because it is non-critical (it feeds an inventory
+        # dashboard), it is Python with a supported SDK, it makes real outbound
+        # HTTP (boto3) so the spans are meaningful rather than empty, and its
+        # liveness probe already allows initialDelaySeconds 60 -- plus Kyverno
+        # injects a startupProbe on the pod, so the added init-container latency
+        # cannot trip the crash-loop class this repo has hit before.
+        #
+        # VERIFY BY QUERYING otel_traces FOR ServiceName, not by pod readiness:
+        # the pod goes Ready whether or not a single span is ever exported.
+        instrumentation.opentelemetry.io/inject-python: "monitoring/catalyst"
     spec:
       # ⚠️ Uncomment WITH `- rbac.yaml` in kustomization.yaml, never on its own.
       serviceAccountName: aws-inventory-exporter

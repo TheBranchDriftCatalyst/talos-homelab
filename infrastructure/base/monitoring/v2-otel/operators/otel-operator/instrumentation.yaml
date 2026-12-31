@@ -1,0 +1,96 @@
+---
+# Auto-instrumentation for application traces (TALOS-suxd.13).
+#
+# WHY THIS EXISTS. The epic's definition of done needs TRACES with bidirectional
+# log<->trace correlation, SESSIONS reachable from a span (the only path to
+# session replay in HyperDX 2.8.0 is trace<->session), and metrics correlation.
+# All three need spans from real services, and measured 2026-12-30 over 24h:
+#
+#     hdx-oss-api  228,596 spans   <- HyperDX's own API, tooling tracing itself
+#     boomtime      26,802 spans   <- the ONE real application
+#     grafana          589 spans   <- also tooling
+#
+# i.e. 89% of all span volume is the observability stack watching itself. No
+# amount of pipeline work fixes that; it needs instrumentation AT the services.
+#
+# The operator that does this has been installed and running with ZERO CRs of any
+# kind. This is the first one.
+#
+# HOW IT IS USED: this CR carries no selector and instruments nothing by itself.
+# A workload opts in with a pod annotation naming it:
+#
+#     instrumentation.opentelemetry.io/inject-python: "monitoring/catalyst"
+#
+# (or inject-nodejs / -java / -dotnet). The operator then adds an init container
+# that copies the language SDK into the pod and sets OTEL_* env on the app
+# container. No application code change and no image rebuild.
+#
+# ENDPOINT IS HTTP, NOT gRPC, DELIBERATELY. Alloy serves both (otlp-grpc 4317,
+# otlp-http 4318) but the SDKs disagree on the default protocol -- Python and
+# Node default to http/protobuf while the Java agent defaults to gRPC -- so a
+# single endpoint string silently works for some languages and not others. 4318
+# is pinned here and OTEL_EXPORTER_OTLP_PROTOCOL is set explicitly per language
+# so no language is relying on a default. Point it at the Alloy Deployment (not
+# alloy-hostlogs, the DaemonSet) -- that is where otelcol.receiver.otlp lives.
+#
+# SAMPLER IS 1.0 WHILE THIS IS A CANARY. The knob is deliberately
+# parentbased_traceidratio rather than always_on so that reducing volume later is
+# a number change and not a config change. Drop it before instrumenting broadly.
+#
+# GO IS NOT COVERED HERE. Go auto-instrumentation is eBPF-based rather than an
+# SDK init container and needs an elevated securityContext (it is the only
+# language block in the CRD that has one). Treat it as separate work; do not
+# assume a `inject-go` annotation behaves like the others.
+apiVersion: opentelemetry.io/v1alpha1
+kind: Instrumentation
+metadata:
+  name: catalyst
+  namespace: monitoring
+spec:
+  exporter:
+    endpoint: http://alloy.monitoring.svc:4318
+  propagators:
+    # W3C trace-context is what Traefik and the HyperDX browser SDK both speak,
+    # so this is the set that actually joins a browser span to a backend span.
+    - tracecontext
+    - baggage
+  sampler:
+    type: parentbased_traceidratio
+    argument: "1.0"
+  python:
+    env:
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      # The Python agent defaults to exporting metrics too; Mimir already has
+      # every metric this cluster collects via the Alloy scrape path, so leave
+      # metrics off and avoid a second, differently-labelled copy.
+      - name: OTEL_METRICS_EXPORTER
+        value: none
+      - name: OTEL_LOGS_EXPORTER
+        value: none
+  nodejs:
+    env:
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_METRICS_EXPORTER
+        value: none
+      - name: OTEL_LOGS_EXPORTER
+        value: none
+  java:
+    env:
+      # The Java agent defaults to gRPC; without this it would dial 4318 while
+      # speaking gRPC and fail with no obvious signal at the application.
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_METRICS_EXPORTER
+        value: none
+      - name: OTEL_LOGS_EXPORTER
+        value: none
+  dotnet:
+    env:
+      - name: OTEL_EXPORTER_OTLP_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_METRICS_EXPORTER
+        value: none
+      - name: OTEL_LOGS_EXPORTER
+        value: none
