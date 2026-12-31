@@ -205,6 +205,11 @@ spec:
               ]
               traces  = [
                 otelcol.exporter.otlphttp.clickstack.input,
+                // FAN-OUT SIBLING, not in series. A connector CONSUMES traces and
+                // emits metrics; it does not pass traces through, so putting it
+                // ahead of the exporter would silently stop traces reaching
+                // ClickStack.
+                otelcol.connector.spanmetrics.default.input,
               ]
             }
           }
@@ -1746,6 +1751,10 @@ spec:
           prometheus.remote_write "mimir" {
             endpoint {
               url = "http://mimir-gateway.monitoring.svc:80/api/v1/push"
+              // Already the documented default; stated so a future default flip
+              // cannot silently break metric<->trace correlation. This was NEVER
+              // the blocker -- Mimir's max_global_exemplars_per_user was 0.
+              send_exemplars = true
             }
             wal {
               truncate_frequency = "15m"
@@ -1780,6 +1789,118 @@ spec:
             targets         = prometheus.exporter.self.alloy.targets
             scrape_interval = "60s"
             forward_to      = [prometheus.remote_write.mimir.receiver]
+          }
+
+          // ============================================
+          // RED metrics from spans + exemplars
+          // ============================================
+          // Fed from otelcol.processor.batch.default rather than the receiver, so
+          // it sees BOTH the OTLP spans and the Faro browser spans -- they already
+          // converge there.
+          otelcol.connector.spanmetrics "default" {
+            // CUMULATIVE is required by the Prometheus bridge below, and is safe
+            // here only because the alloy Deployment is replicas=1 with clustering
+            // disabled -- exactly one writer per series. If this ever becomes
+            // multi-replica, revisit this and include_collector_instance_id
+            // together; the latter stays off because it adds a per-process UUID
+            // label that churns every series on each pod restart.
+            aggregation_temporality = "CUMULATIVE"
+            metrics_flush_interval  = "30s"
+
+            // Bounds cache growth from one-off span names (browser RUM churns
+            // these). A reset after 24h idle is harmless: rate() handles counter
+            // resets.
+            metrics_expiration = "24h"
+
+            // THE ACTUAL GUARD. The dimension list below is intent; this is
+            // enforcement. On overflow, extra combinations collapse into a single
+            // otel.metric.overflow="true" series instead of flooding Mimir.
+            // Measured worst case is 161 tuples, so this is ~30x headroom.
+            aggregation_cardinality_limit = 5000
+
+            exemplars {
+              enabled            = true
+              max_per_data_point = 5
+            }
+
+            // Buckets tuned to the MEASURED 7d distribution across all span
+            // producers: p10 2us, p50 30us, p95 5.3ms, p99.9 92ms, max 30s. The
+            // stock buckets are wrong at BOTH ends here -- they start at 2ms, so
+            // over half of all spans land in the first bucket and p50/p90 become
+            // pure interpolation from zero; and they stop at 10s, so the 30s
+            // browser document-load tail vanishes into +Inf.
+            histogram {
+              unit = "s"
+              explicit {
+                buckets = [
+                  "100us", "250us", "500us", "1ms", "2500us", "5ms",
+                  "10ms", "25ms", "50ms", "100ms", "250ms", "500ms",
+                  "1s", "2500ms", "5s", "10s", "30s",
+                ]
+              }
+            }
+
+            // Dimensions beyond the defaults (service.name, span.name, span.kind,
+            // status.code). EACH WAS MEASURED over 7d of real spans before being
+            // added -- distinct dimension tuples:
+            //   defaults only ................................. 150
+            //   + method + status_code .......................  150  (+0)
+            //   + http.route .................................  161  (+11)
+            // and the ones deliberately REJECTED:
+            //   + server.address .............................  284  (1.9x)
+            //   + http.url ................................... 25150 (167x)  <-- the trap
+            //   + aws.request_id ............. unique per span
+            // rpc.* and db.operation.name measured +0 (fully correlated with
+            // span.name for botocore and otelpgx) so they cost labels and buy
+            // nothing. No `default` is set, so a span lacking an attribute omits
+            // the dimension rather than inventing a value.
+            dimension {
+              name = "http.request.method"
+            }
+
+            dimension {
+              name = "http.response.status_code"
+            }
+
+            // The TEMPLATED route registered by the router, bounded by the handler
+            // table. NEVER url.path or http.url, which are per-request.
+            dimension {
+              name = "http.route"
+            }
+
+            output {
+              metrics = [otelcol.exporter.prometheus.spanmetrics.input]
+            }
+          }
+
+          // THE BRIDGE. spanmetrics emits OTLP metrics; everything on the metrics
+          // side of this config is Prometheus-native. This is the only component
+          // that crosses that boundary.
+          //
+          // It forwards to prometheus.relabel.add_cluster, NOT straight to
+          // remote_write, so these series get cluster="talos-homelab" like every
+          // other series in Mimir. Proof that this matters: the existing OTLP path
+          // (otelcol.exporter.otlphttp "mimir") bypasses add_cluster, and the live
+          // target_info series it produced for stash-tagger carries NO cluster
+          // label. Exemplars survive the relabel hop -- prometheus.relabel
+          // registers an exemplar hook that relabels and re-appends them.
+          otelcol.exporter.prometheus "spanmetrics" {
+            forward_to = [prometheus.relabel.add_cluster.receiver]
+
+            // target_info is ALREADY produced live by Mimir's own OTLP ingest. A
+            // second producer of the same name with a different label set is a
+            // collision, and this connector's resource adds nothing not already
+            // covered by the dimensions above.
+            include_target_info = false
+
+            // otel_scope_version tracks the Alloy build, so including it would
+            // churn every series on upgrade for no analytical value.
+            include_scope_info   = false
+            include_scope_labels = false
+
+            // MUST stay false. true promotes every resource attribute to a label,
+            // including k8s.pod.name, which churns on every pod restart.
+            resource_to_telemetry_conversion = false
           }
 
       # Extra ports for OTLP
