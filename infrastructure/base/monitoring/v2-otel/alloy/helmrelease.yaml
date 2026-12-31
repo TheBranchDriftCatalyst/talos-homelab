@@ -91,12 +91,14 @@ spec:
           // The origin list below is therefore belt-and-braces: browsers still
           // send Origin on a POST, so the receiver must recognise it.
           //
-          // WHY logs go straight to loki.write and NOT via otelcol.processor.batch:
+          // WHY logs route via loki.process.faro and NOT otelcol.processor.batch:
           // faro.receiver's output.logs is typed loki.LogsReceiver, not an otelcol
-          // consumer, so it cannot feed the otelcol pipeline directly. Forwarding
-          // to otelcol.receiver.loki.clickstack.receiver alongside it preserves the
-          // dual-write this cluster does for every other log source (TALOS-cjny) -
-          // that component is itself a loki.LogsReceiver, so it is type-compatible.
+          // consumer, so it cannot feed the otelcol pipeline directly.
+          // otelcol.receiver.loki.clickstack.receiver is ITSELF a loki.LogsReceiver,
+          // which is what makes the hop type-compatible. Do NOT "simplify" this by
+          // wiring output.logs straight at that bridge: it is type-valid and starts
+          // cleanly, and it silently drops the app/kind label promotion that
+          // loki.process.faro performs, breaking per-app RUM in HyperDX.
           //
           // Traces DO go through the batch processor, so browser spans reach
           // ClickStack like every other trace and can be correlated with the
@@ -133,8 +135,8 @@ spec:
             }
 
             output {
-              // Logs go through loki.process.faro first, NOT straight to
-              // loki.write -- see that component for why.
+              // Logs go through loki.process.faro first, for the label
+              // promotion described there -- never straight at the bridge.
               logs   = [loki.process.faro.receiver]
               traces = [otelcol.processor.batch.default.input]
             }
@@ -160,7 +162,6 @@ spec:
           // unbounded and is how a Loki install falls over.
           loki.process "faro" {
             forward_to = [
-              loki.write.default.receiver,
               otelcol.receiver.loki.clickstack.receiver,
             ]
 
@@ -200,7 +201,6 @@ spec:
               // rejection, not a warning -- and Alloy then refuses to start,
               // taking metrics and logs down with it.
               logs    = [
-                otelcol.exporter.loki.default.input,
                 otelcol.exporter.otlphttp.clickstack.input,
               ]
               traces  = [
@@ -212,17 +212,6 @@ spec:
           // ============================================
           // Exporters
           // ============================================
-
-          // Logs -> Loki
-          otelcol.exporter.loki "default" {
-            forward_to = [loki.write.default.receiver]
-          }
-
-          loki.write "default" {
-            endpoint {
-              url = "http://loki.monitoring.svc:3100/loki/api/v1/push"
-            }
-          }
 
           // ============================================
           // ClickStack / HyperDX (dual-write) — TALOS-cjny / TALOS-xam9
@@ -633,7 +622,6 @@ spec:
             //   3. It keeps an unmodified control: if the join misbehaves, Loki still
             //      has the raw line-per-row data to diff against.
             forward_to = [
-              loki.write.default.receiver,
               loki.process.pod_logs.receiver,
             ]
           }
@@ -793,8 +781,7 @@ spec:
             // (see loki.process.faro) forbids promoting anything per-request.
             // otelcol.receiver.loki -> loki_translator.ConvertEntryToLogRecord copies
             // StructuredMetadata straight into log-record attributes, so these land
-            // in ClickHouse LogAttributes. None of this reaches loki.write, which is
-            // not downstream of this component.
+            // in ClickHouse LogAttributes, which is now the only log store.
             //
             // Detection is by LINE SHAPE, not by service name, so one block covers
             // every component that speaks the format.
