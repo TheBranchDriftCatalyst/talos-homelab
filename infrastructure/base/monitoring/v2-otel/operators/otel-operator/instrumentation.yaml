@@ -58,6 +58,19 @@ spec:
     type: parentbased_traceidratio
     argument: "1.0"
   python:
+    # PINNED AHEAD OF THE OPERATOR DEFAULT, for a measured reason. The operator
+    # 0.165.0 injects autoinstrumentation-python:0.48b0, which bundles
+    # setuptools 75.2.0; its pkg_resources reads typing.no_type_check_decorator,
+    # REMOVED IN PYTHON 3.13. On a python:3.15-slim workload the SDK aborts with:
+    #
+    #   Failed to auto initialize opentelemetry
+    #     sitecustomize.py -> _load_distro -> pkg_resources/__init__.py:2781
+    #   AttributeError: module 'typing' has no attribute 'no_type_check_decorator'
+    #
+    # The app keeps running and serving, so this is only visible in the container
+    # log and in an empty otel_traces -- never in pod status. 0.67b1 is the
+    # newest published tag (66 exist; 0.48b0 is 19 minors behind).
+    image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-python:0.67b1
     env:
       - name: OTEL_EXPORTER_OTLP_PROTOCOL
         value: http/protobuf
