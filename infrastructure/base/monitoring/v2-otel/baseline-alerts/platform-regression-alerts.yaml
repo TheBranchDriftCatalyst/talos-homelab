@@ -57,21 +57,104 @@ spec:
               usually a consumer with rotated/stale credentials (SignatureDoesNotMatch)
               or a missing bucket. Check `mc admin trace` or per-consumer logs.
 
-        # Alloy dropping log entries = logs being LOST (WAL exhausted or Loki
-        # rejecting). During the incident Loki refused writes for ~2h.
-        - alert: LogWriteEntriesDropped
+        # ── Log-delivery guards for ClickStack (TALOS-suxd.7) ──────────────
+        #
+        # These REPLACE LogWriteEntriesDropped, which alerted on
+        # loki_write_dropped_entries_total and dies with Loki. It is NOT a
+        # like-for-like swap, because the obvious equivalent does not exist:
+        # otelcol_exporter_send_failed_log_records_total,
+        # ..._enqueue_failed_log_records_total, otelcol_processor_dropped_log_
+        # records_total and otelcol_receiver_refused_log_records_total are ALL
+        # ABSENT from Mimir (verified 2026-12-30). A collector does not emit a
+        # counter until it first increments, so an alert written against them
+        # reads "no data" forever and cannot be told apart from "no failures" —
+        # the green-check-that-never-ran shape. Alerting on the ABSENCE of
+        # healthy ingest is the guard that is actually armed.
+        #
+        # Thresholds are measured, not guessed (7d to 2026-12-30):
+        #   sent rate   82.6/s (10m)  100.6/s (1h)  MINIMUM over 7d = 70.0/s
+        #   queue ratio 0 now                       MAXIMUM over 7d = 0.069
+        # so 10/s sits 7x below the worst observed trough and 0.5 sits 7x above
+        # the worst observed queue peak.
+        #
+        # Each expression was proven able to fire before being committed, by
+        # inverting its predicate against live Mimir and confirming a series
+        # comes back (`< 1e9` returns 73.1; `absent(<missing>)` returns 1;
+        # `ratio >= 0` returns 0) while the armed form returns nothing.
+
+        # The primary guard: logs have stopped reaching the ONLY log store.
+        # Catches every cause — exporter failure, collector wedge, ClickHouse
+        # refusing writes, the mongoose cascade — because it watches the
+        # outcome rather than one mechanism's counter.
+        - alert: ClickStackLogIngestStalled
           expr: |
-            sum(rate(loki_write_dropped_entries_total[10m])) > 0.1
+            sum(rate(otelcol_exporter_sent_log_records_total{exporter=~".*clickstack"}[10m])) < 10
           for: 15m
           labels:
             severity: critical
             component: logging
           annotations:
-            summary: "Alloy is dropping log entries ({{ $value | humanize }}/s)"
+            summary: "ClickStack log ingest has stalled ({{ $value | humanize }}/s)"
             description: >-
-              loki.write is dropping entries — Loki is rejecting writes or the WAL
-              is exhausted. Logs are being permanently lost. Check loki-0 logs for
-              S3/auth errors first (2026-08-13 class).
+              Alloy is delivering almost no log records to ClickStack, against a
+              7-day floor of 70/s. ClickHouse is now the only log store, so this
+              is active data loss. Check the clickstack-otel-collector pod first
+              (the mongoose wedge cascade makes its Service lose every ready
+              backend while the app reports 1/1), then ClickHouse itself.
+
+        # Companion to the above, and NOT redundant: if Alloy dies or stops
+        # exposing the metric, the series vanishes and a `< 10` comparison has
+        # nothing to evaluate, so the stall alert goes quiet exactly when
+        # things are worst. absent() is what covers that.
+        - alert: ClickStackLogIngestMetricAbsent
+          expr: |
+            absent(sum(rate(otelcol_exporter_sent_log_records_total{exporter=~".*clickstack"}[10m])))
+          for: 15m
+          labels:
+            severity: critical
+            component: logging
+          annotations:
+            summary: "ClickStack log-ingest metric is absent — the guard is blind"
+            description: >-
+              otelcol_exporter_sent_log_records_total is gone for the clickstack
+              exporter, so ClickStackLogIngestStalled cannot evaluate. Either
+              Alloy is down, its scrape is broken, or the exporter was renamed —
+              treat as log delivery UNKNOWN, not healthy.
+
+        # Backpressure: the exporter queue filling is the precursor to drops,
+        # and is the one place a drop WOULD become visible, since the failure
+        # counters above do not exist until they first increment.
+        - alert: ClickStackExporterBackpressure
+          expr: |
+            max(otelcol_exporter_queue_size / otelcol_exporter_queue_capacity) > 0.5
+          for: 10m
+          labels:
+            severity: warning
+            component: logging
+          annotations:
+            summary: "OTLP exporter queue {{ $value | humanizePercentage }} full"
+            description: >-
+              An otelcol exporter queue is over half full against a 7-day peak of
+              6.9%. The downstream is not keeping up; sustained, this becomes
+              dropped records. Check ClickHouse ingest latency and the collector.
+
+        # The direct signal, armed for the moment it becomes available. This
+        # one CANNOT fire today — the series does not exist — so it is a
+        # bonus, NEVER the guard. Do not read its silence as "no failures";
+        # that is what the three alerts above are for.
+        - alert: ClickStackLogSendFailures
+          expr: |
+            sum(rate(otelcol_exporter_send_failed_log_records_total{exporter=~".*clickstack"}[10m])) > 0.1
+          for: 15m
+          labels:
+            severity: critical
+            component: logging
+          annotations:
+            summary: "ClickStack exporter is failing to send logs ({{ $value | humanize }}/s)"
+            description: >-
+              The OTLP exporter is reporting failed log records outright. This
+              series only exists once a failure has occurred, so its appearance
+              is itself the signal. Logs are being permanently lost.
 
     - name: platform-regressions.gitops
       rules:
