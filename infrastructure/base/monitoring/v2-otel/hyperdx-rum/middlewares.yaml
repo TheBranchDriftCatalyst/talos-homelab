@@ -2,6 +2,16 @@
 # PER-APP opt-in handles. Reference one of these from an app's IngressRoute to
 # instrument it; nothing here touches an app until it opts in.
 #
+# SCOPE as of 2026-12-31: NOTHING IN THIS FILE INJECTS RUM ANY MORE. grafana was
+# the only opted-in app and its RUM tag was removed; the middleware survives only
+# because the same rewrite injects the catalyst navbar. The one remaining browser
+# capture in the cluster is boomtime.knowledgedump.space, whose tag is injected
+# from ../../analytics/sites-middlewares.yaml and whose beacon is served by the
+# single public route in route.yaml. Browser instrumentation is scoped to the
+# public *.knowledgedump.space endpoints; do NOT add a *.talos00 app here without
+# that scope being revisited first -- the hostless lan-only ingest routes those
+# apps would need no longer exist.
+#
 # One middleware per app rather than one shared middleware, because the
 # injected tag carries that app's identity in data-service -- it becomes
 # ServiceName in ClickHouse, and a shared tag would file every app's sessions
@@ -47,14 +57,22 @@
 # brotli body, it would see compressed bytes and never fire.
 
 # ---------------------------------------------------------------------------
-# grafana -- the first and currently only opted-in app.
+# grafana -- NAV ONLY as of 2026-12-31. No RUM.
 #
-# Chosen as the canary deliberately: it is LAN-only and SSO-gated so the
-# audience is just the operator, it is a heavy SPA so the RUM data is actually
-# interesting, its IngressRoute is Flux-owned IN THIS REPO (no sister-repo
-# change), it carries no other body rewriter, and -- the point -- if RUM breaks
-# Grafana, HyperDX itself still works to show why. Instrumenting HyperDX first
-# would have removed the tool needed to debug it.
+# This was the RUM canary (LAN-only, SSO-gated, a heavy SPA, Flux-owned in this
+# repo, no competing body rewriter). It was also by far the biggest producer:
+# 66,794 of 68,541 rows in hyperdx_sessions, and 100% of the last 24 hours --
+# i.e. essentially all the browser telemetry in the cluster came from the
+# operator using Grafana. That is exactly the capture that was asked for and
+# removed.
+#
+# THE MIDDLEWARE AND ITS CHAIN ARE KEPT, because the same single rewrite also
+# injects the catalyst navbar. Deleting them would silently remove the nav from
+# Grafana, which is an unrelated regression. The names below still contain
+# "rum" and are now a misnomer; renaming them is a two-object change (the chain
+# is referenced by ../../grafana-instances/ingressroute.yaml) with live naming
+# constraints in build_nav.py, so it is left as a deliberate follow-up rather
+# than bundled into a capture removal.
 # ---------------------------------------------------------------------------
 apiVersion: traefik.io/v1alpha1
 kind: Middleware
@@ -84,11 +102,15 @@ spec:
         # staying sequential. One anchor, one rewrite.
         - regex: '<head>'
           replacement: '<head><script defer src="/catalyst/resources/catalyst-nav.js"></script>'
-        # ONE tag, NO inline JS. An onload= handler would need CSP
-        # 'unsafe-inline'; the loader reads its config from data-* instead and
-        # appends the SDK itself. See rum.js in the catalyst-rum repo.
+        # RUM TAG REMOVED 2026-12-31. This replacement used to also carry
+        #   <script src="/hyperdx-rum/rum.js" data-service="grafana" defer></script>
+        # which is the "RUM frontend capture" on the Grafana dashboard. It is
+        # gone; the catalyst nav stylesheet that shared this one rewrite stays,
+        # which is why the rewrite itself stays. grafana.talos00 is an internal
+        # host and browser instrumentation is now scoped to the public
+        # *.knowledgedump.space endpoints only.
         - regex: "</head>"
-          replacement: '<script src="/hyperdx-rum/rum.js" data-service="grafana" defer></script><link rel="stylesheet" type="text/css" href="/catalyst/css/catalyst-nav.css"></head>'
+          replacement: '<link rel="stylesheet" type="text/css" href="/catalyst/css/catalyst-nav.css"></head>'
 
 ---
 apiVersion: traefik.io/v1alpha1

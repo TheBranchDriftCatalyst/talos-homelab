@@ -72,113 +72,28 @@ spec:
           }
 
           // ============================================
-          // Grafana Faro receiver - browser RUM (TALOS-xfjl.10)
+          // Grafana Faro receiver - REMOVED (browser RUM retired)
           // ============================================
-          // Ingests web-vitals measurements, errors and events - and optionally
-          // browser traces - from the catalyst nav/RUM bundles injected into the
-          // themed apps.
+          // `faro.receiver "browser"` and its `loki.process "faro"` label-promotion
+          // hop were deleted together, along with the :12347 extraPort and the
+          // PathPrefix(/catalyst-rum/) IngressRoutes in faro-route.yaml. Browser
+          // instrumentation is now scoped to the PUBLIC *.knowledgedump.space
+          // endpoints only, which are served by the SEPARATE HyperDX RUM stack in
+          // ../hyperdx-rum (nginx hop + catalyst-rum Deployment). Faro was never
+          // part of that path.
           //
-          // REACHED SAME-ORIGIN, not on a hostname of its own. A companion
-          // IngressRoute publishes PathPrefix(/catalyst-rum/) on EVERY host,
-          // exactly like themepark's /catalyst/ asset route. That one decision
-          // removes four separate problem classes at once:
-          //   - no CORS preflight to get wrong across 14+ app origins
-          //   - no CSP connect-src edit per app; 'self' already covers it, which
-          //     matters because qbittorrent sends bare default-src 'self'
-          //   - no mixed content on plex/jellyfin, which are served plain HTTP
-          //   - no new DNS name or certificate SAN (and *.talos00 is a
-          //     single-label parent, which Apple clients reject outright)
-          // The origin list below is therefore belt-and-braces: browsers still
-          // send Origin on a POST, so the receiver must recognise it.
+          // SAFE TO DELETE, measured not assumed: over 30 days the receiver served
+          // exactly 2 requests cluster-wide (the documented 2026-09-25 manual
+          // probes), and faro_receiver_{logs,measurements,events,exceptions}_total
+          // were all 0 -- no Faro SDK was ever shipped to a browser. The
+          // catalyst-rum-ops dashboard was retired for the same reason
+          // (TALOS-suxd.6).
           //
-          // WHY logs route via loki.process.faro and NOT otelcol.processor.batch:
-          // faro.receiver's output.logs is typed loki.LogsReceiver, not an otelcol
-          // consumer, so it cannot feed the otelcol pipeline directly.
-          // otelcol.receiver.loki.clickstack.receiver is ITSELF a loki.LogsReceiver,
-          // which is what makes the hop type-compatible. Do NOT "simplify" this by
-          // wiring output.logs straight at that bridge: it is type-valid and starts
-          // cleanly, and it silently drops the app/kind label promotion that
-          // loki.process.faro performs, breaking per-app RUM in HyperDX.
-          //
-          // Traces DO go through the batch processor, so browser spans reach
-          // ClickStack like every other trace and can be correlated with the
-          // Traefik spans from TALOS-xfjl.9.
-          faro.receiver "browser" {
-            server {
-              listen_address = "0.0.0.0"
-              listen_port    = 12347
-
-              // NO cors_allowed_origins, deliberately. PROBED on the live
-              // receiver 2026-09-25: the allowlist does NOT gate the POST.
-              // /collect returned 202 for an allowlisted origin, a
-              // non-allowlisted one, AND a request with no Origin header at
-              // all; the list only decides whether the preflight grants
-              // Access-Control-Allow-Origin. Since this is reached
-              // same-origin (see above) the browser never preflights, so the
-              // list would protect nothing while silently rotting every time
-              // an app is added - and a stale entry fails CLOSED in the
-              // browser with no server-side signal, which is exactly the
-              // silent-failure class this workstream exists to remove.
-              //
-              // Access control is therefore the IngressRoute's lan-only
-              // middleware plus the rate limit below, not CORS.
-
-              // Default is 5MiB. A web-vitals batch is well under 1KiB; the
-              // ceiling only matters for stack traces and resolved sourcemaps.
-              max_allowed_payload_size = "2MiB"
-
-              rate_limiting {
-                enabled    = true
-                rate       = 100
-                burst_size = 200
-              }
-            }
-
-            output {
-              // Logs go through loki.process.faro first, for the label
-              // promotion described there -- never straight at the bridge.
-              logs   = [loki.process.faro.receiver]
-              traces = [otelcol.processor.batch.default.input]
-            }
-          }
-
-          // Promote two Faro fields to Loki labels.
-          //
-          // WHY THIS EXISTS. faro.receiver emits a logfmt line and attaches NO
-          // stream labels, so every browser payload from every app landed in
-          // ONE stream, {service_name="unknown_service"}, shared with anything
-          // else lacking a service name. Verified on the live cluster before
-          // this component existed: finding a single known beacon required
-          // {service_name="unknown_service"} |= "faroprobe" and scanned 824
-          // lines to return 1. Per-app FCP/LCP panels are not buildable on
-          // that, and query cost is driven by the stream selector, so a line
-          // filter does not help.
-          //
-          // CARDINALITY IS DELIBERATELY BOUNDED. Only two fields are promoted:
-          //   app  <- app_name, bounded by the POC app list
-          //   kind <- one of log | measurement | event | exception
-          // That is a small, fixed number of streams. Do NOT promote
-          // session_id, user_id, url or anything else per-visitor -- that is
-          // unbounded and is how a Loki install falls over.
-          loki.process "faro" {
-            forward_to = [
-              otelcol.receiver.loki.clickstack.receiver,
-            ]
-
-            stage.logfmt {
-              mapping = {
-                "app_name" = "",
-                "kind"     = "",
-              }
-            }
-
-            stage.labels {
-              values = {
-                app  = "app_name",
-                kind = "kind",
-              }
-            }
-          }
+          // DO NOT re-add the receiver alone. Its output.logs is typed
+          // loki.LogsReceiver, so it needs the loki.process hop to reach
+          // otelcol.receiver.loki.clickstack.receiver; wiring it straight at that
+          // bridge type-checks and starts cleanly but silently drops the app/kind
+          // label promotion. Both components come back together or not at all.
 
           // ============================================
           // Processors
@@ -783,7 +698,7 @@ spec:
             //
             // Extracted values go to structured_metadata, NOT to stage.labels: Loki
             // stream labels are indexed and this config's own cardinality budget
-            // (see loki.process.faro) forbids promoting anything per-request.
+            // budget forbids promoting anything per-request.
             // otelcol.receiver.loki -> loki_translator.ConvertEntryToLogRecord copies
             // StructuredMetadata straight into log-record attributes, so these land
             // in ClickHouse LogAttributes, which is now the only log store.
@@ -1794,8 +1709,9 @@ spec:
           // RED metrics from spans + exemplars
           // ============================================
           // Fed from otelcol.processor.batch.default rather than the receiver, so
-          // it sees BOTH the OTLP spans and the Faro browser spans -- they already
-          // converge there.
+          // it sees every span that reaches the batch processor, whatever the
+          // source. It used to also see Faro browser spans; that receiver was
+          // removed (see the tombstone above) and OTLP is now the only producer.
           otelcol.connector.spanmetrics "default" {
             // CUMULATIVE is required by the Prometheus bridge below, and is safe
             // here only because the alloy Deployment is replicas=1 with clustering
@@ -1911,13 +1827,6 @@ spec:
         - name: otlp-http
           port: 4318
           targetPort: 4318
-          protocol: TCP
-        # Browser RUM ingest (faro.receiver "browser"). Reached through the
-        # PathPrefix(/catalyst-rum/) IngressRoute in faro-route.yaml, never
-        # directly - see the receiver's comment for why same-origin matters.
-        - name: faro-http
-          port: 12347
-          targetPort: 12347
           protocol: TCP
 
     # Controller settings
