@@ -145,6 +145,18 @@ spec:
     # Digest-pinned as well as tagged, because an immutable reference is strictly
     # stronger than a tag and this is the second time an upstream tag has moved or
     # vanished under this CR. 0.84.1 and 0.84.1-1 resolve to the SAME digest.
+    #
+    # NODE VERSION SUPPORT, read out of the SDK's own package.json inside a running
+    # pod rather than guessed: @opentelemetry/sdk-node and
+    # @opentelemetry/auto-instrumentations-node both declare
+    #     "engines": { "node": ">=22.15.0" }
+    # with NO UPPER BOUND, so new majors are fine -- bibliohazard on Node 26.13.1
+    # satisfies it. Proven working in this cluster on Node 24.22.2 (godseye).
+    #
+    # AND THE LOWER BOUND IS ADVISORY: dungeon-library runs Node 20.20.2, BELOW the
+    # declared minimum, and is injected and emitting spans regardless, because npm
+    # `engines` is not enforced without engine-strict. So a version below 22.15.0 is
+    # a reason to watch, not a reason to assume failure -- measure it.
     image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-nodejs:0.84.1@sha256:ce1fb164413da351f3851693df997ea76806b7af2253f6135241077cd9c1d429
     env:
       - name: OTEL_EXPORTER_OTLP_PROTOCOL
