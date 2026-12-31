@@ -65,6 +65,24 @@ spec:
           ruler_max_rule_groups_per_tenant: 100
           # Retention - 1 year of metrics
           compactor_blocks_retention_period: 8760h
+          # EXEMPLAR STORAGE. Mimir's own default is 0, which means OFF -- verified
+          # against the live ingester config and confirmed with ?mode=diff, which
+          # prints only non-default values and returned nothing for any exemplar
+          # key. With 0 here the write path SUCCEEDS and Mimir silently discards
+          # every exemplar, so this must land BEFORE Alloy starts sending them or
+          # the wrong layer gets debugged.
+          #
+          # An exemplar is the pointer that makes a metric datapoint clickable
+          # through to its trace; without one, metric<->trace correlation is not
+          # possible at all, which is why the measured exemplar rate is 0.
+          #
+          # 100000 is a per-tenant ceiling on an in-memory circular buffer, not a
+          # retention setting -- old exemplars are evicted, never written to
+          # blocks. Sized against the ~476k active series here: the spanmetrics
+          # work will attach exemplars to roughly 3.4k of them at 5 per datapoint,
+          # so this is ~6x the expected working set and still a bounded, modest
+          # amount of ingester memory.
+          max_global_exemplars_per_user: 100000
         # Compactor
         compactor:
           data_dir: /data/compactor
