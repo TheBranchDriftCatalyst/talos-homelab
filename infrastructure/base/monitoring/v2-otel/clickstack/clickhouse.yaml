@@ -42,8 +42,43 @@ spec:
                 <level>warning</level>
                 <console>true</console>
             </logger>
-            <metric_log remove="remove" />
-            <asynchronous_metric_log remove="remove" />
+            <!-- metric_log / asynchronous_metric_log ARE ENABLED, deliberately, while
+                 every other system log below stays removed. They back HyperDX's
+                 ClickHouse > Infrastructure tab (CPU Usage, Memory Usage, Disk, Network,
+                 S3 Requests), which was five dead panels reading
+                 "Error loading chart" because these two tables did not exist.
+
+                 THEY DO NOT REOPEN THE RECURSION THE COMMENT ABOVE GUARDS AGAINST, and
+                 that distinction is the whole reason this is safe: the loop is
+                 ClickHouse's STDOUT to Alloy and back into ClickHouse. `logger/level
+                 warning` is what breaks it, and text_log is what duplicates stdout into
+                 a table. metric_log and asynchronous_metric_log are numeric samples
+                 written straight to a table and never touch stdout, so they cost disk
+                 and insert load only.
+
+                 Bounded on both axes so that cost stays small:
+                   collect_interval 10s rather than the 1s default gives ~8.6k rows/day
+                     instead of ~86k, and the dashboard aggregates anyway.
+                   TTL 1 day via an explicit per-table engine. A per-table <engine>
+                     REPLACES the whole engine definition including any global
+                     partition_by/ttl/order_by, which is why those are spelled out here
+                     rather than inherited. The alternative, a global <system_tables><ttl>,
+                     cannot be set per table and would also truncate query_log, which
+                     is the one system log deliberately kept (5.67M rows, and the source
+                     for the ClickHouse client census). -->
+            <metric_log>
+                <database>system</database>
+                <table>metric_log</table>
+                <engine>ENGINE = MergeTree PARTITION BY toYYYYMM(event_date) ORDER BY (event_date, event_time) TTL event_date + INTERVAL 1 DAY DELETE</engine>
+                <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+                <collect_interval_milliseconds>10000</collect_interval_milliseconds>
+            </metric_log>
+            <asynchronous_metric_log>
+                <database>system</database>
+                <table>asynchronous_metric_log</table>
+                <engine>ENGINE = MergeTree PARTITION BY toYYYYMM(event_date) ORDER BY (event_date, event_time) TTL event_date + INTERVAL 1 DAY DELETE</engine>
+                <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+            </asynchronous_metric_log>
             <query_thread_log remove="remove" />
             <text_log remove="remove" />
             <trace_log remove="remove" />
