@@ -28,6 +28,44 @@ spec:
   entryPoints:
     - websecure
   routes:
+    # ONBOARDING IS PINNED TIGHTER THAN THE REST OF THE APP (TALOS-p75j).
+    #
+    # Home Assistant's onboarding is gated on DATABASE STATE alone, with no
+    # authentication: while `user.done` is false, anyone who can reach the endpoint
+    # can POST themselves a full admin account. Verified live 2026-12-31 on an
+    # 18-day-old pod:
+    #     GET /api/onboarding -> 200
+    #     [{"step":"user","done":false}, ...]
+    #
+    # THE APP WAS ALREADY lan-only AND THAT WAS NOT ENOUGH, which is the whole point
+    # of this route. The traefik `lan-only` middleware allows
+    #     10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.1/32
+    # and 10.0.0.0/8 covers BOTH the pod CIDR and the service CIDR (10.96.0.1). So
+    # every pod in the cluster satisfied it. `lan-only-strict` is
+    #     192.168.0.0/16, 127.0.0.1/32
+    # which excludes the cluster entirely while leaving real LAN devices working.
+    #
+    # Explicit priority rather than relying on Traefik's default, which derives
+    # priority from rule LENGTH. This rule happens to be longer than the catch-all
+    # below so it would win today, but that is an accident of string length and a
+    # later edit to either rule could silently flip the order.
+    #
+    # THIS IS MITIGATION, NOT A CURE. The exposure is a property of DB state, so a
+    # restore from backup, a CNPG recovery or a fresh volume re-opens it with the
+    # route still in place. Completing onboarding is what actually closes it; this
+    # route shrinks who can win the race until then, and keeps protecting any future
+    # re-opening from the in-cluster half of the threat.
+    - match: Host(`homeassistant.talos00`) && (PathPrefix(`/onboarding`) || PathPrefix(`/api/onboarding`))
+      kind: Rule
+      priority: 10100
+      middlewares:
+        - name: lan-only-strict
+          namespace: traefik
+        - name: security-headers
+          namespace: traefik
+      services:
+        - name: homeassistant
+          port: 8123
     - match: Host(`homeassistant.talos00`)
       kind: Rule
       # Consolidated catalyst navbar. Last in the chain so auth runs first and the
