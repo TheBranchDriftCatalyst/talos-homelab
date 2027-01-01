@@ -1,8 +1,19 @@
 ---
 # liberator - BookOrbit's Audible liberation service, deployed as a SIBLING of
 # the `bibliohazard` fork instance in media-experimental (not a container inside
-# it). Same repo and same branch as bibliohazard, different path: the service is
-# isolated on purpose and owns its own deploy surface under liberator/deploy/.
+# it).
+#
+# ITS OWN REPO AS OF 2027-01-01. This used to track the same repo and branch as
+# bibliohazard at the sub-path `liberator/deploy/overlays/talos00`; the service
+# was a Go subdirectory of BookOrbit's pnpm monorepo. It is now
+# github.com/TheBranchDriftCatalyst/liberator (private), extracted with history,
+# and this app syncs that repo's root-level deploy/ surface. BookOrbit keeps the
+# TypeScript client that CALLS this service; it no longer vendors the service.
+#
+# That move also put it on the cluster's normal rails rather than BookOrbit's:
+# github.com + ghcr.io, like every app here except fchat-bouncer. bibliohazard
+# stays on Forgejo + Zot, so the two halves of the liberation feature now
+# deploy from different forges. That is intended, not drift.
 #
 # WHY A SEPARATE APPLICATION AND NOT A RESOURCE IN THE bibliohazard PATH.
 # The liberator holds decrypted Amazon credentials for the duration of a job and
@@ -15,12 +26,21 @@
 # bibliohazard Deployment reads the same Secret for AMAZON_LIBERATOR_AUTH_TOKEN.
 # Rolling bibliohazard first leaves its pod Pending on a missing secret key.
 #
-# NO IMAGE UPDATER, deliberately. The image is pinned to the moving `:liberator`
-# tag with imagePullPolicy Always and rolls forward on an explicit
-# `kubectl rollout restart deploy/liberator -n media-experimental`. An Image
-# Updater policy here would match `allowTags: regexp:^sha-` repository-wide; the
-# `liberator-` tag prefix in .forgejo/workflows/liberator-publish.yml exists to
-# stay clear of exactly that.
+# NO IMAGE UPDATER, deliberately. The image is pinned to the moving `:main` tag
+# with imagePullPolicy Always and rolls forward on an explicit
+# `kubectl rollout restart deploy/liberator -n media-experimental`.
+#
+# The ORIGINAL reason was a tag collision: this image shared the Zot registry
+# with bookorbit-next, whose Image Updater policy matches `allowTags:
+# regexp:^sha-` repository-wide, so the old Forgejo workflow published a
+# `liberator-` tag prefix to stay clear of it. On GHCR the image is its own
+# package and shares a tag namespace with nothing, so that collision is gone and
+# the prefix went with it (tags are now latest / main / bare short SHA).
+#
+# The updater is still omitted, for the reason that outlives the collision: this
+# service holds decrypted Amazon credentials for the duration of a job. When it
+# restarts is an operator's call, not a registry event's. Adding an Image
+# Updater policy here would be a behaviour change, not a cleanup.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -33,12 +53,27 @@ metadata:
     argocd.argoproj.io/compare-options: ServerSideDiff=true
 spec:
   project: default
+  # Human-facing links: the PUBLIC names, unlike spec.source.repoURL.
+  info:
+    - name: GitHub Repository
+      value: https://github.com/TheBranchDriftCatalyst/liberator
+    - name: Container Registry
+      value: https://ghcr.io/thebranchdriftcatalyst/liberator
+
   source:
-    repoURL: http://forgejo.forgejo.svc.cluster.local:3000/panda/bookorbit.git
-    # Same branch bibliohazard tracks; this branch also builds
-    # bookorbit-liberator:liberator in Forgejo.
-    targetRevision: v2
-    path: liberator/deploy/overlays/talos00
+    # SSH, NOT HTTPS, AND THAT IS LOAD-BEARING. The repo is private. Credentials
+    # come from `private-repo-creds` (infrastructure/base/argocd/
+    # externalsecret-private-repo.yaml), which is a repo-creds CREDENTIAL
+    # TEMPLATE keyed on the prefix `git@github.com:TheBranchDriftCatalyst`, and
+    # therefore covers every private repo in the org with nothing added per
+    # repo. That prefix match is what attaches the SSH key: an
+    # https://github.com URL matches no credential and Argo fails as
+    # repo-not-found, which reads like a missing repo rather than a missing
+    # credential. dungeon-library is the precedent; the rule is recorded in
+    # docs/02-architecture/dual-gitops.md.
+    repoURL: git@github.com:TheBranchDriftCatalyst/liberator.git
+    targetRevision: main
+    path: deploy/overlays/talos00
     kustomize:
       patches:
         # The generated auth token must survive a prune. If the ExternalSecret
