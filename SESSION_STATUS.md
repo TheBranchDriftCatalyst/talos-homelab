@@ -2,8 +2,8 @@
 
 <!-- closeout:header -->
 
-**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2026-12-23
-**Pick up here:** `TALOS-e6r4` (P0 — the samson master key is the only copy; the escrow tool is built and verified but **no backup has been taken**, so the exposure is unchanged) · **Deadline item:** none
+**Kind:** Talos Kubernetes homelab · infra + GitOps · **Tracker:** beads (`bd`) · **Updated:** 2027-01-01
+**Pick up here:** `TALOS-hzgs` (P0 — the dead-man's switch is unarmed: the `alertmanager-heartbeat` Secret does not exist, verified NotFound, so the watchdog posts to `heartbeat.invalid` and a dead alerting pipeline is indistinguishable from a healthy one. One Secret, and it gates trusting every other alert) · **Deadline item:** none
 
 <!-- /closeout:header -->
 
@@ -46,6 +46,10 @@ that all say the same thing from different angles.
 
 | | |
 |---|---|
+| **Now — `TALOS-hzgs`** | The dead-man's switch is unarmed. `alertmanager-heartbeat` is **NotFound** (verified, not inferred), so `PipelineHeartbeat` posts to `heartbeat.invalid`: if the whole alerting pipeline dies you get silence, which reads exactly like health. One Secret. It also unblocks `TALOS-mbgk` (the Talos join secrets are public in GitHub history). |
+| **Then — `TALOS-e6r4`** | The samson master key is one 32-byte file on one disk. `pkg/escrow` + `samsonctl custody export-master` are built and verified end-to-end, and **the backup has still not been taken**. A verified tool and a taken backup are different things; only the second survives a dead disk. Blocked by `TALOS-t9ng` (`samsonctl` is not in the samsond image — two-line Dockerfile change). |
+| **The backup cluster — one problem, four tickets** | `TALOS-noc2` (122 of 123 local-NVMe volumes are hostPath and structurally invisible to Velero — plex, jellyfin, zot, neo4j, forgejo, dungeon-library Postgres have never been backed up), `TALOS-yu9h` (schedules capture ~20 of ~230 PVCs; the rest is manifests only), `TALOS-3nza` (everything that _is_ captured lands on one single-drive MinIO on the production NAS, no object-lock, no off-site). Read together; this is a project, not a ticket, and deserves a fresh session. |
+| **Explicitly not next — `TALOS-suxd.11`** | Moving log collection to `otelcol.receiver.filelog` is the right next step on the observability epic and should **not** be picked up casually: five interlocking requirements, acceptance is per-container row-count parity across a dual-run cutover, and Alloy rejects its ENTIRE config on one error — taking logs, metrics and traces down together. It is also gated on `.7` (the MinIO `loki` bucket). Give it a dedicated run. |
 | **Now — `TALOS-e6r4`** | The samson master key is one 32-byte file on one disk. `pkg/escrow` + `samsonctl custody export-master` are built and verified end-to-end, and **the backup has still not been taken**. A verified tool and a taken backup are different things; only the second survives a dead disk. |
 | **Blocks it — `TALOS-t9ng`** | `samsonctl` is not in the samsond image (verified by exec, not assumed), so `export-master` cannot run inside the pod. Two-line Dockerfile change. |
 | **Same root, read together** | `TALOS-noc2` (122 of 123 local-NVMe volumes are hostPath and structurally invisible to Velero), `TALOS-yu9h`, `TALOS-3nza` (every backup path lands on one Synology), `TALOS-hzgs`. The samson keystore inherits all of these. |
@@ -55,6 +59,47 @@ that all say the same thing from different angles.
 | **[Directory refactor](docs/structure-refactor-project.md) · TALOS-scrp** | Argo owns the canonical Bibliohazard fork and Kasa credentials declaration. TALOS-scrp.4 tracks the separate upload of authoritative local dev configuration. TALOS-scrp.8 retired legacy BookOrbit. Keep the bookorbit OIDC client for Bibliohazard. [Hybrid LLM review](docs/hybrid-llm-review.md) complete, archival deferred. Downloads and follow-ups complete. Scratch stays on hold. |
 
 <!-- closeout:sessions -->
+
+### 2026-12-24/2027-01-01 — Loki and Tempo retired; ClickStack is the only log store now
+
+**Commits:** 85 · **Scope:** `infrastructure/base/{monitoring,security,argocd,minio,backup,kube-system,storage}`, `applications/home-automation/`, `tests/telemetry/`
+
+**Filed:** `TALOS-hqnn`, `TALOS-nuou`
+**Closed:** `TALOS-68l6`, `TALOS-p75j`, `TALOS-suxd.{1,2,3,4,5,6,10}`
+**Carried:** `TALOS-suxd.7` (only the 6.2G MinIO `loki` bucket remains, and it gates `.11`→`.12`), `TALOS-suxd.8` (Part A shipped, Part B — Grafana→HyperDX deep links — not started), `TALOS-nuou` (2,476 facet keys, 75% from one container name)
+
+**Loki and Tempo are gone.** The teardown gate was measured from Loki's own `/metrics` over the
+network — its container is distroless, so there is no shell to exec — and
+`loki_distributor_lines_received_total` was flat to six significant figures across 45s before the
+cut. `.8` Part A then landed native k8s metrics in the ClickStack collector: the OpAMP merge
+semantics were probed in two steps rather than assumed, which was worth it, because step 1 proved
+a locally-declared receiver is **defined but never wired** — the pipeline key belongs to OpAMP
+until you declare it as a strict superset. `/kubernetes` went from zero metrics to the full set.
+
+Six apps now carry operator-injected OTel SDKs and **Node auto-instrumentation works here for the
+first time**. Browser RUM was scoped to public `knowledgedump.space` only — which removed
+essentially all of it, since 15,821 of 15,821 sessions in 24h were Grafana. ahmia/onion-goblin and
+tor-browser were torn down at the operator's request; manifests kept, data destroyed.
+
+**Found, not built — and the costly one was self-inflicted.** Enabling
+`k8s.pod.cpu.utilization` **hard-fails the collector** behind a default-on feature gate, and
+**log ingest sat at zero for ~12 minutes while `kubectl` showed `1/1 Running`, 0 restarts** — the
+OpAMP supervisor survives the collector binary exiting. It was found only because the nine
+expected metrics had not arrived; a pod-status check would have reported success on a dead
+pipeline. Separately: the operator's own default `autoinstrumentation-nodejs:0.52.0` **does not
+exist upstream** (HTTP 404, not a credential problem — the Python image pulls from the same
+registry); the Python SDK's Django instrumentor binds _empty_ settings at interpreter start, so
+`DJANGO_SETTINGS_MODULE` is necessary but **not sufficient**; and the SDK **replaces**
+`PYTHONPATH` rather than appending. Two apps went down briefly on those.
+
+**Two things that looked broken and were not.** The 16 "broken" dashboard panels the `--live`
+audit reported were a **macro-substitution bug in the test harness**, proven by sending the same
+SQL to the real datasource and getting 3,593 rows — one step from "fixing" 16 working panels.
+HyperDX's dead Infrastructure tab was `metric_log`/`asynchronous_metric_log` deliberately removed
+since Dec 13; re-enabled with a 1-day TTL after establishing the recursion that config guards
+against is a **stdout** loop these tables never touch. Also retracted honestly:
+`OTEL_PYTHON_LOG_CORRELATION` alone does **not** fix log↔trace correlation — it does not change
+the formatter, so nothing reaches stdout. Cost: ~$700.
 
 ### 2026-12-21/23 — Encrypted PVCs: key custody, a CSI driver, and a master key with no backup
 
@@ -473,22 +518,6 @@ contract that had been copy-pasted into four code locations across two repos, an
 [`architecture.md`](infrastructure/base/aws/architecture.md) +
 [`ROADMAP.md`](infrastructure/base/aws/ROADMAP.md) carrying the three-level design.
 
-### 2026-09-26/27 — SOTA GPU inference node: mesh, the quota fight, interactive SSM
-
-**Commits:** ~15 (this session; a concurrent session added ~10 more) · **Scope:** `infrastructure/base/{aws,aws-redteam,aws-providers,mesh,namespaces}`, `scripts/`, `tests/gpu-inference/`, `clusters/catalyst-cluster/`
-
-**Filed:** `TALOS-iymy` (epic), `TALOS-x9db` (epic), `TALOS-nxt4`
-**Closed:** none by this session (the concurrent session closed `TALOS-a8vo.7`)
-**Carried:** `TALOS-iymy` (pick up here — 235B model seeding to S3 in-flight at close), `TALOS-x9db` (images→Zot), `TALOS-nxt4` (GPU quota), `TALOS-3hjh` (XGPUInstance correctness), `TALOS-lq5y` (scoped IAM: phase-1 user created, cutover carried), `TALOS-a8vo.4` (P0, partly remediated)
-
-Shipped **interactive SSM access** for the AWS boxes (`ee67bd57`): `instanceProfileName` on XInstance/XGPUInstance + a `catalyst-ssm` profile + an `ssm-jump` picker pod — a real off-net shell, no inbound, no key. Also ran the deferred **true-cold external pentest** from a real AWS vantage; it confirmed the host-spoof exposures were live (argocd apex→200, tautulli `/api`→200, `:8443` WAN-forwarded). The concurrent session remediated from that evidence — `a8vo.7` closed, `a8vo.4` `lan-only` fixes landed; `a8vo.4` stays P0-open for the entrypoint-default finish.
-
-Opened the big effort **`TALOS-iymy`**: a SOTA GPU node — Qwen3-235B-A22B-GPTQ-Int4 (official, ungated) on vLLM TP4 + ComfyUI sharing a us-east-2 `g6e.12xlarge` (4× L40S, 192GB), on a self-hosted Headscale mesh. Landed Phase 0 (`dd92f4c7`: XGPUInstance `ami`/`cacheSnapshotId` fields, `catalyst-gpu-seeder` IAM, us-east-2 model bucket), Phase 1 (`29f0a5e8`: Headscale live + WAN-reachable at `headscale.knowledgedump.space`, join key in secret `mesh/headscale-join-key`), and a pytest acceptance suite (`150f7d0d`: `tests/gpu-inference/`). A seeder EC2 is streaming the ~123GB model into us-east-2 S3 at close.
-
-**The quota+capacity fight was the hidden cost.** g6e/L40S spot is dry in us-west-2 (placement score 1/10): the 32B/14B test-rig launches (`874f1a91`, `014bb205`) died on `InsufficientInstanceCapacity`, and only g5.xlarge/A10G + Qwen3-14B actually served (verified over SSM before teardown). The new `scripts/aws-gpu-report.sh` (`2dbb143f`) found us-east-2 is the one region with both quota and g6e.12xlarge spot capacity — which moved the whole plan there. `TALOS-nxt4` tracks the ask; on-demand G/VT went 0→48, spot to 32/48.
-
-**Found, not built (the costly lessons):** upjet provider-aws rejects `resolve:ssm:` AMI aliases (needs a concrete region ami-id) and the DL GPU AMI needs a ≥75GB root; the dual-layer **S3→EBS cache never actually worked** (instance role had no S3 read → `s5cmd` AccessDenied → `set -eu` aborted before vLLM; the "successful" 14B run had silently bypassed S3 via HF-direct); and bulk HF→S3 must run on an in-AWS EC2, never the on-prem cluster (123GB over the home uplink = hours). Caught pre-build: `mac-sdlc-node` had no `.dockerignore`, so the ComfyUI image would have baked a 32M host-venv into public GHCR — added one. Cost: several short EC2 launches (~a few dollars), all torn down/self-terminating; only the ~$0.34 seeder + ~$3/mo S3 remain. No GPU is billing. Mid-effort reversal: dropped the EBS-snapshot pre-seed from the MVP (same-region S3→EBS at boot is ~1-2 min) — snapshot is now Phase 4.
-
 <!-- closeout:gotchas -->
 
 ## Standing gotchas
@@ -784,6 +813,25 @@ worth keeping is distilled up into this list first. Fuller detail lives in
     `$?` readings reported the status of `head`. A mutate/verify harness must reject a non-zero
     exit with zero _test_ failures, and a containment check needs a control that demonstrably
     finds what it is looking for before its absence means anything.
+
+77. **A pod can be `Ready` with 0 restarts while its main binary is dead.** The ClickStack
+    OpAMP supervisor keeps running when the collector exits, so `kubectl get pods` showed `1/1
+    Running` through ~12 minutes of **zero** log ingest. After any collector config change,
+    verify by ROW COUNT in `otel_logs`, never by pod readiness. Same shape as the Traefik
+    bouncer in #5: the process that stays up is not the process doing the work.
+78. **Deleting an in-cluster ArgoCD `Application` that Flux declares is not a teardown.**
+    kustomize-controller re-applies it within minutes and ArgoCD rebuilds the whole stack from
+    its source repo. The resource has two owners and the OUTER one wins — remove it from this
+    repo, not from the cluster. Related: an ArgoCD sync stuck `Running` on a pre-fix revision
+    blocks both `selfHeal` and the cascade finalizer; `argocd app terminate-op <app>` is the
+    unblock, and it was needed three times in one session.
+79. **`lan-only` includes `10.0.0.0/8`, which is the pod AND service CIDR.** Every pod in the
+    cluster satisfies it, so "it's already lan-only" is not an answer to "can the cluster reach
+    it". `lan-only-strict` (192.168.0.0/16 + loopback) is the one that excludes in-cluster
+    callers. Adding a second `lan-only` route is a no-op that looks like a fix.
+80. **A green run can be served by a fallback path you did not intend.** The GPU S3→EBS cache
+    "worked" only because the instance role lacked S3 read and the job silently fell through to
+    an HF-direct download. Verify WHICH path served the success, not that it succeeded.
 
 <!-- /closeout:gotchas -->
 
