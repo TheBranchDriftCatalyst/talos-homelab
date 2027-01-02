@@ -61,6 +61,13 @@ spec:
       interval: 12h
   install:
     createNamespace: false
+  # The chart's worker startupProbe tolerates up to 600s (failureThreshold 60 x
+  # periodSeconds 10), but Flux defaults spec.timeout to 300s -- so Helm abandons and
+  # rolls back a worker that Kubernetes would still be waiting for. That mismatch, not
+  # any particular value change, is what rolled back the base_url pin twice on
+  # 2027-01-02 (TALOS-kt6): the retry that happened to bring the worker up in 86s
+  # succeeded with the identical values. Match Helm's patience to the probe's budget.
+  timeout: 10m
   values:
     # Global settings
     global:
@@ -171,22 +178,19 @@ spec:
         # outpost's authentik_host and the only host external clients and email
         # recipients can resolve. The ONLY thing that follows it is
         # notification-transport hyperlinks (Discord/Slack), in a release after 2026.11.
-        # base_url: https://auth.knowledgedump.space
-        # ^ REVERTED 2027-01-02. Pinning it here is correct in principle but setting
-        # this env var made the worker pod fail its startup probe ("ak healthcheck"
-        # -> 503) on every roll, so Helm hit its 5m timeout and rolled back twice.
-        # The same healthcheck takes 173ms and exits 0 on the worker that is already
-        # running, so the probe is not too tight -- the NEW worker genuinely came up
-        # unhealthy, despite logging "worker socket is accepting connections, marked
-        # ready for operation". Root cause NOT established; do not re-add this
-        # without reproducing and capturing the new worker's full logs.
+        # MANDATORY FROM 2026.11 -- authentik refuses to START if the base_url system
+        # setting is empty. The setting is already populated in the DB (backfilled from
+        # the embedded outpost's authentik_host during the 2026.8 hop), so the upgrade
+        # would pass the gate regardless; pinning it here means a DB restore cannot land
+        # with it empty and brick startup.
         #
-        # SAFE TO LEAVE UNSET: the 2026.11 startup gate reads the base_url SYSTEM
-        # SETTING, not this env var, and that setting is already populated in the DB
-        # ('https://auth.knowledgedump.space', backfilled from the embedded outpost's
-        # authentik_host during the 2026.8 hop) and survived both rollbacks. The only
-        # thing lost by reverting is protection against a DB restore landing with the
-        # setting empty -- handle that as a documented post-restore step instead.
+        # Does NOT canonicalise the instance to one hostname. Verified in source at tags
+        # 2026.8.7 and 2026.11.1: base_url has no request-time consumers, and
+        # get_issuer(self, request) -> request.build_absolute_uri is byte-identical
+        # across both. Confirmed live: OIDC discovery via auth.talos00,
+        # auth.knowledgedump.space and auth.amberdark.net each echoed its own host.
+        # All three hostnames are a hard requirement and all three keep working.
+        base_url: https://auth.knowledgedump.space
       redis:
         # Points at the Dragonfly cache `authentik-cache` (dragonfly.yaml,
         # TALOS-5aop). This chart value becomes AUTHENTIK_REDIS__HOST in the
