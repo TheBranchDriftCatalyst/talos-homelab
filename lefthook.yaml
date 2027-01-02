@@ -276,53 +276,103 @@ post-merge:
           echo ""
         fi
 
-# Scripts that can be run manually
-# Usage: lefthook run <script-name>
-scripts:
-  # Format all YAML files
-  'format-yaml':
-    runner: bash
-    run: |
-      echo "Formatting YAML files..."
-      find . -name "*.yaml" -o -name "*.yml" | \
-        grep -v node_modules | \
-        xargs -I {} yamlfmt -w {}
-      echo "✅ YAML formatting complete"
+# Manual jobs -- run with `lefthook run <name>`.
+#
+# DO NOT MOVE THESE BACK UNDER A TOP-LEVEL `scripts:` KEY. They used to live
+# there, and in lefthook 2.x that key means something else entirely (files in a
+# `.lefthook/<hook>/` directory, not inline jobs). The schema REJECTED every one
+# of them -- `lefthook validate` printed "No values are allowed because the
+# schema is set to 'false'" five times and exited 1 -- and `lefthook run
+# scan-secrets` answered "doesn't exist in the config". They had been dead
+# config for as long as they had been written. A custom hook, i.e. a top-level
+# name with a `commands:` map, is how lefthook 2.x spells a manually-invoked
+# job. (Same fix was applied in talos-private.)
+#
+# These deliberately DUPLICATE Taskfile entry points (`task dev:lint:secrets:report`,
+# `task dev:validate:k8s`, `task dev:format-shell`). The Taskfile is the source of
+# truth for CI and humans; these stay because the muscle memory `lefthook run ...`
+# existed first. If you touch the flags, touch both.
 
-  # Format all shell scripts
-  'format-shell':
-    runner: bash
-    run: |
-      echo "Formatting shell scripts..."
-      find . -name "*.sh" | xargs shfmt -w -i 2 -ci -sr
-      echo "✅ Shell script formatting complete"
+# Format all YAML files.
+#
+# yamlfmt lives ONLY in the flake dev shell, never in the ambient PATH (brew
+# never installed it -- see flake.nix). That is the same trap the markdownlint
+# job above documents: a bare call exits 127 for anyone not already inside
+# `nix develop`, and a formatter that silently never ran looks exactly like a
+# formatter that found nothing to do. Resolve through direnv, or fail loudly.
+format-yaml:
+  commands:
+    yamlfmt:
+      run: |
+        if command -v yamlfmt >/dev/null 2>&1; then
+          set -- yamlfmt
+        elif command -v direnv >/dev/null 2>&1; then
+          set -- direnv exec "$(git rev-parse --show-toplevel)" yamlfmt
+        else
+          echo "yamlfmt is unavailable and direnv cannot provide it" >&2
+          exit 1
+        fi
+        echo "Formatting YAML files..."
+        # `-exec ... +` runs NOTHING when nothing matches. The previous
+        # `| xargs -I {} yamlfmt -w {}` form would, on an empty list, still
+        # invoke yamlfmt once with no paths -- which reads STDIN and HANGS.
+        #
+        # -prune is not cosmetic: unpruned, this walked 2902 YAML files instead
+        # of 1501. The difference is .git/ plus the git-ignored
+        # .claude/worktrees/ agent checkouts -- files that are not tracked, not
+        # this repo's, and must not be rewritten in place.
+        find . \
+          \( -name .git -o -path ./.claude/worktrees -o -name node_modules \) -prune -o \
+          \( -name '*.yaml' -o -name '*.yml' \) -type f \
+          -exec "$@" -w {} +
+        echo "✅ YAML formatting complete"
 
-  # Run all linters
-  'lint-all':
-    runner: bash
-    run: |
-      echo "Running all linters..."
-      lefthook run pre-commit --all-files
-      echo "✅ All linters passed"
+# Format all shell scripts. Same shfmt flags as the pre-commit `shfmt` job and
+# `task dev:format-shell`, applied repo-wide instead of to staged files.
+format-shell:
+  commands:
+    shfmt:
+      run: |
+        echo "Formatting shell scripts..."
+        # Was `find . -name "*.sh" | xargs shfmt -w -i 2 -ci -sr`: with no
+        # matches, BSD/macOS xargs still runs shfmt once with zero paths, and
+        # shfmt then reads STDIN and HANGS. `-exec ... +` cannot do that.
+        find . \
+          \( -name .git -o -path ./.claude/worktrees -o -name node_modules \) -prune -o \
+          -name '*.sh' -type f \
+          -exec shfmt -w -i 2 -ci -sr {} +
+        echo "✅ Shell script formatting complete"
 
-  # Scan for secrets in entire repo
-  'scan-secrets':
-    runner: bash
-    run: |
-      echo "Scanning for secrets in entire repository..."
-      gitleaks detect --verbose --redact --report-path .output/gitleaks-report.json
-      echo "✅ Secret scan complete. Report: .output/gitleaks-report.json"
+# The deliberate FULL-HISTORY secret scan. The pre-push gate is range-scoped on
+# purpose (see gitleaks-push-range above); this is the one to reach for when you
+# want everything, e.g. after a history rewrite.
+scan-secrets:
+  commands:
+    gitleaks-full-history:
+      run: |
+        echo "Scanning for secrets in entire repository..."
+        # mkdir first: gitleaks will not create the report directory, and
+        # --report-path into a missing .output/ fails the scan for a reason
+        # that has nothing to do with secrets.
+        mkdir -p .output
+        gitleaks detect --verbose --redact --report-path .output/gitleaks-report.json
+        echo "✅ Secret scan complete. Report: .output/gitleaks-report.json"
 
-  # Validate all Kubernetes manifests
-  'validate-k8s':
-    runner: bash
-    run: |
-      echo "Validating all Kubernetes manifests..."
-      find infrastructure applications -name "*.yaml" -type f | while read file; do
-        kubectl apply --dry-run=client -f "$file" 2>&1 | \
-          grep -v "Warning: would violate PodSecurity" || true
-      done
-      echo "✅ Kubernetes validation complete"
+# Validate all Kubernetes manifests with a client-side dry run.
+#
+# NOTE: `|| true` means this REPORTS but never fails -- it is a read-through,
+# not a gate. The real gates are pre-commit kube-validate and pre-push
+# validate-all-kustomizations. Kept as-is; changing it is a behaviour change.
+validate-k8s:
+  commands:
+    kubectl-dry-run:
+      run: |
+        echo "Validating all Kubernetes manifests..."
+        find infrastructure applications -name "*.yaml" -type f | while read file; do
+          kubectl apply --dry-run=client -f "$file" 2>&1 | \
+            grep -v "Warning: would violate PodSecurity" || true
+        done
+        echo "✅ Kubernetes validation complete"
 
 # Output settings
 output:
@@ -334,5 +384,7 @@ output:
 # Color output
 colors: true
 
-# Skip on CI (optional - set CI=true to skip all hooks)
-skip_on_ci: false
+# `skip_on_ci: false` was here. lefthook 2.x rejects it as a boolean ("Value is
+# boolean but should be object") and accepts no keys under the object form
+# either, so it failed `lefthook validate` alongside the `scripts:` block.
+# `false` was the default -- do-not-skip -- so removing it changes nothing.
