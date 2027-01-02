@@ -171,7 +171,22 @@ spec:
         # outpost's authentik_host and the only host external clients and email
         # recipients can resolve. The ONLY thing that follows it is
         # notification-transport hyperlinks (Discord/Slack), in a release after 2026.11.
-        base_url: https://auth.knowledgedump.space
+        # base_url: https://auth.knowledgedump.space
+        # ^ REVERTED 2027-01-02. Pinning it here is correct in principle but setting
+        # this env var made the worker pod fail its startup probe ("ak healthcheck"
+        # -> 503) on every roll, so Helm hit its 5m timeout and rolled back twice.
+        # The same healthcheck takes 173ms and exits 0 on the worker that is already
+        # running, so the probe is not too tight -- the NEW worker genuinely came up
+        # unhealthy, despite logging "worker socket is accepting connections, marked
+        # ready for operation". Root cause NOT established; do not re-add this
+        # without reproducing and capturing the new worker's full logs.
+        #
+        # SAFE TO LEAVE UNSET: the 2026.11 startup gate reads the base_url SYSTEM
+        # SETTING, not this env var, and that setting is already populated in the DB
+        # ('https://auth.knowledgedump.space', backfilled from the embedded outpost's
+        # authentik_host during the 2026.8 hop) and survived both rollbacks. The only
+        # thing lost by reverting is protection against a DB restore landing with the
+        # setting empty -- handle that as a documented post-restore step instead.
       redis:
         # Points at the Dragonfly cache `authentik-cache` (dragonfly.yaml,
         # TALOS-5aop). This chart value becomes AUTHENTIK_REDIS__HOST in the
