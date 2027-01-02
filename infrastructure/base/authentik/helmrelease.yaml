@@ -9,7 +9,23 @@ spec:
   chart:
     spec:
       chart: authentik
-      version: ">=2025.12.4 <2026.0.0"
+      # FLOOR IS 2026.2.1, NOT 2025.12.x, and the old CEILING is what made this range
+      # a trap. The proxy outpost panics in handleSignOut on an unchecked
+      # `c.(types.Claims)` cast; the fix is upstream PR #20097, FIRST RELEASED IN
+      # 2026.2.1 and never backported (2025.12.4/.5/.6 all still carry the bad cast).
+      # `>=2025.12.4 <2026.0.0` could therefore never reach it: the chart index tops
+      # out at 2025.12.4 INSIDE that range, so Renovate had nothing to move to and
+      # the fix was unreachable by construction. Do not narrow the floor back down.
+      #
+      # Capped at <2026.3.0 ON PURPOSE -- this is the FIRST HOP, not the newest
+      # release. Upstream requires upgrades to be performed "sequentially by major
+      # version" (docs.goauthentik.io/install-config/upgrade), so 2026.2 is the only
+      # legal step from 2025.12; 2026.5/2026.8/2026.11 exist but must each be taken
+      # in turn. A wider ceiling would let Renovate jump straight to 2026.11, which
+      # upstream forbids and which carries 14 breaking changes (multi-tenancy
+      # removed, base URL now required, ...). Widen one major at a time, each as its
+      # own reviewed change, and bump the standalone proxy outposts with it.
+      version: ">=2026.2.1 <2026.3.0"
       sourceRef:
         kind: HelmRepository
         name: authentik

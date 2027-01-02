@@ -130,7 +130,19 @@ spec:
           effect: NoSchedule
       containers:
         - name: proxy
-          image: ghcr.io/goauthentik/proxy:2025.12.6
+          # MUST MATCH THE SERVER VERSION -- upstream is explicit that "the version
+          # of the authentik server and all authentik outposts must match"
+          # (docs.goauthentik.io/install-config/upgrade). This tag tracks the chart
+          # appVersion that the HelmRelease range `>=2026.2.1 <2026.3.0` resolves to
+          # (infrastructure/base/authentik/helmrelease.yaml), so the two move in the
+          # SAME commit or this outpost runs a mismatched protocol against the
+          # server. It was 2025.12.6 against a 2025.12.4 server, i.e. already adrift.
+          #
+          # 2026.2.1 is also the FLOOR that carries the handleSignOut panic fix
+          # (PR #20097) -- every 2025.12.x proxy image still panics on sign-out, so
+          # this is the half of the fix that actually reaches *.talos00. Do not drop
+          # it below 2026.2.1.
+          image: ghcr.io/goauthentik/proxy:2026.2.3
           env:
             # The outpost's own API/WebSocket channel. In-cluster service DNS:
             # no Traefik hop, and no dependence on the CoreDNS
