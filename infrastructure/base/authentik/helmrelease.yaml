@@ -152,6 +152,26 @@ spec:
         # 4 workers x 4 threads is 16 concurrent requests per replica against traffic
         # measured in requests per MINUTE, so this costs nothing.
         workers: 4
+        # MANDATORY FROM 2026.11 -- authentik refuses to START if the base_url system
+        # setting is empty. It is currently populated in the DB (backfilled from the
+        # embedded outpost's authentik_host during the 2026.8 hop), so the upgrade would
+        # pass the gate today; this pins it in git so a restore from backup cannot leave
+        # it empty and brick startup.
+        #
+        # Setting it does NOT canonicalise the instance to one hostname. Verified against
+        # the source at tags 2026.8.7 and 2026.11.1: base_url has NO request-time
+        # consumers -- only a startup gate, a backfill, an outpost-host setter that
+        # no-ops when already https://, and API/form surface. The OAuth2 issuer
+        # (get_issuer(self, request) -> request.build_absolute_uri) is byte-identical
+        # across both tags, so ALL THREE hostnames keep serving and each still gets its
+        # own issuer. Confirmed live: OIDC discovery through auth.talos00,
+        # auth.knowledgedump.space and auth.amberdark.net each echoed its own host.
+        #
+        # knowledgedump.space is the right canonical value because it is the embedded
+        # outpost's authentik_host and the only host external clients and email
+        # recipients can resolve. The ONLY thing that follows it is
+        # notification-transport hyperlinks (Discord/Slack), in a release after 2026.11.
+        base_url: https://auth.knowledgedump.space
       redis:
         # Points at the Dragonfly cache `authentik-cache` (dragonfly.yaml,
         # TALOS-5aop). This chart value becomes AUTHENTIK_REDIS__HOST in the
