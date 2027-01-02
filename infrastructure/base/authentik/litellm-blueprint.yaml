@@ -94,9 +94,14 @@ data:
             # Superusers always get proxy_admin
             if request.user.is_superuser:
                 return {"litellm_role": "proxy_admin"}
-            # Otherwise check membership in any of the recognised admin groups
+            # Otherwise check membership in any of the recognised admin groups.
+            # `.groups` NOT `.ak_groups`: authentik 2026.2 renamed the field and left
+            # `ak_groups` as a deprecated proxy property that emits a CONFIGURATION_WARNING
+            # event and is slated for removal. Same M2M related manager, same direct-group
+            # semantics, so `.all()` stays. Do NOT "simplify" to `.all_groups()` — that one
+            # also walks parent groups and WOULD widen who gets admin.
             admin_groups = ["Catalyst Admins", "authentik Admins", "litellm-admins"]
-            user_groups = [g.name for g in request.user.ak_groups.all()]
+            user_groups = [g.name for g in request.user.groups.all()]
             if any(g in user_groups for g in admin_groups):
                 return {"litellm_role": "proxy_admin"}
             return {"litellm_role": "internal_user"}

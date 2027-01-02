@@ -89,9 +89,14 @@ data:
             # Superusers always get consoleAdmin
             if request.user.is_superuser:
                 return {"policy": "consoleAdmin"}
-            # Otherwise check membership in any of the recognised admin groups
+            # Otherwise check membership in any of the recognised admin groups.
+            # `.groups` NOT `.ak_groups`: authentik 2026.2 renamed the field and left
+            # `ak_groups` as a deprecated proxy property that emits a CONFIGURATION_WARNING
+            # event and is slated for removal. Same M2M related manager, same direct-group
+            # semantics, so `.all()` stays. Do NOT "simplify" to `.all_groups()` — that one
+            # also walks parent groups and WOULD widen who gets admin.
             admin_groups = ["Catalyst Admins", "authentik Admins", "minio-admins"]
-            user_groups = [g.name for g in request.user.ak_groups.all()]
+            user_groups = [g.name for g in request.user.groups.all()]
             if any(g in user_groups for g in admin_groups):
                 return {"policy": "consoleAdmin"}
             # Everyone else: NO policy claim (TALOS-lxz5.5.4 / finding 016). The former
