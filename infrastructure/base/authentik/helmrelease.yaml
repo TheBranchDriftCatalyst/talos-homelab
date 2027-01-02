@@ -9,23 +9,39 @@ spec:
   chart:
     spec:
       chart: authentik
-      # FLOOR IS 2026.2.1, NOT 2025.12.x, and the old CEILING is what made this range
-      # a trap. The proxy outpost panics in handleSignOut on an unchecked
-      # `c.(types.Claims)` cast; the fix is upstream PR #20097, FIRST RELEASED IN
-      # 2026.2.1 and never backported (2025.12.4/.5/.6 all still carry the bad cast).
-      # `>=2025.12.4 <2026.0.0` could therefore never reach it: the chart index tops
-      # out at 2025.12.4 INSIDE that range, so Renovate had nothing to move to and
-      # the fix was unreachable by construction. Do not narrow the floor back down.
+      # HOP 2: 2026.2 -> 2026.5. Resolves to chart/app 2026.5.6, the newest 2026.5 in
+      # the chart index (https://charts.goauthentik.io/index.yaml publishes 2026.5.0,
+      # .2, .3, .4, .5, .6 -- there is NO 2026.5.1 chart). The APP line runs on to
+      # 2026.5.10, but those patches have no published chart, so .6 is the highest
+      # 2026.5 this range can actually reach. Consequence worth knowing: .7-.10 carry
+      # security backports that matter to a forward-auth/proxy deployment like ours
+      # (forward-auth allowlist, nginx forward-auth path normalisation, policy-engine
+      # fail-open, request smuggling) and are UNREACHABLE while we sit on 2026.5.
+      # That is an argument for moving THROUGH this hop promptly to 2026.11, not for
+      # stopping here. Floor is 2026.5.6 -- the same version the proxy outposts pin -- so
+      # server/outpost parity is guaranteed by the RANGE rather than by Helm merely
+      # happening to pick the maximum. Do not narrow it below 2026.5.6.
       #
-      # Capped at <2026.3.0 ON PURPOSE -- this is the FIRST HOP, not the newest
-      # release. Upstream requires upgrades to be performed "sequentially by major
-      # version" (docs.goauthentik.io/install-config/upgrade), so 2026.2 is the only
-      # legal step from 2025.12; 2026.5/2026.8/2026.11 exist but must each be taken
-      # in turn. A wider ceiling would let Renovate jump straight to 2026.11, which
-      # upstream forbids and which carries 14 breaking changes (multi-tenancy
-      # removed, base URL now required, ...). Widen one major at a time, each as its
-      # own reviewed change, and bump the standalone proxy outposts with it.
-      version: ">=2026.2.1 <2026.3.0"
+      # Capped at <2026.6.0 ON PURPOSE -- this is a HOP, not the newest release.
+      # Upstream: "Upgrades MUST be performed sequentially by major version"
+      # (docs.goauthentik.io/releases/2026.5/#upgrading, docs.goauthentik.io/
+      # install-config/upgrade). Published majors are 2026.2 -> 2026.5 -> 2026.8 ->
+      # 2026.11; the destination is 2026.11.1 and each major must be taken in turn.
+      # DO NOT WIDEN PAST ONE MAJOR: a wider ceiling lets Flux/Renovate jump straight
+      # to 2026.11, which upstream forbids and which would land the 2026.8 AND 2026.11
+      # breaking changes (multi-tenancy removed, base URL now required, ...) in one
+      # unreviewed step. Widen one major at a time, each as its own reviewed change,
+      # and bump the standalone proxy outposts in the SAME commit -- "the version of
+      # the authentik instance and of any outposts must be the same".
+      #
+      # 2026.5 itself "does not introduce any new requirements" and has only two
+      # documented breaking changes, neither of which bites here: the default listen
+      # address moved 0.0.0.0 -> [::] (and the 2026.5 chart DROPPED its own
+      # AUTHENTIK_LISTEN__HTTP/HTTPS/METRICS pins, so that new default now actually
+      # applies -- safe on this IPv4-SingleStack cluster because the pod netns has
+      # disable_ipv6=0 and bindv6only=0, so a [::] wildcard still accepts IPv4), and
+      # AUTHENTIK_POSTGRESQL__CONN_OPTIONS is deprecated -- unset in this repo.
+      version: ">=2026.5.6 <2026.6.0"
       sourceRef:
         kind: HelmRepository
         name: authentik

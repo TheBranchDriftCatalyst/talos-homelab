@@ -131,18 +131,24 @@ spec:
       containers:
         - name: proxy
           # MUST MATCH THE SERVER VERSION -- upstream is explicit that "the version
-          # of the authentik server and all authentik outposts must match"
+          # of the authentik instance and of any outposts must be the same"
           # (docs.goauthentik.io/install-config/upgrade). This tag tracks the chart
-          # appVersion that the HelmRelease range `>=2026.2.1 <2026.3.0` resolves to
+          # appVersion that the HelmRelease range `>=2026.5.0 <2026.6.0` resolves to
           # (infrastructure/base/authentik/helmrelease.yaml), so the two move in the
           # SAME commit or this outpost runs a mismatched protocol against the
           # server. It was 2025.12.6 against a 2025.12.4 server, i.e. already adrift.
           #
-          # 2026.2.1 is also the FLOOR that carries the handleSignOut panic fix
-          # (PR #20097) -- every 2025.12.x proxy image still panics on sign-out, so
-          # this is the half of the fix that actually reaches *.talos00. Do not drop
-          # it below 2026.2.1.
-          image: ghcr.io/goauthentik/proxy:2026.2.3
+          # HOP 2: 2026.5.6 is the newest 2026.5 PUBLISHED AS A CHART, so it is what
+          # that range resolves to -- do not chase the app-only 2026.5.7-.10 tags
+          # here, because an outpost ahead of the server is the same mismatch in the
+          # other direction. The 2026.2.1 floor that carried the handleSignOut panic
+          # fix (PR #20097) is satisfied by every 2026.5.x, so it no longer
+          # constrains this tag; never drop back below 2026.2.1.
+          #
+          # Companion change in the OTHER repo, same commit wave: talos-private
+          # `authentik-brand-talos-private/amber-outpost.yaml` pins the amberdark
+          # proxy image and must move to the same tag.
+          image: ghcr.io/goauthentik/proxy:2026.5.6
           env:
             # The outpost's own API/WebSocket channel. In-cluster service DNS:
             # no Traefik hop, and no dependence on the CoreDNS
