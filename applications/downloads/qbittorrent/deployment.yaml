@@ -319,6 +319,13 @@ spec:
               value: '{"auth":"none"}'
             - name: LOG_LEVEL
               value: "info"
+            # MANDATORY for in-cluster name resolution (TALOS-9mu). gluetun rewrites
+            # resolv.conf to 1.1.1.1 otherwise and no *.svc name resolves at all, so
+            # prowlarr/sabnzbd/qbittorrent cross-talk dies. DOT=off below and the
+            # FIREWALL_OUTBOUND_SUBNETS allowances above are NOT sufficient on their
+            # own -- all three are required. Do not "simplify" this away.
+            - name: DNS_KEEP_NAMESERVER
+              value: "on"
             - name: DOT
               value: "off"  # Fixes IPv6 rule error in Kubernetes
             - name: DOT_IPV6
