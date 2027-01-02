@@ -9,39 +9,51 @@ spec:
   chart:
     spec:
       chart: authentik
-      # HOP 2: 2026.2 -> 2026.5. Resolves to chart/app 2026.5.6, the newest 2026.5 in
-      # the chart index (https://charts.goauthentik.io/index.yaml publishes 2026.5.0,
-      # .2, .3, .4, .5, .6 -- there is NO 2026.5.1 chart). The APP line runs on to
-      # 2026.5.10, but those patches have no published chart, so .6 is the highest
-      # 2026.5 this range can actually reach. Consequence worth knowing: .7-.10 carry
-      # security backports that matter to a forward-auth/proxy deployment like ours
-      # (forward-auth allowlist, nginx forward-auth path normalisation, policy-engine
-      # fail-open, request smuggling) and are UNREACHABLE while we sit on 2026.5.
-      # That is an argument for moving THROUGH this hop promptly to 2026.11, not for
-      # stopping here. Floor is 2026.5.6 -- the same version the proxy outposts pin -- so
-      # server/outpost parity is guaranteed by the RANGE rather than by Helm merely
-      # happening to pick the maximum. Do not narrow it below 2026.5.6.
+      # HOP 3: 2026.5 -> 2026.8. Resolves to chart/app 2026.8.7, the newest 2026.8 in
+      # the chart index (https://charts.goauthentik.io/index.yaml publishes 2026.8.0
+      # through .7, contiguous). UNLIKE hop 2 there is NO chart-vs-app gap here: the
+      # newest 2026.8 APP release is .7 as well, so this hop reaches the COMPLETE
+      # 2026.8 line. That is the main prize of taking it. 2026.8.7 is where eleven
+      # .sec.patch backports land that were UNREACHABLE while we sat on 2026.5.6 --
+      # among them forward-auth allowlist, nginx forward-auth path normalisation,
+      # policy-engine fail-open and request smuggling, every one of which bears
+      # directly on a forward-auth/proxy deployment like this one. Floor is 2026.8.7
+      # -- the same version the proxy outposts pin -- so server/outpost parity is
+      # guaranteed by the RANGE rather than by Helm merely happening to pick the
+      # maximum. Do not narrow it below 2026.8.7.
       #
-      # Capped at <2026.6.0 ON PURPOSE -- this is a HOP, not the newest release.
-      # Upstream: "Upgrades MUST be performed sequentially by major version"
-      # (docs.goauthentik.io/releases/2026.5/#upgrading, docs.goauthentik.io/
+      # Capped at <2026.9.0 ON PURPOSE -- this is a HOP, not the newest release.
+      # Upstream: "Upgrades MUST be performed sequentially by major version" and
+      # "Always upgrade to the latest minor version (.x) within each major.minor
+      # version before upgrading to the next major version" (docs.goauthentik.io/
       # install-config/upgrade). Published majors are 2026.2 -> 2026.5 -> 2026.8 ->
       # 2026.11; the destination is 2026.11.1 and each major must be taken in turn.
       # DO NOT WIDEN PAST ONE MAJOR: a wider ceiling lets Flux/Renovate jump straight
-      # to 2026.11, which upstream forbids and which would land the 2026.8 AND 2026.11
-      # breaking changes (multi-tenancy removed, base URL now required, ...) in one
+      # to 2026.11, which upstream forbids and which would land the 2026.11 breaking
+      # changes (multi-tenancy removed, base URL now required, property-mapping
+      # return-type validation, SAML audience and logout-signature enforcement) in one
       # unreviewed step. Widen one major at a time, each as its own reviewed change,
       # and bump the standalone proxy outposts in the SAME commit -- "the version of
       # the authentik instance and of any outposts must be the same".
       #
-      # 2026.5 itself "does not introduce any new requirements" and has only two
-      # documented breaking changes, neither of which bites here: the default listen
-      # address moved 0.0.0.0 -> [::] (and the 2026.5 chart DROPPED its own
-      # AUTHENTIK_LISTEN__HTTP/HTTPS/METRICS pins, so that new default now actually
-      # applies -- safe on this IPv4-SingleStack cluster because the pod netns has
-      # disable_ipv6=0 and bindv6only=0, so a [::] wildcard still accepts IPv4), and
-      # AUTHENTIK_POSTGRESQL__CONN_OPTIONS is deprecated -- unset in this repo.
-      version: ">=2026.5.6 <2026.6.0"
+      # 2026.8's ONE breaking change is that forwarded headers (X-Forwarded-Proto,
+      # -Host, -For) are honoured only when the connection comes from a trusted proxy
+      # network (docs.goauthentik.io/releases/2026.8). THIS REPO IS NOT EXPOSED: the
+      # upstream default for AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS already covers
+      # 10.0.0.0/8 and 192.168.0.0/16, chart 2026.8.7 ships no override for it (grepped
+      # the unpacked chart), and every client of authentik-server is either a pod
+      # (10.42.0.0/16, configs/patches/controlplane-baseline.yaml) or a node
+      # (192.168.1.0/24) -- both inside the default. Do NOT narrow that setting without
+      # re-checking both ranges: getting it wrong makes authentik read HTTPS as HTTP
+      # and breaks logins cluster-wide. The other two 2026.8 changes do not apply --
+      # the WebAuthn "prevent duplicate devices" option is unset here, and the
+      # hash_password argv change affects only a manual CLI invocation.
+      #
+      # BEFORE HOP 4: 2026.11 makes AUTHENTIK_WEB__BASE_URL MANDATORY -- authentik
+      # refuses to start without it. It was introduced in 2026.8 and is still optional
+      # there, and it is unset in this repo, so set and verify it while ON this hop
+      # rather than discovering it mid-cutover to 2026.11.
+      version: ">=2026.8.7 <2026.9.0"
       sourceRef:
         kind: HelmRepository
         name: authentik
